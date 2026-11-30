@@ -32,7 +32,7 @@ agent:
   # The gitlab_webhook image of pr-agent. Pin the tag and the digest. The actor replaces the CMD of the image to keep
   # GitLab page links on gitlabUrl (templates/_helpers.tpl). If a new release changes the CMD, change it there.
   # renovate: datasource=docker depName=pragent/pr-agent versioning=docker
-  image: pragent/pr-agent:0.50.0-gitlab_webhook@sha256:dd10e3f8f5079b42e54e46c231932d28d5d48084337998e04fe7acf667d70840
+  image: pragent/pr-agent:0.51.0-gitlab_webhook@sha256:b86902d057a6729cb45fe6f1a04370e3d000439d801aac7a7c9bcae5acd9ee1e
   # The model, as the model name of pr-agent: a provider prefix and a name. The prefix must be ollama or openai
   # (the latter for any server with an OpenAI-compatible API).
   model: ollama/qwen3-coder:30b

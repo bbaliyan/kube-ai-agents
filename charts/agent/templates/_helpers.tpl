@@ -180,8 +180,8 @@ its contents, which include this env.
 {{- /*
 pr-agent has one setting for the limit of a model that its table does not know, so two such models cannot have
 different limits. The command adds them to the table, before gunicorn starts the workers. Upstream gap in pr-agent
-v0.50.0: no setting for a limit of each model, and no upstream issue asks for one yet. Delete this when a release
-after v0.50.0 has the setting.
+v0.51.0: no setting for a limit of each model, and no upstream issue asks for one yet. Delete this when a release
+after v0.51.0 has the setting.
 */ -}}
 {{- $limitPatch := "" -}}
 {{- if $limits }}{{ $limitPatch = printf "from pr_agent.algo import MAX_TOKENS; MAX_TOKENS.update(%s)\n" (toJson $limits) }}{{ end -}}
