@@ -189,6 +189,16 @@
         "gitlabUrl": {
           "type": "string"
         },
+        "globalSettingsRepo": {
+          "type": "string",
+          "pattern": "^([A-Za-z0-9_]([A-Za-z0-9_.-]*[A-Za-z0-9_])?)?$",
+          "not": {
+            "pattern": "[.](git|atom)$"
+          }
+        },
+        "useGroupSettingsFile": {
+          "type": "boolean"
+        },
         "gitlabExtraUrls": {
           "type": "array",
           "items": {
