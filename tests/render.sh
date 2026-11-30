@@ -458,6 +458,9 @@ is "agent.globalSettingsRepo and agent.useGroupSettingsFile turn on the shared s
 is "by default the actor has no shared settings" "$?"
 agent_fails "subgroup settings without a settings project fail" 'agent.useGroupSettingsFile needs agent.globalSettingsRepo' --set agent.useGroupSettingsFile=true
 agent_fails "a settings project with a path fails" 'globalSettingsRepo' --set agent.globalSettingsRepo=group/pr-agent-settings
+for name in .. -settings settings. settings.git settings.atom; do
+  agent_fails "the settings project name '$name' fails" 'globalSettingsRepo' --set-string "agent.globalSettingsRepo=$name"
+done
 grep -q 'CONFIG__OUTPUT_RUN_DETAILS' <<<"$(agent_chart --show-only templates/actor.yaml)" && ! grep -q 'CONFIG__OUTPUT_RUN_DETAILS' <<<"$(agent_chart --set agent.runDetails=false --show-only templates/actor.yaml)"
 is "agent.runDetails false leaves the run details setting out" "$?"
 ! grep -q 'OTEL__IS_ENABLED' <<<"$(agent_chart --show-only templates/actor.yaml)"
