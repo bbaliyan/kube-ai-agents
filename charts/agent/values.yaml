@@ -121,7 +121,7 @@ agent:
   actorHelmValues: {}
   registration:
     # The digest of the registration image: kubectl-ate, jq, curl and bash. Idle suspend uses the same image.
-    digest: sha256:34ab2c208629bc6f225cc9576cfa17169b547c04752444ba0c33a62f0eef1971
+    digest: sha256:4b99eb6350c7dab8d678e30a3f195edf8d76c1f4282ddf2675e7c6fa44d66146
     # When the agent is removed, delete its actor, its templates and its atespace (if empty) in Agent Substrate.
     # It sets unregister.enabled of the registration chart, which needs a revision of that chart that has the value.
     unregister: false
