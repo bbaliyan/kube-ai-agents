@@ -94,6 +94,11 @@
         "port": { "$ref": "#/definitions/port" }
       }
     },
+    "accessLog": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "enabled": { "type": "boolean" } }
+    },
     "resources": { "type": "object" },
     "allowFrom": { "type": "array", "items": { "$ref": "#/definitions/networkPolicyPeer" } },
     "pipeline": {

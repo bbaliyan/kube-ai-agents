@@ -81,6 +81,10 @@ Also:
 - Your CNI must enforce NetworkPolicy. Without that, the policy has no effect.
 - On some CNIs, such as Cilium, an `ipBlock` matches no pod and no node. Use selectors for pods. A controller on the host network can need a policy of your CNI.
 
+## Webhook access log
+
+The shim writes one JSON line to stdout for each request, but not for the probes. A line holds the time, the method, the path without the query, the status, the Envoy response flags, the duration in milliseconds, the number of tries, the router host, and the headers `X-Gitlab-Event` and `X-Gitlab-Event-UUID`. It never holds `X-Gitlab-Token` or an auth header. To turn it off, set `webhook.accessLog.enabled: false`.
+
 ## Names
 
 For an agent named `reviewer`, the Applications are `reviewer`, `reviewer-actor`, `reviewer-registration`, `reviewer-idle-suspend`, `reviewer-webhook` and `reviewer-metrics`. The service accounts are `reviewer-registration`, `reviewer-idle-suspend` and `reviewer-webhook`.

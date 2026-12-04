@@ -34,6 +34,10 @@ static_resources:
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
                 stat_prefix: webhook
+{{- if $v.accessLog.enabled }}
+                access_log:
+                  {{- include "pr-agent-webhook.accessLog" . | nindent 18 }}
+{{- end }}
                 route_config:
                   virtual_hosts:
                     - name: webhook
@@ -132,6 +136,28 @@ resources:
       match_typed_subject_alt_names:
         - san_type: DNS
           matcher: {exact: {{ .Values.router.host | quote }}}
+{{- end -}}
+
+{{- /* One JSON line on stdout for each request but the probes. The format names each field, so a request header that holds a secret (X-Gitlab-Token, Authorization) never reaches the log. path is the path that the sender asked for, without the query. */ -}}
+{{- define "pr-agent-webhook.accessLog" -}}
+- name: envoy.access_loggers.stdout
+  filter:
+    header_filter:
+      header: {name: ":path", string_match: {exact: /healthz}, invert_match: true}
+  typed_config:
+    "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+    log_format:
+      json_format:
+        time: "%START_TIME%"
+        method: "%REQ(:METHOD)%"
+        path: "%PATH(NQ:ORIG_OR_PATH)%"
+        status: "%RESPONSE_CODE%"
+        response_flags: "%RESPONSE_FLAGS%"
+        duration_ms: "%DURATION%"
+        attempts: "%UPSTREAM_REQUEST_ATTEMPT_COUNT%"
+        upstream_host: "%UPSTREAM_HOST%"
+        gitlab_event: "%REQ(X-GITLAB-EVENT)%"
+        gitlab_event_uuid: "%REQ(X-GITLAB-EVENT-UUID)%"
 {{- end -}}
 
 {{- /* Where the shim sends an accepted request: the router, with the retry policy. */ -}}

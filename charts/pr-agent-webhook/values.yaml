@@ -31,6 +31,12 @@ retries: 2
 perTryTimeoutSeconds: 60
 timeoutSeconds: 190
 
+# One JSON line on stdout for each request but the probes: the time, the method, the path, the status,
+# the response flags, the duration, the tries, the router host and the GitLab event headers. It never
+# holds a token.
+accessLog:
+  enabled: true
+
 # renovate: datasource=docker depName=envoyproxy/envoy
 image: docker.io/envoyproxy/envoy:v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb
 
