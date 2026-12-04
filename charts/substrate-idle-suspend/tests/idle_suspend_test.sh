@@ -105,6 +105,7 @@ render() {
 }
 render "$work/config"
 render "$work/config-busy" --set busy.enabled=true
+render "$work/config-no-grace" --set resumeGraceMinutes=0
 for f in actors config.env query.health.envoy query.health.egress query.health.router query.health.ateapi query.health.atelet query.routed query.resumed query.inflight query.egress query.cpu; do
   test -s "$work/config/$f" || { echo "FAIL: the chart did not render $f"; exit 1; }
 done
@@ -288,6 +289,14 @@ for bad in MISSING not-a-time 2026-13-45T99:00:00Z; do
   expect_failure_no_suspend "an update time of $bad fails the run"
   grep -q 'no valid metadata.updateTime' "$work/out" || fail "the output did not name the bad update time"
 done
+
+CONFIG_DIR_OVERRIDE="$work/config-no-grace"
+for t in "$(date -u -d '-4 seconds' +%Y-%m-%dT%H:%M:%SZ)" MISSING; do
+  reset
+  echo "$t" >"$state/update-time"
+  expect_suspend "with a grace of 0, an idle actor with the update time $t is suspended"
+done
+unset CONFIG_DIR_OVERRIDE
 
 reset
 rm "$state/actors/reviews.pr-review"

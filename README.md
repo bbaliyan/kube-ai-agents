@@ -250,7 +250,7 @@ Substrate v1.0.1 never suspends an idle actor. The chart `substrate-idle-suspend
 Warnings:
 
 - An actor that answers at once and keeps working in the background can look idle. Set `idleMinutes` longer than its longest background task.
-- A resume, a request or a command that is younger than one scrape interval is not in the data yet, so every signal reads idle just after a resume. The run therefore leaves an actor that changed state less than `resumeGraceMinutes` ago. Keep it above the scrape interval plus the schedule interval.
+- A resume, a request or a command that is younger than one scrape interval is not in the data yet, so every signal reads idle just after a resume. The run therefore leaves an actor whose record changed less than `resumeGraceMinutes` ago. Keep it above the scrape interval.
 - Upstream v1.0.1 documents no drain of a running request on suspend. A suspend at that moment can cut the request.
 
 The chart needs a Prometheus that scrapes `atenet-router`, `atenet-egress`, `ate-api-server` and `atelet`. With the Prometheus Operator, the PodMonitors come from the `substrate-workers` chart (see PodMonitors). The PodMonitors are in the control plane namespace, so the `podMonitorNamespaceSelector` of the Prometheus must include it. Upstream makes a scrape object only on GKE.
@@ -296,7 +296,7 @@ If Prometheus needs a bearer token, set `prometheus.bearerTokenSecret.name`. If 
 A run suspends an actor only when all of these are true:
 
 - `kubectl ate` reads the actor, and the state is `ACTOR_STATE_RUNNING`.
-- The actor's `metadata.updateTime` is at least `resumeGraceMinutes` old. Every update of the actor sets it, a resume included. A missing or invalid time fails the run.
+- The actor's `metadata.updateTime` is at least `resumeGraceMinutes` old. Every update of the actor sets it, a resume included. A missing or invalid time fails the run. With `resumeGraceMinutes: 0` the run does not read the time.
 - Every `health` query returns a number above 0. This proves that each metric source is scraped.
 - Every signal query returns exactly one number, and each says idle.
 

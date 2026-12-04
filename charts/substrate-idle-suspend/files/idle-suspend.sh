@@ -105,13 +105,15 @@ check_actor() {
     log "Actor $atespace/$name is ${state:-without a state}. Nothing to do."
     return 0
   fi
-  local age
-  # A clock that runs behind gives a negative age, which counts as within the grace.
-  age="$(jq -r '(now - (.metadata.updateTime | sub("[.][0-9]+"; "") | fromdateiso8601)) | floor' <<<"$json" 2>/dev/null)" &&
-    [[ "$age" =~ ^-?[0-9]+$ ]] || { err "actor $atespace/$name has no valid metadata.updateTime"; return 1; }
-  if [ "$age" -lt $((RESUME_GRACE_MINUTES * 60)) ]; then
-    log "Actor $atespace/$name changed ${age}s ago, within the grace of $RESUME_GRACE_MINUTES minutes. Nothing to do."
-    return 0
+  if [ "$RESUME_GRACE_MINUTES" -gt 0 ]; then
+    local age
+    # A clock that runs behind gives a negative age, which counts as within the grace.
+    age="$(jq -r '(now - (.metadata.updateTime | sub("[.][0-9]+"; "") | fromdateiso8601)) | floor' <<<"$json" 2>/dev/null)" &&
+      [[ "$age" =~ ^-?[0-9]+$ ]] || { err "actor $atespace/$name has no valid metadata.updateTime"; return 1; }
+    if [ "$age" -lt $((RESUME_GRACE_MINUTES * 60)) ]; then
+      log "Actor $atespace/$name changed ${age}s ago, within the grace of $RESUME_GRACE_MINUTES minutes. Nothing to do."
+      return 0
+    fi
   fi
   template="$(jq -r '.actorTemplate.name // ""' <<<"$json")" || return 1
   template_atespace="$(jq -r '.actorTemplate.atespace // ""' <<<"$json")" || return 1
