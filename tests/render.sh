@@ -501,17 +501,22 @@ is "the dashboard value reaches the metrics chart with the actor" "$?" "$out"
 out="$(agent_chart --set agent.metricsCollector.enabled=true --show-only templates/metrics.yaml)"
 grep -A4 'dashboard:' <<<"$out" | grep -q 'enabled: false'
 is "the dashboard is off by default" "$?" "$out"
+grep -q 'substrateNamespace: ate-system' <<<"$out"
+is "the dashboard reads the logs of the workers in the namespace of Substrate" "$?" "$out"
 agent_fails "the dashboard without the collector fails" 'agent.dashboard.enabled needs agent.metricsCollector.enabled' --set agent.dashboard.enabled=true
 ! helm template m "$repo/charts/pr-agent-metrics" | grep -q 'grafana_dashboard'
 is "the metrics chart makes no dashboard ConfigMap by default" "$?"
 helm template reviewer-metrics "$repo/charts/pr-agent-metrics" --set dashboard.enabled=true --set dashboard.name=reviewer --set dashboard.actor=ate/rev --show-only templates/dashboard.yaml \
   | python3 -c '
-import json, sys, yaml
+import json, re, sys, yaml
 cm = yaml.safe_load(sys.stdin)
 d = json.loads(cm["data"]["ai-agent-reviewer.json"])
 assert cm["metadata"]["labels"]["grafana_dashboard"] == "1"
-assert d["uid"] == "ai-agent-reviewer" and d["title"] == "Agent: reviewer" and len(d["panels"]) == 16
-exprs = [t["expr"] for p in d["panels"] for t in p.get("targets", [])]
+assert d["uid"] == "ai-agent-reviewer" and d["title"] == "Agent: reviewer" and len(d["panels"]) == 22
+exprs = [t["expr"] for p in d["panels"] for t in p.get("targets", []) if p["datasource"]["type"] == "prometheus"]
+logs = [t["expr"] for p in d["panels"] for t in p.get("targets", []) if p["datasource"]["type"] == "loki"]
+assert len(logs) == 5 and all(re.search(r"^(sum by \(status\) \(count_over_time\()?[{]namespace=\"\$(substrate_)?namespace\", ", e) for e in logs), logs
+assert not re.search(r"__[A-Z_]+__", json.dumps(d)), "a placeholder is left in the dashboard"
 assert not any("[24h]" in e for e in exprs), "a panel has a fixed 24 hour window, and must follow the time range"
 assert all(e.count("increase(") == e.count(" unless max without") and "min_over_time(" in e and "last_over_time(" in e for e in exprs if "increase(" in e), "a panel counts with a bare increase(), which loses the first value of a new series"
 assert all("increase(" not in e for e in exprs if "$__interval" in e), "a chart counts a bucket with increase(), which loses a jump between two buckets"
@@ -527,7 +532,7 @@ assert any("sum by (pr_agent_command)" in t["expr"] and "outcome=\"failed\"" in 
 assert d["time"]["from"] == "now-24h" and "ai-agent" in d["tags"] and d["graphTooltip"] == 1
 assert all("ate_actor=\"ate/rev\"" in e for e in exprs), exprs
 '
-is "the dashboard ConfigMap holds JSON with the uid, the title, 16 panels (13 and 3 section rows), every number on the time range, and the actor in every query" "$?"
+is "the dashboard ConfigMap holds JSON with the uid, the title, 22 panels (18 and 4 section rows), every number on the time range, the actor in every metrics query, and a namespace in every log query" "$?"
 ! grep -q 'PR_REVIEWER__ENABLE_LARGE_PR_CHUNKING' <<<"$(agent_chart --set agent.largeReviews=false --show-only templates/actor.yaml)" && grep -q 'PR_REVIEWER__MAX_NUMBER_OF_CALLS: "5"' <<<"$(agent_chart --set agent.maxReviewCalls=5 --show-only templates/actor.yaml)"
 is "agent.largeReviews and agent.maxReviewCalls set the chunking" "$?"
 grep -q 'CONFIG__AI_TIMEOUT: "300"' <<<"$(agent_chart --set agent.modelTimeoutSeconds=300 --show-only templates/actor.yaml)"

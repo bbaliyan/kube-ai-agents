@@ -13,7 +13,7 @@ kind: Application
       valuesObject:
         {{- $given := $a.metricsApiKeySecret -}}
         {{- $secret := dict "generateToken" (not $given) "secret" (dict "name" (default "pr-agent-metrics" $given.name) "key" (default "password" $given.key)) -}}
-        {{- $dashboard := dict "dashboard" (dict "enabled" $a.dashboard.enabled "name" $a.name "actor" (printf "%s/%s" $a.atespace $a.actorName)) -}}
+        {{- $dashboard := dict "dashboard" (dict "enabled" $a.dashboard.enabled "name" $a.name "actor" (printf "%s/%s" $a.atespace $a.actorName) "substrateNamespace" .Values.substrate.namespace) -}}
         {{- mergeOverwrite (deepCopy $a.metricsCollector.helmValues) $secret $dashboard | toYaml | nindent 8 }}
   destination:
     {{- include "agent.destination" $a | nindent 4 }}

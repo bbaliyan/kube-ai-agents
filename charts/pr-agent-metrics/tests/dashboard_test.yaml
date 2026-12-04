@@ -30,7 +30,7 @@ tests:
           pattern: 'ate_actor=\\"reviews/pr-agent\\"'
       - notMatchRegex:
           path: data["ai-agent-reviewer.json"]
-          pattern: '__NAME__|__ACTOR__'
+          pattern: '__[A-Z_]+__'
 
   - it: fails without a name when it is on
     set:
@@ -45,3 +45,26 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: dashboard.actor is required
+
+  - it: reads the logs from Loki, in the namespace of the release and the namespace of Substrate
+    set:
+      dashboard: {enabled: true, name: reviewer, actor: reviews/pr-agent, substrateNamespace: substrate}
+    release:
+      name: reviewer-metrics
+      namespace: agents
+    asserts:
+      - matchRegex:
+          path: data["ai-agent-reviewer.json"]
+          pattern: '"name": "loki",\s+"label": "Logs",\s+"type": "datasource",\s+"query": "loki"'
+      - matchRegex:
+          path: data["ai-agent-reviewer.json"]
+          pattern: '"name": "namespace",\s+"type": "constant",\s+"query": "agents"'
+      - matchRegex:
+          path: data["ai-agent-reviewer.json"]
+          pattern: '"name": "substrate_namespace",\s+"type": "constant",\s+"query": "substrate"'
+      - matchRegex:
+          path: data["ai-agent-reviewer.json"]
+          pattern: 'pod=~\\"reviewer-webhook-\[a-z0-9\]\+-\[a-z0-9\]\{5\}\\"'
+      - matchRegex:
+          path: data["ai-agent-reviewer.json"]
+          pattern: 'pod=~\\"reviewer-idle-suspend-\.\+\\"'

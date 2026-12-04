@@ -22,6 +22,26 @@
         "query": "prometheus",
         "hide": 2,
         "current": {}
+      },
+      {
+        "name": "loki",
+        "label": "Logs",
+        "type": "datasource",
+        "query": "loki",
+        "hide": 2,
+        "current": {}
+      },
+      {
+        "name": "namespace",
+        "type": "constant",
+        "query": "__AGENT_NAMESPACE__",
+        "hide": 2
+      },
+      {
+        "name": "substrate_namespace",
+        "type": "constant",
+        "query": "__SUBSTRATE_NAMESPACE__",
+        "hide": 2
       }
     ]
   },
@@ -980,11 +1000,219 @@
           "expr": "sum(((increase((max without (job, endpoint, container, service, pod, instance) (pr_agent_tokens_total{ate_actor=\"__ACTOR__\",gen_ai_token_type=\"output\"}))[$__range:1m]) or (min_over_time((max without (job, endpoint, container, service, pod, instance) (pr_agent_tokens_total{ate_actor=\"__ACTOR__\",gen_ai_token_type=\"output\"}))[$__range:1m]) * 0)) + (((((min_over_time((max without (job, endpoint, container, service, pod, instance) (pr_agent_tokens_total{ate_actor=\"__ACTOR__\",gen_ai_token_type=\"output\"}))[$__range:1m]) - last_over_time((max without (job, endpoint, container, service, pod, instance) (pr_agent_tokens_total{ate_actor=\"__ACTOR__\",gen_ai_token_type=\"output\"}))[30d:1m] offset $__range)) >= 0) or (min_over_time((max without (job, endpoint, container, service, pod, instance) (pr_agent_tokens_total{ate_actor=\"__ACTOR__\",gen_ai_token_type=\"output\"}))[$__range:1m]) unless last_over_time((max without (job, endpoint, container, service, pod, instance) (pr_agent_tokens_total{ate_actor=\"__ACTOR__\",gen_ai_token_type=\"output\"}))[30d:1m] offset $__range)) or (min_over_time((max without (job, endpoint, container, service, pod, instance) (pr_agent_tokens_total{ate_actor=\"__ACTOR__\",gen_ai_token_type=\"output\"}))[$__range:1m]) < last_over_time((max without (job, endpoint, container, service, pod, instance) (pr_agent_tokens_total{ate_actor=\"__ACTOR__\",gen_ai_token_type=\"output\"}))[30d:1m] offset $__range))) unless max without (job, endpoint, container, service, pod, instance) (pr_agent_tokens_total{ate_actor=\"__ACTOR__\",gen_ai_token_type=\"output\"} offset $__range)) or (min_over_time((max without (job, endpoint, container, service, pod, instance) (pr_agent_tokens_total{ate_actor=\"__ACTOR__\",gen_ai_token_type=\"output\"}))[$__range:1m]) * 0)))) or vector(0)"
         }
       ]
+    },
+    {
+      "id": 17,
+      "type": "row",
+      "title": "Logs",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 30
+      },
+      "panels": []
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "Webhook requests by status",
+      "description": "Requests to the webhook shim, one colour for each HTTP status. A 401 is a wrong token. A 5xx means the actor did not answer.",
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 31
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "decimals": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 70,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "normal"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "sum by (status) (count_over_time({namespace=\"$namespace\", pod=~\"__NAME__-webhook-[a-z0-9]+-[a-z0-9]{5}\", container=\"envoy\"} |= \"\\\"route\\\":\" | json status [$__auto]))",
+          "legendFormat": "{{status}}",
+          "queryType": "range"
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "type": "logs",
+      "title": "Webhook requests",
+      "description": "One line for each request to the webhook shim: the status, the route, the GitLab event and its ID, the time and the tries. Response flags such as UF or UT tell why the router did not answer.",
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 16,
+        "x": 8,
+        "y": 31
+      },
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true,
+        "dedupStrategy": "none"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "{namespace=\"$namespace\", pod=~\"__NAME__-webhook-[a-z0-9]+-[a-z0-9]{5}\", container=\"envoy\"} |= \"\\\"route\\\":\" | json | line_format \"{{.status}} {{.method}} {{.route}}{{with .gitlab_event}} | {{.}}{{end}}{{with .gitlab_event_uuid}} | {{.}}{{end}} | {{.duration_ms}} ms, {{.attempts}} tries, flags {{.response_flags}}\"",
+          "queryType": "range"
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "type": "logs",
+      "title": "pr-agent",
+      "description": "What pr-agent writes: the commands it runs, the merge requests it sees, errors and tracebacks. The workers are shared, so this shows every actor of the install.",
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "gridPos": {
+        "h": 12,
+        "w": 24,
+        "x": 0,
+        "y": 39
+      },
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true,
+        "dedupStrategy": "none"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "{namespace=\"$substrate_namespace\", container=\"worker\"} !~ \"^\\\\{\\\"time\\\":\"",
+          "queryType": "range"
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "type": "logs",
+      "title": "Actor resume, suspend and checkpoint",
+      "description": "What the control plane, the router, the node agent and the workers log when an actor resumes, is suspended, is checkpointed or is restored. It shows every actor of the install.",
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 0,
+        "y": 51
+      },
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true,
+        "dedupStrategy": "none"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "{namespace=\"$substrate_namespace\", container=~\"ate-api-server|atenet-router|atelet|worker\"} |~ `\"msg\":\\s*\"[^\"]*(?i:resum|suspend|checkpoint|restor)` | json | line_format \"{{.container}}: {{.msg}}{{with .actor}} ({{.}}){{end}}\"",
+          "queryType": "range"
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "type": "logs",
+      "title": "Idle suspend decisions",
+      "description": "What the idle suspend job decided for this actor on each run: busy, idle and suspended, or nothing to do, with the signals. Errors of the job show too.",
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 12,
+        "y": 51
+      },
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true,
+        "dedupStrategy": "none"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "{namespace=\"$namespace\", pod=~\"__NAME__-idle-suspend-.+\", container=\"idle-suspend\"} |~ \"__ACTOR__|ERROR|FAILED\"",
+          "queryType": "range"
+        }
+      ]
     }
   ],
   "graphTooltip": 1,
   "timezone": "browser",
-  "description": "How one pr-agent agent is used: reviews, failures, models and tokens. Every number follows the time range at the top right.",
+  "description": "How one pr-agent agent is used: reviews, failures, models and tokens, and its logs. Every number follows the time range at the top right.",
   "timepicker": {
     "refresh_intervals": [
       "1m",
