@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "additionalProperties": false,
-  "required": ["actors", "schedule", "idleMinutes", "idleCpuCores", "suspendMode", "prometheus", "queries", "substrate", "image"],
+  "required": ["actors", "schedule", "idleMinutes", "resumeGraceMinutes", "idleCpuCores", "suspendMode", "prometheus", "queries", "substrate", "image"],
   "properties": {
     "busy": {
       "type": "object",
@@ -28,6 +28,7 @@
     },
     "schedule": { "type": "string", "minLength": 1 },
     "idleMinutes": { "type": "integer", "minimum": 1 },
+    "resumeGraceMinutes": { "type": "integer", "minimum": 0 },
     "idleCpuCores": { "type": "number", "minimum": 0 },
     "suspendMode": { "enum": ["async", "sync"] },
     "prometheus": {

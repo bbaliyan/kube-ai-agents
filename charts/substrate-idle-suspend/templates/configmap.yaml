@@ -19,6 +19,7 @@ data:
     QUERY_TIMEOUT={{ .Values.prometheus.timeoutSeconds }}
     BUSY_ENABLED={{ .Values.busy.enabled }}
     BUSY_MAX_MINUTES={{ .Values.busy.maxMinutes }}
+    RESUME_GRACE_MINUTES={{ .Values.resumeGraceMinutes }}
   query.health.envoy: |
     {{- .Values.queries.health.envoy | nindent 4 }}
   query.health.egress: |
