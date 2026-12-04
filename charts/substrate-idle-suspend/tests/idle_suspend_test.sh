@@ -34,7 +34,11 @@ case "$1 $2" in
     [ -e "$f" ] || { echo "rpc error: code = NotFound desc = actor not found" >&2; exit 1; }
     read -r state template <"$f"
     if [ -e "$s/bad-json" ]; then echo "not json"; exit 0; fi
-    jq -n --arg st "$state" --arg t "$template" --arg a "$atespace" '{actorTemplate:{name:$t,atespace:$a},status:{state:$st}}' ;;
+    # $STATE/update-time holds metadata.updateTime: a timestamp, MISSING or a bad value. The
+    # default is a day ago, outside any grace.
+    updated="$(cat "$s/update-time" 2>/dev/null || date -u -d '-1 day' +%Y-%m-%dT%H:%M:%S.%6NZ)"
+    jq -n --arg st "$state" --arg t "$template" --arg a "$atespace" --arg u "$updated" \
+      '{metadata:(if $u == "MISSING" then {} else {updateTime:$u} end),actorTemplate:{name:$t,atespace:$a},status:{state:$st}}' ;;
   "suspend actor")
     echo "suspend actor $3 -a $atespace" >>"$s/calls"
     [ ! -e "$s/suspend-error" ] || { echo "rpc error: code = Internal desc = failed" >&2; exit 1; } ;;
@@ -107,7 +111,7 @@ done
 
 state="$work/state"
 reset() {
-  rm -f "$state"/bad-json "$state"/calls "$state"/queries "$state"/signals "$state"/value.* "$state"/get-error "$state"/suspend-error "$state"/curl-stdin "$state"/actors/*
+  rm -f "$state"/bad-json "$state"/update-time "$state"/calls "$state"/queries "$state"/signals "$state"/value.* "$state"/get-error "$state"/suspend-error "$state"/curl-stdin "$state"/actors/*
   : >"$state/calls"
   : >"$state/queries"
   : >"$state/signals"
@@ -257,6 +261,32 @@ test ! -s "$state/queries" || fail "the script queried Prometheus for an actor t
 for other in ACTOR_STATE_RESUMING ACTOR_STATE_SUSPENDING ACTOR_STATE_CRASHED ACTOR_STATE_REVERTING; do
   echo "$other pr-review-0123456789" >"$state/actors/reviews.pr-review"
   expect_no_suspend "an actor in $other is left alone"
+done
+
+# The resume grace. Every signal reads idle in these cases, as it did 4 seconds after a real resume.
+reset
+date -u -d '-4 seconds' +%Y-%m-%dT%H:%M:%S.%6NZ >"$state/update-time"
+expect_no_suspend "an actor that resumed 4 seconds ago is left alone although every signal reads idle"
+grep -q 'within the grace of 2 minutes' "$work/out" || fail "the output did not name the grace"
+test ! -s "$state/queries" || fail "the script queried Prometheus for an actor within the grace"
+
+reset
+date -u -d '-90 seconds' +%Y-%m-%dT%H:%M:%SZ >"$state/update-time"
+expect_no_suspend "an actor that changed 90 seconds ago, inside the grace, is left alone"
+
+reset
+date -u -d '-150 seconds' +%Y-%m-%dT%H:%M:%S.%3NZ >"$state/update-time"
+expect_suspend "an idle actor that changed 150 seconds ago, after the grace, is suspended"
+
+reset
+date -u -d '+30 seconds' +%Y-%m-%dT%H:%M:%SZ >"$state/update-time"
+expect_no_suspend "a time in the future (a clock behind) counts as within the grace"
+
+for bad in MISSING not-a-time 2026-13-45T99:00:00Z; do
+  reset
+  echo "$bad" >"$state/update-time"
+  expect_failure_no_suspend "an update time of $bad fails the run"
+  grep -q 'no valid metadata.updateTime' "$work/out" || fail "the output did not name the bad update time"
 done
 
 reset

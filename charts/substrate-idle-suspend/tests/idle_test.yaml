@@ -54,6 +54,29 @@ tests:
           path: data["config.env"]
           pattern: "IDLE_MINUTES=31"
 
+  - it: defaults the resume grace to 2 minutes
+    template: templates/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.env"]
+          pattern: "RESUME_GRACE_MINUTES=2\n"
+
+  - it: takes the resume grace from the values, 0 included
+    template: templates/configmap.yaml
+    set:
+      resumeGraceMinutes: 0
+    asserts:
+      - matchRegex:
+          path: data["config.env"]
+          pattern: "RESUME_GRACE_MINUTES=0\n"
+
+  - it: rejects a negative resume grace
+    template: templates/configmap.yaml
+    set:
+      resumeGraceMinutes: -1
+    asserts:
+      - failedTemplate: {}
+
   - it: lists the actors and the idle settings in the ConfigMap
     template: templates/configmap.yaml
     values:

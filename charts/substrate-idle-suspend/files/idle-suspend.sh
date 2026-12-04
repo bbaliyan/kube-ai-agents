@@ -10,6 +10,12 @@
 # idle. An error in any step, such as a failed query, a query with no sample or an unknown value,
 # ends the run with a non-zero exit code and suspends nothing for that actor.
 #
+# Prometheus sees a resume, a request or a command only after its next scrape, so every signal
+# reads idle for a short time after a resume. The script therefore leaves an actor whose control
+# plane record changed less than RESUME_GRACE_MINUTES ago. Upstream v1.0.1 has no field for the time
+# of the last resume (agent-substrate/substrate issue 424), so the script uses metadata.updateTime,
+# which every update of the actor sets, a resume included.
+#
 # Input: $CONFIG_DIR/actors holds one line for each actor, atespace/name. config.env holds the
 # settings. With BUSY_ENABLED=true the optional busy signal runs, and query.busy.cap holds the stale-value cap. query.<signal> holds the PromQL of each signal, and query.health.<source> the query
 # that shows the source of a signal exists. Each query returns one sample.
@@ -21,7 +27,7 @@ TOKEN_FILE="${TOKEN_FILE:-/var/run/ate/token}"
 WORK="$(mktemp -d)"
 export ATE_NAMESPACE="$NS"
 
-IDLE_MINUTES="" IDLE_CPU_CORES="" SUSPEND_MODE="" PROMETHEUS_URL="" QUERY_TIMEOUT="" BUSY_ENABLED="" BUSY_MAX_MINUTES="" ACTOR=""
+IDLE_MINUTES="" IDLE_CPU_CORES="" SUSPEND_MODE="" PROMETHEUS_URL="" QUERY_TIMEOUT="" BUSY_ENABLED="" BUSY_MAX_MINUTES="" RESUME_GRACE_MINUTES="" ACTOR=""
 VALUE=""
 
 log() { printf '%s\n' "$*"; }
@@ -33,11 +39,11 @@ load_config() {
   local key value
   while IFS='=' read -r key value; do
     case "$key" in
-      IDLE_MINUTES | IDLE_CPU_CORES | SUSPEND_MODE | PROMETHEUS_URL | QUERY_TIMEOUT | BUSY_ENABLED | BUSY_MAX_MINUTES) printf -v "$key" '%s' "$value" ;;
+      IDLE_MINUTES | IDLE_CPU_CORES | SUSPEND_MODE | PROMETHEUS_URL | QUERY_TIMEOUT | BUSY_ENABLED | BUSY_MAX_MINUTES | RESUME_GRACE_MINUTES) printf -v "$key" '%s' "$value" ;;
     esac
   done <"$CONFIG_DIR/config.env"
   local name
-  for name in IDLE_MINUTES IDLE_CPU_CORES SUSPEND_MODE PROMETHEUS_URL QUERY_TIMEOUT BUSY_ENABLED BUSY_MAX_MINUTES; do
+  for name in IDLE_MINUTES IDLE_CPU_CORES SUSPEND_MODE PROMETHEUS_URL QUERY_TIMEOUT BUSY_ENABLED BUSY_MAX_MINUTES RESUME_GRACE_MINUTES; do
     [ -n "${!name}" ] || { err "$name is not set in config.env"; return 1; }
   done
 }
@@ -97,6 +103,14 @@ check_actor() {
   state="$(jq -r '.status.state // ""' <<<"$json")" || { err "the state of actor $atespace/$name is not valid JSON"; return 1; }
   if [ "$state" != ACTOR_STATE_RUNNING ]; then
     log "Actor $atespace/$name is ${state:-without a state}. Nothing to do."
+    return 0
+  fi
+  local age
+  # A clock that runs behind gives a negative age, which counts as within the grace.
+  age="$(jq -r '(now - (.metadata.updateTime | sub("[.][0-9]+"; "") | fromdateiso8601)) | floor' <<<"$json" 2>/dev/null)" &&
+    [[ "$age" =~ ^-?[0-9]+$ ]] || { err "actor $atespace/$name has no valid metadata.updateTime"; return 1; }
+  if [ "$age" -lt $((RESUME_GRACE_MINUTES * 60)) ]; then
+    log "Actor $atespace/$name changed ${age}s ago, within the grace of $RESUME_GRACE_MINUTES minutes. Nothing to do."
     return 0
   fi
   template="$(jq -r '.actorTemplate.name // ""' <<<"$json")" || return 1

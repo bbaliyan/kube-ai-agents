@@ -9,6 +9,11 @@ schedule: "*/5 * * * *"
 # An actor must show no activity for this many minutes before it is suspended.
 idleMinutes: 30
 
+# An actor that changed state less than this many minutes ago is left alone. Prometheus sees a
+# resume only after its next scrape, so every signal reads idle just after a resume. Keep it above
+# the scrape interval plus the schedule interval. 0 turns the grace off.
+resumeGraceMinutes: 2
+
 # The actor is idle when it used fewer CPU cores than this over the idle time.
 idleCpuCores: 0.05
 
