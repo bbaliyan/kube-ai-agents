@@ -155,6 +155,66 @@ tests:
       - containsDocument: {kind: ServiceAccount, apiVersion: v1, name: bot-webhook}
         documentIndex: 0
 
+  - it: logs each request but the probes to stdout, with the GitLab event headers
+    template: templates/shim.yaml
+    documentSelector:
+      path: kind
+      value: ConfigMap
+    asserts:
+      - matchRegex:
+          path: data["envoy.yaml"]
+          pattern: 'name: envoy.access_loggers.stdout'
+      - matchRegex:
+          path: data["envoy.yaml"]
+          pattern: 'header: \{name: ":path", string_match: \{exact: /healthz\}, invert_match: true\}'
+      - matchRegex:
+          path: data["envoy.yaml"]
+          pattern: 'gitlab_event: "%REQ\(X-GITLAB-EVENT\):64%"'
+      - matchRegex:
+          path: data["envoy.yaml"]
+          pattern: 'gitlab_event_uuid: "%REQ\(X-GITLAB-EVENT-UUID\):64%"'
+      - matchRegex:
+          path: data["envoy.yaml"]
+          pattern: 'response_flags: "%RESPONSE_FLAGS%"'
+      - matchRegex:
+          path: data["envoy.yaml"]
+          pattern: 'path: "%PATH\(NQ:PATH\):256%"'
+      - matchRegex:
+          path: data["envoy.yaml"]
+          pattern: 'route: "%ROUTE_NAME%"'
+
+  - it: never logs the token or an auth header
+    template: templates/shim.yaml
+    set:
+      pipeline:
+        enabled: true
+        issuer: https://gitlab.example.com
+        jwksUri: https://gitlab.example.com/oauth/discovery/keys
+        namespacePaths: [group]
+    documentSelector:
+      path: kind
+      value: ConfigMap
+    asserts:
+      - notMatchRegex:
+          path: data["envoy.yaml"]
+          pattern: '(?i)%(REQ|REQ_WITHOUT_QUERY)\((x-gitlab-token|authorization|proxy-authorization|cookie)[):?]'
+      # Three request headers only: the method and the two GitLab event headers.
+      - notMatchRegex:
+          path: data["envoy.yaml"]
+          pattern: '(?s)(%REQ.*){4}'
+
+  - it: logs nothing when the access log is off
+    template: templates/shim.yaml
+    set:
+      accessLog: {enabled: false}
+    documentSelector:
+      path: kind
+      value: ConfigMap
+    asserts:
+      - notMatchRegex:
+          path: data["envoy.yaml"]
+          pattern: 'access_log'
+
   - it: removes trailing white space from the secret file before the compare
     template: templates/shim.yaml
     documentSelector:
@@ -589,7 +649,7 @@ tests:
           pattern: 'replace\("x-gitlab-token", "internal-hop-from-the-webhook-shim"\)'
       - matchRegex:
           path: data["envoy.yaml"]
-          pattern: '- match: \{prefix: /\}'
+          pattern: '- name: webhook\n\s+match: \{prefix: /\}'
 
   - it: fetches the keys over TLS, checks the host name and trusts the CA of the ConfigMap
     template: templates/shim.yaml

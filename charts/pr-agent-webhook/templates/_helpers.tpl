@@ -34,6 +34,10 @@ static_resources:
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
                 stat_prefix: webhook
+{{- if dig "accessLog" "enabled" true .Values.AsMap }}
+                access_log:
+                  {{- include "pr-agent-webhook.accessLog" . | nindent 18 }}
+{{- end }}
                 route_config:
                   virtual_hosts:
                     - name: webhook
@@ -44,7 +48,8 @@ static_resources:
 {{- if $v.pipeline.enabled }}
                         {{- include "pr-agent-webhook.pipelineRoute" . | nindent 24 }}
 {{- end }}
-                        - match: {prefix: /}
+                        - name: webhook
+                          match: {prefix: /}
                           route:
                             {{- include "pr-agent-webhook.routeAction" . | nindent 28 }}
                 http_filters:
@@ -134,6 +139,29 @@ resources:
           matcher: {exact: {{ .Values.router.host | quote }}}
 {{- end -}}
 
+{{- /* The format names each field, so a header that holds a secret (X-Gitlab-Token, Authorization) never reaches the log. path is the path after a rewrite: the original path would come from x-envoy-original-path, which a caller can set, so route names the route. The caps keep a caller from writing long lines without the secret. */ -}}
+{{- define "pr-agent-webhook.accessLog" -}}
+- name: envoy.access_loggers.stdout
+  filter:
+    header_filter:
+      header: {name: ":path", string_match: {exact: /healthz}, invert_match: true}
+  typed_config:
+    "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+    log_format:
+      json_format:
+        time: "%START_TIME%"
+        method: "%REQ(:METHOD)%"
+        route: "%ROUTE_NAME%"
+        path: "%PATH(NQ:PATH):256%"
+        status: "%RESPONSE_CODE%"
+        response_flags: "%RESPONSE_FLAGS%"
+        duration_ms: "%DURATION%"
+        attempts: "%UPSTREAM_REQUEST_ATTEMPT_COUNT%"
+        upstream_host: "%UPSTREAM_HOST%"
+        gitlab_event: "%REQ(X-GITLAB-EVENT):64%"
+        gitlab_event_uuid: "%REQ(X-GITLAB-EVENT-UUID):64%"
+{{- end -}}
+
 {{- /* Where the shim sends an accepted request: the router, with the retry policy. */ -}}
 {{- define "pr-agent-webhook.routeAction" -}}
 {{- $retries := .Values.retries | int -}}
@@ -164,7 +192,8 @@ retry_policy:
 {{- if not $v.pipeline.namespacePaths -}}
 {{- fail "pipeline.enabled needs pipeline.namespacePaths, the GitLab groups whose pipelines may ask for a review" -}}
 {{- end -}}
-- match: {path: {{ $v.pipeline.path | quote }}}
+- name: pipeline
+  match: {path: {{ $v.pipeline.path | quote }}}
   route:
     {{- include "pr-agent-webhook.routeAction" . | nindent 4 }}
     prefix_rewrite: /webhook
