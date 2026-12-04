@@ -13,5 +13,7 @@ data:
     {{- .Files.Get "files/dashboard.json"
       | replace "__NAME__" (required "dashboard.name is required when the dashboard is on" .Values.dashboard.name)
       | replace "__ACTOR__" (required "dashboard.actor is required when the dashboard is on, in the form <atespace>/<actor name>" .Values.dashboard.actor)
+      | replace "__AGENT_NAMESPACE__" .Release.Namespace
+      | replace "__SUBSTRATE_NAMESPACE__" .Values.dashboard.substrateNamespace
       | nindent 4 }}
 {{- end }}

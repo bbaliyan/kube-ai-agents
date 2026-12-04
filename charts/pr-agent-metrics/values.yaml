@@ -52,7 +52,10 @@ nodeSelector: {}
 
 # An optional Grafana dashboard of one agent, as a ConfigMap that the Grafana sidecar loads. name is the agent name
 # (the dashboard is `Agent: <name>`). actor is the ate_actor label of its metrics: <atespace>/<actor name>.
+# substrateNamespace is the namespace of the Substrate install, where the log panels find the workers and the
+# control plane. The other log panels read the namespace of this release.
 dashboard:
   enabled: false
   name: ""
   actor: ""
+  substrateNamespace: ate-system

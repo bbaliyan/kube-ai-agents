@@ -235,11 +235,14 @@ Six numbers sit at the top:
 - Model calls per review. A review that is cut into chunks shows a higher number.
 - Tokens used.
 
-Below them are three sections:
+Below them are four sections:
 
 - Activity: Work started, in bars (pr-agent counts a command when it starts), and Busy time, on the same time scale.
 - Models and failures: a timeline with one row for each model, which shows when each one answered (a fallback model has its own orange row), and the failed commands over time, with one colour for each command (review, describe, ask). An empty chart means no failures.
 - Details: a table of the models that answered, with their role (main or fallback) and their commands, and the tokens read and written by the model.
+- Logs: the webhook requests by status, and one line for each request (see "Webhook access log"). Then what pr-agent writes, the actor resume, suspend and checkpoint events of Substrate, and the decisions of the idle suspend job.
+
+The logs come from Loki. Grafana needs a Loki data source, and the log collector must give each line the labels `namespace`, `pod` and `container`. The webhook and idle suspend panels read the namespace of the agent. The pr-agent and actor panels read the namespace of the Substrate install, `substrate.namespace`. The workers are shared, so those two panels show every actor of the install.
 
 The counters need care. After a restart of the collector, a counter comes back as a new series with its old value. So each query first merges the series that differ only in scrape labels, such as `pod`. A bar compares the counter with its value one step before. If the series was not there then, the bar compares with its latest value of the 30 days before. A counter that is lower than before started again, for example after a restart of a worker, and counts its new value. A number reads the growth in the time range with `increase()`. If a series is not there at the start of the range, the number also adds the step from its latest known value to its lowest value in the range. Three cases can still be wrong. A series that was away for more than 30 days counts its whole value again. A series that is away at the start of the range and restarts inside it can read high or low. The latest value is read once a minute, so a command in the last minute before a series goes away can count twice.
 
