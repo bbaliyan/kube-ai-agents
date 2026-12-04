@@ -83,7 +83,7 @@ Also:
 
 ## Webhook access log
 
-The shim writes one JSON line to stdout for each request, but not for the probes. A line holds the time, the method, the path without the query, the status, the Envoy response flags, the duration in milliseconds, the number of tries, the router host, and the headers `X-Gitlab-Event` and `X-Gitlab-Event-UUID`. It never holds `X-Gitlab-Token` or an auth header. To turn it off, set `webhook.accessLog.enabled: false`.
+The shim writes one JSON line to stdout for each request, but not for the probes. A line holds the time, the method, the route (`webhook` or `pipeline`), the path without the query, the status, the Envoy response flags, the duration in milliseconds, the number of tries, the router address, and the headers `X-Gitlab-Event` and `X-Gitlab-Event-UUID`. It never holds `X-Gitlab-Token` or an auth header. To turn it off, set `webhook.accessLog.enabled: false`.
 
 ## Names
 

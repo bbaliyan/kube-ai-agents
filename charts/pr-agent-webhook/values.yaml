@@ -31,9 +31,7 @@ retries: 2
 perTryTimeoutSeconds: 60
 timeoutSeconds: 190
 
-# One JSON line on stdout for each request but the probes: the time, the method, the path, the status,
-# the response flags, the duration, the tries, the router host and the GitLab event headers. It never
-# holds a token.
+# One JSON line on stdout for each request but the probes. See the README, "Webhook access log".
 accessLog:
   enabled: true
 

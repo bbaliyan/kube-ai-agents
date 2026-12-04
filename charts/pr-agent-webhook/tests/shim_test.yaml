@@ -169,16 +169,19 @@ tests:
           pattern: 'header: \{name: ":path", string_match: \{exact: /healthz\}, invert_match: true\}'
       - matchRegex:
           path: data["envoy.yaml"]
-          pattern: 'gitlab_event: "%REQ\(X-GITLAB-EVENT\)%"'
+          pattern: 'gitlab_event: "%REQ\(X-GITLAB-EVENT\):64%"'
       - matchRegex:
           path: data["envoy.yaml"]
-          pattern: 'gitlab_event_uuid: "%REQ\(X-GITLAB-EVENT-UUID\)%"'
+          pattern: 'gitlab_event_uuid: "%REQ\(X-GITLAB-EVENT-UUID\):64%"'
       - matchRegex:
           path: data["envoy.yaml"]
           pattern: 'response_flags: "%RESPONSE_FLAGS%"'
       - matchRegex:
           path: data["envoy.yaml"]
-          pattern: 'path: "%PATH\(NQ:ORIG_OR_PATH\)%"'
+          pattern: 'path: "%PATH\(NQ:PATH\):256%"'
+      - matchRegex:
+          path: data["envoy.yaml"]
+          pattern: 'route: "%ROUTE_NAME%"'
 
   - it: never logs the token or an auth header
     template: templates/shim.yaml
@@ -195,6 +198,10 @@ tests:
       - notMatchRegex:
           path: data["envoy.yaml"]
           pattern: '(?i)%(REQ|REQ_WITHOUT_QUERY)\((x-gitlab-token|authorization|proxy-authorization|cookie)[):?]'
+      # Three request headers only: the method and the two GitLab event headers.
+      - notMatchRegex:
+          path: data["envoy.yaml"]
+          pattern: '(?s)(%REQ.*){4}'
 
   - it: logs nothing when the access log is off
     template: templates/shim.yaml
@@ -642,7 +649,7 @@ tests:
           pattern: 'replace\("x-gitlab-token", "internal-hop-from-the-webhook-shim"\)'
       - matchRegex:
           path: data["envoy.yaml"]
-          pattern: '- match: \{prefix: /\}'
+          pattern: '- name: webhook\n\s+match: \{prefix: /\}'
 
   - it: fetches the keys over TLS, checks the host name and trusts the CA of the ConfigMap
     template: templates/shim.yaml
