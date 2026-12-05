@@ -1,0 +1,66 @@
+suite: session-gate
+templates:
+  - templates/session-gate.yaml
+tests:
+  - it: runs the pinned image as a non-root user with a read-only root
+    documentIndex: 1
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: '@sha256:[0-9a-f]{64}$'
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: true
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.runAsNonRoot
+          value: true
+
+  - it: passes the router, the API, the held requests and the cache time
+    documentIndex: 1
+    set:
+      router: router.other.svc:8443
+      api: api.other.svc:443
+      held: [GET /a, POST /b]
+      cacheSeconds: 7
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - -router=router.other.svc:8443
+            - -api=api.other.svc:443
+            - -held=GET /a,POST /b
+            - -cache=7s
+
+  - it: runs as its ServiceAccount, with a pod certificate for the router and a token for the API
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: session-gate
+      - equal:
+          path: spec.template.spec.volumes[0].projected.sources[0].podCertificate.signerName
+          value: podidentity.podcert.ate.dev/identity
+      - equal:
+          path: spec.template.spec.volumes[1].projected.sources[0].serviceAccountToken.audience
+          value: api.ate-system.svc
+      - equal:
+          path: spec.template.spec.volumes[1].projected.sources[1].clusterTrustBundle.signerName
+          value: servicedns.podcert.ate.dev/identity
+
+  - it: admits only the ingress by default
+    documentIndex: 3
+    asserts:
+      - equal:
+          path: spec.ingress[0].from[0].podSelector.matchLabels["app.kubernetes.io/name"]
+          value: traefik
+      - equal:
+          path: spec.ingress[0].ports[0].port
+          value: 8080
+
+  - it: names every object after the value name
+    set:
+      name: other-gate
+    asserts:
+      - equal:
+          path: metadata.name
+          value: other-gate
