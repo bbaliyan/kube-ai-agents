@@ -1,0 +1,163 @@
+{{- $name := .Release.Name }}
+{{- $labels := dict "app.kubernetes.io/name" "opencode-controller" "app.kubernetes.io/instance" .Release.Name }}
+{{- $known := list }}
+{{- range .Values.connectors }}{{ $known = append $known .name }}{{ end }}
+{{- range .Values.profiles }}
+{{- $profile := .name }}
+{{- range .connectors }}
+{{- if not (has . $known) }}{{ fail (printf "profile %s names the unknown connector %s" $profile .) }}{{ end }}
+{{- end }}
+{{- end }}
+{{- $config := dict
+  "host" .Values.host
+  "namespace" .Release.Namespace
+  "substrate" .Values.substrate
+  "oidc" .Values.oidc
+  "pool" .Values.pool
+  "idleMinutes" .Values.idleMinutes
+  "profiles" .Values.profiles
+  "connectors" .Values.connectors
+  "egress" .Values.egress }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels: {{ toYaml $labels | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  labels: {{ toYaml $labels | nindent 4 }}
+rules:
+  - apiGroups: [opencode.bbaliyan.github.io]
+    resources: [sessions]
+    verbs: [get, list, watch, create, update]
+  - apiGroups: [opencode.bbaliyan.github.io]
+    resources: [sessions/status]
+    verbs: [get, update]
+  # The transcripts of the sleeping sessions.
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, list, watch, create, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  labels: {{ toYaml $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels: {{ toYaml $labels | nindent 4 }}
+data:
+  config.json: {{ toJson $config | quote }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{ toYaml $labels | nindent 4 }}
+spec:
+  # One replica: a single loop decides the pool and the queue for all sessions.
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{ toYaml $labels | nindent 6 }}
+  template:
+    metadata:
+      labels: {{ toYaml $labels | nindent 8 }}
+      annotations:
+        checksum/config: {{ toJson $config | sha256sum }}
+    spec:
+      serviceAccountName: {{ $name }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: controller
+          image: {{ .Values.image }}
+          args:
+            - -router-addr=atenet-router.{{ .Values.substrate.namespace }}.svc:443
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 20
+          resources: {{ toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/opencode-controller, readOnly: true}
+            - {name: secrets, mountPath: /var/run/secrets/opencode-controller, readOnly: true}
+            - {name: ate-api, mountPath: /var/run/ate, readOnly: true}
+            - {name: router-client, mountPath: /var/run/router-client, readOnly: true}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $name }}
+        - name: secrets
+          secret:
+            secretName: {{ .Values.secret.name }}
+            items:
+              - {key: oidc-client-secret, path: oidc-client-secret}
+              - {key: cookie-key, path: cookie-key}
+              - {key: opencode-password, path: opencode-password}
+        # The token authenticates the controller to ate-api-server. Its audience is the name of the API Service.
+        # The trust bundle signs the serving certificate of the API.
+        - name: ate-api
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: api.{{ .Values.substrate.namespace }}.svc
+                  expirationSeconds: 3600
+                  path: token
+              - clusterTrustBundle:
+                  signerName: servicedns.podcert.ate.dev/identity
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: api-ca.pem
+        # The pod identity certificate gives atenet-router the SPIFFE ID of the service account.
+        - name: router-client
+          projected:
+            sources:
+              - podCertificate:
+                  signerName: podidentity.podcert.ate.dev/identity
+                  keyType: ECDSAP256
+                  credentialBundlePath: credential-bundle.pem
+              - clusterTrustBundle:
+                  signerName: servicedns.podcert.ate.dev/identity
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: router-ca.pem
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{ toYaml $labels | nindent 4 }}
+spec:
+  selector: {{ toYaml $labels | nindent 4 }}
+  ports:
+    - {name: http, port: 8080, targetPort: http}

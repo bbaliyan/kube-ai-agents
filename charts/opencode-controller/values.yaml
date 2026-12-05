@@ -1,0 +1,85 @@
+# The opencode-controller image of this repository. The all-zero digest never pulls. Set the digest of the published image.
+image: ghcr.io/bbaliyan/kube-ai-agents/opencode-controller:main-0000000@sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+# The public host of the controller. It serves the list of sessions at https://<host>/ and each session at
+# https://<session>.<host>/, so route <host> and *.<host> to the Service, with TLS.
+host: ""
+
+# The OIDC login. Register https://<host>/callback as the redirect URI.
+oidc:
+  issuer: ""
+  clientID: ""
+  scopes: [openid, profile, email]
+  # The claim of the ID token that names the owner of a session.
+  ownerClaim: sub
+
+# A Secret in the release namespace with these keys:
+#   oidc-client-secret  the client secret of the OIDC application
+#   cookie-key          at least 32 random characters that sign the login cookie
+#   opencode-password   the OpenCode password of the actor template (OPENCODE_SERVER_PASSWORD)
+secret:
+  name: ""
+
+substrate:
+  # The namespace of ate-api-server and atenet-router. Must be ate-system: upstream installs there only.
+  namespace: ate-system
+  # The atespace of the template and of the actors of the sessions.
+  atespace: ""
+  # The name of the ActorTemplate that each session starts from.
+  template: ""
+  # Labels of the workers that run the actors. Empty takes the selector of the template.
+  workerSelector: {}
+
+pool:
+  # The number of actors that may hold a worker at once. Match the replicas of the worker pool.
+  size: 2
+  # The number of sessions that may wait for a worker. A new session is refused when the queue is full.
+  queueLength: 50
+
+# A session that ran no turn for this many minutes is suspended. A turn that waits for a permission prompt counts as idle.
+idleMinutes: 15
+
+# The use cases. agent is the OpenCode agent of the first session; connectors start on.
+profiles:
+  - name: analysis
+    description: Read logs, documents and code. No edits.
+    agent: plan
+    connectors: []
+  - name: diagnose
+    description: Find the cause of a production issue with read-only access.
+    agent: plan
+    connectors: []
+  - name: fix
+    description: Change code and open a merge request.
+    agent: build
+    connectors: []
+
+# The catalog of connectors: named sets of endpoints with an optional credential, added by the egress gateway.
+# {user} in the credential URI becomes the user key of the session owner, which the start page shows.
+connectors: []
+#  - name: git
+#    hosts: [git.example.com]
+#    ports: [443]
+#    credential:
+#      header: Authorization
+#      prefix: "Bearer "
+#      uri: ate-secret://k8s.io/<provider>/<namespace>/{user}-git
+
+egress:
+  # The rules of every session, for example the model gateway and the object store. Use full
+  # <svc>.<namespace>.svc.cluster.local names: an actor has no DNS search domains.
+  base: []
+  #  - protocol: http
+  #    hosts: [model-gateway.agents.svc.cluster.local]
+  #    ports: [4000]
+  # The hosts and ports that the owner of a session may grant. A host outside needs the admin.
+  ceiling:
+    hosts: []
+    ports: [443]
+  # Host patterns that no connector and no grant reaches.
+  deny: []
+
+resources:
+  requests: {cpu: 50m, memory: 64Mi}
+  limits: {memory: 256Mi}
+nodeSelector: {}

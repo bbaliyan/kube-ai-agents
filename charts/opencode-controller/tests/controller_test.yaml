@@ -1,0 +1,86 @@
+suite: opencode-controller
+templates:
+  - templates/controller.yaml
+values:
+  - ../../../tests/values/opencode-controller/minimal.yaml
+release:
+  name: opencode-controller
+  namespace: agents
+tests:
+  - it: runs one pinned replica as a non-root user with a read-only root
+    template: templates/controller.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: '@sha256:[0-9a-f]{64}$'
+      - equal: {path: spec.replicas, value: 1}
+      - equal: {path: spec.template.spec.securityContext.runAsNonRoot, value: true}
+      - equal: {path: 'spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem', value: true}
+
+  - it: reaches ate-api-server with a token for the API Service and the trust bundle of its certificate
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes[2].projected.sources[0].serviceAccountToken.audience
+          value: api.ate-system.svc
+      - equal:
+          path: spec.template.spec.volumes[2].projected.sources[1].clusterTrustBundle.signerName
+          value: servicedns.podcert.ate.dev/identity
+
+  - it: reaches atenet-router with a pod certificate, so the router sees its SPIFFE ID
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes[3].projected.sources[0].podCertificate.signerName
+          value: podidentity.podcert.ate.dev/identity
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: -router-addr=atenet-router.ate-system.svc:443
+
+  - it: mounts only the three keys of the Secret
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal: {path: 'spec.template.spec.volumes[1].secret.secretName', value: opencode-controller}
+      - lengthEqual: {path: 'spec.template.spec.volumes[1].secret.items', count: 3}
+
+  - it: grants only sessions, their status and the transcripts
+    documentSelector: {path: kind, value: Role}
+    asserts:
+      - lengthEqual: {path: rules, count: 3}
+      - equal: {path: 'rules[0].resources', value: [sessions]}
+      - notContains: {path: 'rules[0].verbs', content: delete}
+      - equal: {path: 'rules[2].resources', value: [configmaps]}
+
+  - it: writes the config with the release namespace and the defaults
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - matchRegex: {path: 'data["config.json"]', pattern: '"namespace":"agents"'}
+      - matchRegex: {path: 'data["config.json"]', pattern: '"pool":\{"queueLength":50,"size":2\}'}
+      - matchRegex: {path: 'data["config.json"]', pattern: '"idleMinutes":15'}
+
+  - it: restarts the pod when the config changes
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      idleMinutes: 30
+    asserts:
+      - exists: {path: 'spec.template.metadata.annotations["checksum/config"]'}
+
+  - it: refuses a profile that names an unknown connector
+    set:
+      profiles: [{name: fix, agent: build, connectors: [git]}]
+    asserts:
+      - failedTemplate:
+          errorMessage: profile fix names the unknown connector git
+
+  - it: refuses a credential URI without the user key
+    set:
+      connectors: [{name: git, hosts: [git.example.com], credential: {header: Authorization, uri: "ate-secret://k8s.io/tokens/agents/shared"}}]
+    asserts:
+      - failedTemplate: {}
+
+  - it: refuses missing consumer values
+    set:
+      host: ""
+    asserts:
+      - failedTemplate: {}

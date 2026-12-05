@@ -1,0 +1,118 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "definitions": {
+    "name": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
+    "host": {"type": "string", "pattern": "^(\\*\\.)?[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"},
+    "ports": {"type": "array", "items": {"type": "integer", "minimum": 1, "maximum": 65535}}
+  },
+  "required": ["image", "host", "oidc", "secret", "substrate", "profiles"],
+  "properties": {
+    "image": {"type": "string", "pattern": "@sha256:[0-9a-f]{64}$"},
+    "host": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"},
+    "oidc": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["issuer", "clientID", "ownerClaim"],
+      "properties": {
+        "issuer": {"type": "string", "pattern": "^https://"},
+        "clientID": {"type": "string", "minLength": 1},
+        "scopes": {"type": "array", "items": {"type": "string"}, "contains": {"const": "openid"}},
+        "ownerClaim": {"type": "string", "minLength": 1}
+      }
+    },
+    "secret": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"name": {"$ref": "#/definitions/name"}}
+    },
+    "substrate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "namespace": {"$ref": "#/definitions/name"},
+        "atespace": {"$ref": "#/definitions/name"},
+        "template": {"$ref": "#/definitions/name"},
+        "workerSelector": {"type": "object", "additionalProperties": {"type": "string"}}
+      }
+    },
+    "pool": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "size": {"type": "integer", "minimum": 1},
+        "queueLength": {"type": "integer", "minimum": 0}
+      }
+    },
+    "idleMinutes": {"type": "integer", "minimum": 1},
+    "profiles": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "agent"],
+        "properties": {
+          "name": {"$ref": "#/definitions/name"},
+          "description": {"type": "string"},
+          "agent": {"type": "string", "minLength": 1},
+          "connectors": {"type": "array", "items": {"$ref": "#/definitions/name"}}
+        }
+      }
+    },
+    "connectors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "hosts"],
+        "properties": {
+          "name": {"$ref": "#/definitions/name"},
+          "hosts": {"type": "array", "minItems": 1, "maxItems": 256, "items": {"$ref": "#/definitions/host"}},
+          "ports": {"$ref": "#/definitions/ports"},
+          "credential": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["header", "uri"],
+            "properties": {
+              "header": {"type": "string", "minLength": 1},
+              "prefix": {"type": "string"},
+              "uri": {"type": "string", "pattern": "^ate-secret://.*\\{user\\}"}
+            }
+          }
+        }
+      }
+    },
+    "egress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "base": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["protocol", "hosts"],
+            "properties": {
+              "protocol": {"enum": ["http", "https", "tls_passthrough"]},
+              "hosts": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/host"}},
+              "ports": {"$ref": "#/definitions/ports"}
+            }
+          }
+        },
+        "ceiling": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "hosts": {"type": "array", "items": {"$ref": "#/definitions/host"}},
+            "ports": {"$ref": "#/definitions/ports"}
+          }
+        },
+        "deny": {"type": "array", "items": {"$ref": "#/definitions/host"}}
+      }
+    },
+    "resources": {"type": "object"},
+    "nodeSelector": {"type": "object"}
+  }
+}

@@ -1,0 +1,24 @@
+# A catalog with a credential, base rules, a ceiling and a deny list.
+host: sessions.example.com
+oidc:
+  issuer: https://login.example.com
+  clientID: opencode
+  ownerClaim: preferred_username
+secret:
+  name: opencode-controller
+substrate:
+  atespace: opencode
+  template: opencode
+  workerSelector: {workload: opencode}
+pool: {size: 10, queueLength: 100}
+profiles:
+  - {name: fix, agent: build, connectors: [git]}
+connectors:
+  - name: git
+    hosts: [git.example.com]
+    credential: {header: Authorization, prefix: "Bearer ", uri: "ate-secret://k8s.io/tokens/agents/{user}-git"}
+egress:
+  base:
+    - {protocol: http, hosts: [model-gateway.agents.svc.cluster.local], ports: [4000]}
+  ceiling: {hosts: ["*.docs.example.com"]}
+  deny: [secret.docs.example.com]

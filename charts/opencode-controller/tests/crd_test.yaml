@@ -1,0 +1,14 @@
+suite: session CRD
+templates:
+  - templates/crd.yaml
+values:
+  - ../../../tests/values/opencode-controller/minimal.yaml
+tests:
+  - it: keeps the owner of a session fixed
+    asserts:
+      - equal:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.owner.x-kubernetes-validations[0].rule
+          value: self == oldSelf
+  - it: has a status subresource, so only the controller writes the status
+    asserts:
+      - exists: {path: 'spec.versions[0].subresources.status'}
