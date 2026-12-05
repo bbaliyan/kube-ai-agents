@@ -1,0 +1,10 @@
+# The values that a consumer must set. The rest are defaults.
+host: sessions.example.com
+oidc:
+  issuer: https://login.example.com
+  clientID: opencode
+secret:
+  name: opencode-controller
+substrate:
+  atespace: opencode
+  template: opencode

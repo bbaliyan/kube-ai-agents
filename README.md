@@ -19,6 +19,7 @@ Each agent can run a model gateway with a mock model. The mock answers at once a
 | `charts/pr-agent-metrics` | An OpenTelemetry collector for the metrics of pr-agent. |
 | `charts/model-gateway` | A LiteLLM proxy that serves one agent its models, a mock model and scripted mock models for tests. |
 | `charts/mock-mcp` | A mock MCP server for tests: the reference server `server-everything`. |
+| `charts/opencode-controller` | The controller of OpenCode sessions: one actor for each session, with OIDC login and idle suspend. |
 
 The Applications `substrate` and one for each agent use the shared project `ai-agents-stack`. It allows this repository, the Agent Substrate repository, and the namespaces `argocd`, of the control plane and of each agent. Each agent also has its own project, named `ai-agent-<name>`. The project allows the same repositories, the namespace of the agent and of the control plane, and no cluster-scoped kind. Every child Application of the agent uses that project. The parent passes its name to the `agent` chart in the value `project`.
 
@@ -462,9 +463,50 @@ make test-commit
 
 - `make charts` lints each chart and validates what it renders.
 - `make test-charts` runs the helm-unittest tests, among them those of `substrate-idle-suspend`.
+- `make test-image-opencode-controller` runs the Go unit tests of the controller in the image build, against a fake ate API and a fake OpenCode.
 - `make test-scripts` runs the unit tests of the patch (`tests/test_actor_patch.py`) and of the scripted mock (`tests/test_scripted_mock.py`), the idle suspend script against stubs of `kubectl-ate` and `curl` (`charts/substrate-idle-suspend/tests/idle_suspend_test.sh`, which needs bash and jq) and `tests/render.sh`. It renders the parent, the stack and each agent for both examples, and it checks the failures.
 
 The charts are not applied to a cluster by these checks. To test an agent on a cluster without a model server, use the mock model: see [Test an agent without a model](#test-an-agent-without-a-model).
+
+## OpenCode sessions
+
+`charts/opencode-controller` runs OpenCode sessions on Agent Substrate. Each session is one actor of one ActorTemplate, made from the image `opencode-agent`. Most sessions wait for a human, so a small worker pool serves many sessions.
+
+What the controller does:
+
+- It logs users in with OIDC. A user sees and opens only the sessions that they own.
+- It keeps each session as a `Session` object (`opencode.bbaliyan.github.io/v1alpha1`).
+- It creates the actor of a new session from the template, then gives it its egress policy. When `pool.size` actors hold a worker, new work waits in a queue of up to `pool.queueLength` sessions.
+- It suspends an actor when OpenCode ran no turn for `idleMinutes`. A turn that waits for a permission prompt counts as idle. A model call or a running tool never does. An open browser tab does not keep a session awake.
+- Before a suspend, it saves the transcript in the ConfigMap `<session>-transcript`.
+
+### Hosts
+
+The controller serves the list of sessions at `https://<host>/` and each session at `https://<session>.<host>/`. The OpenCode UI loads its files from the root of its host, so each session needs its own host. Route `<host>` and `*.<host>` to the Service on port 8080, with TLS. The login cookie is set for `<host>` and its subdomains.
+
+On every path of a session host, the controller checks the owner. Then it forwards the request to the actor through `atenet-router`, and it adds the OpenCode password. OpenCode leaves its UI open, so the controller is the only guard.
+
+While the actor sleeps, the session host shows a page with the transcript, a message box and the waiting permission prompts. The UI reconnects by itself, and these requests get `503` and never wake the actor. A message or an answer wakes the actor. The controller posts it once OpenCode answers, about 15 seconds later, and the page then reloads the live UI.
+
+### Egress
+
+The policy of a session joins three layers:
+
+1. `egress.base`: the rules of every session, such as the model gateway and the object store.
+2. The connectors of the session, from the catalog `connectors`. A profile names the connectors that start on.
+3. The grants of the session: hosts that the owner approved. A grant must match `egress.ceiling`.
+
+No connector and no grant reaches a host on `egress.deny`. In a credential URI, `{user}` becomes the user key of the owner, so a session gets only the credential of its owner. A policy has at most 256 rules.
+
+### Use it
+
+1. Register an OIDC application with the redirect URI `https://<host>/callback`.
+2. Create a Secret with the keys `oidc-client-secret`, `cookie-key` and `opencode-password`.
+3. Register the ActorTemplate, with the same OpenCode password, in the atespace `substrate.atespace`.
+4. Label the namespace of the controller `ate.dev/api-access=true`, so that it reaches ate-api-server.
+5. Add `system:serviceaccount:<namespace>:<release>` to the bootstrap owners of the ate API.
+6. Add `spiffe://cluster.local/ns/<namespace>/sa/<release>` to the identities that `atenet-router` admits.
+7. Set `host`, `oidc`, `secret.name`, `substrate.atespace` and `substrate.template`, and install the chart.
 
 ## Images
 
@@ -474,6 +516,7 @@ Each directory of `images/` is one image. CI builds each image on x86_64 and on 
 |---|---|
 | `opencode-agent` | The workspace of an OpenCode session: OpenCode, `git`, `rg`, `jq`, `pdftotext`, `glab` and `kubectl`. It runs as user 10001 and serves the OpenCode web UI and API on port 4096. |
 | `mock-mcp` | The MCP reference server `server-everything`, for tests. It serves Streamable HTTP on port 3001, at the path `/mcp`. |
+| `opencode-controller` | The controller of OpenCode sessions. See [OpenCode sessions](#opencode-sessions). Its build runs the Go unit tests. |
 
 The entrypoint of `opencode-agent` writes the OpenCode config from these variables, then starts the server:
 

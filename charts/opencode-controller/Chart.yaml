@@ -1,0 +1,5 @@
+apiVersion: v2
+name: opencode-controller
+description: Runs OpenCode sessions on Agent Substrate, one actor for each session, with OIDC login, a proxy to the UI and idle suspend
+type: application
+version: 0.1.0

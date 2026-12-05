@@ -6,6 +6,7 @@
   "enabledManagers": [
     "github-actions",
     "dockerfile",
+    "gomod",
     "npm"
   ],
   "lockFileMaintenance": {
