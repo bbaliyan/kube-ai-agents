@@ -27,10 +27,17 @@ type gate struct {
 	now   func() time.Time
 	mu    sync.Mutex
 	until map[string]time.Time // actor -> when its "asleep" answer expires
+	woke  map[string]time.Time // actor -> when a request last woke it
 }
 
+// wakeWindow is how long after a waking request nothing is held. The API can still report
+// "suspended" while the actor resumes (up to about 15 seconds from a cold worker), and holding the
+// UI's reconnect then would delay the reply.
+const wakeWindow = 30 * time.Second
+
 func newGate(next http.Handler, ate actorGetter, held []string, ttl time.Duration) *gate {
-	g := &gate{next: next, ate: ate, held: map[string]bool{}, ttl: ttl, now: time.Now, until: map[string]time.Time{}}
+	g := &gate{next: next, ate: ate, held: map[string]bool{}, ttl: ttl, now: time.Now,
+		until: map[string]time.Time{}, woke: map[string]time.Time{}}
 	for _, h := range held {
 		g.held[h] = true
 	}
@@ -44,8 +51,7 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if actor != "" && !g.held[r.Method+" "+r.URL.Path] {
-		// This request wakes the actor, so the next held request must look again.
-		g.forget(actor)
+		g.wake(actor)
 	}
 	g.next.ServeHTTP(w, r)
 }
@@ -54,10 +60,15 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // a cached "running" would let a reconnect through just after a suspend, and that wakes the actor.
 // An error or an unknown actor counts as awake, so the router decides.
 func (g *gate) asleep(ctx context.Context, actor string) bool {
+	start := g.now()
 	g.mu.Lock()
-	until, ok := g.until[actor]
+	waking := start.Before(g.woke[actor].Add(wakeWindow))
+	until, cached := g.until[actor]
 	g.mu.Unlock()
-	if ok && g.now().Before(until) {
+	if waking {
+		return false
+	}
+	if cached && start.Before(until) {
 		return true
 	}
 	atespace, name, ok := strings.Cut(actor, "/")
@@ -69,22 +80,24 @@ func (g *gate) asleep(ctx context.Context, actor string) bool {
 	a, err := g.ate.GetActor(ctx, &ateapi.GetActorRequest{Actor: &ateapi.ObjectRef{Atespace: atespace, Name: name}})
 	if err != nil {
 		slog.Warn("actor state unknown, forwarding", "actor", actor, "err", err)
-		g.forget(actor)
 		return false
 	}
 	switch a.GetStatus().GetState() {
 	case ateapi.ActorState_ACTOR_STATE_SUSPENDING, ateapi.ActorState_ACTOR_STATE_SUSPENDED, ateapi.ActorState_ACTOR_STATE_REVERTING:
 		g.mu.Lock()
+		defer g.mu.Unlock()
+		if !g.woke[actor].Before(start) {
+			return false // a request woke the actor during the lookup
+		}
 		g.until[actor] = g.now().Add(g.ttl)
-		g.mu.Unlock()
 		return true
 	}
-	g.forget(actor)
 	return false
 }
 
-func (g *gate) forget(actor string) {
+func (g *gate) wake(actor string) {
 	g.mu.Lock()
+	g.woke[actor] = g.now()
 	delete(g.until, actor)
 	g.mu.Unlock()
 }

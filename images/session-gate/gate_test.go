@@ -19,10 +19,14 @@ type fakeAte struct {
 	states  map[string]ateapi.ActorState
 	err     error
 	lookups int
+	during  func() // runs inside the lookup
 }
 
 func (f *fakeAte) GetActor(_ context.Context, in *ateapi.GetActorRequest, _ ...grpc.CallOption) (*ateapi.Actor, error) {
 	f.lookups++
+	if f.during != nil {
+		f.during()
+	}
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -138,5 +142,29 @@ func TestWakingRequestClearsTheCache(t *testing.T) {
 	g.ate.states["dev/alice"] = running
 	if code := g.send("GET", "/api/event", "dev/alice"); code != http.StatusOK {
 		t.Errorf("got %d, want 200 once a message woke the actor", code)
+	}
+}
+
+func TestNothingIsHeldWhileTheActorWakes(t *testing.T) {
+	g := newTestGate(map[string]ateapi.ActorState{"dev/alice": suspended})
+	g.send("POST", "/api/session/s1/prompt", "dev/alice")
+	g.clock = g.clock.Add(wakeWindow - time.Second)
+	if code := g.send("GET", "/api/event", "dev/alice"); code != http.StatusOK {
+		t.Errorf("during the wake: got %d, want 200 although the API still says suspended", code)
+	}
+	g.clock = g.clock.Add(time.Second)
+	if code := g.send("GET", "/api/event", "dev/alice"); code != http.StatusServiceUnavailable {
+		t.Errorf("after the wake window: got %d, want 503", code)
+	}
+}
+
+func TestLookupThatAWakeOverlapsIsNotCached(t *testing.T) {
+	g := newTestGate(map[string]ateapi.ActorState{"dev/alice": suspended})
+	g.ate.during = func() { g.wake("dev/alice") }
+	if code := g.send("GET", "/api/event", "dev/alice"); code != http.StatusOK {
+		t.Errorf("got %d, want 200 when a message arrived during the lookup", code)
+	}
+	if _, cached := g.until["dev/alice"]; cached {
+		t.Error("a lookup that a wake overlapped was cached")
 	}
 }

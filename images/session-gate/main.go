@@ -77,7 +77,12 @@ func routerProxy(addr, certFile, caFile string) http.Handler {
 		Transport: transport,
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(target)
+			// Rewrite drops X-Forwarded-*; keep what the ingress recorded about the client.
+			r.Out.Header["X-Forwarded-For"] = r.In.Header["X-Forwarded-For"]
 			r.SetXForwarded()
+			if proto := r.In.Header.Get("X-Forwarded-Proto"); proto != "" {
+				r.Out.Header.Set("X-Forwarded-Proto", proto)
+			}
 			r.Out.Host = r.In.Host
 		},
 	}
@@ -119,7 +124,8 @@ func (f bearerFile) GetRequestMetadata(context.Context, ...string) (map[string]s
 
 func (bearerFile) RequireTransportSecurity() bool { return true }
 
-// rotatingTLS reads the CA on each handshake. gRPC has no hook for that in its own TLS credentials.
+// rotatingTLS reads the CA on each handshake. gRPC's own TLS credentials read it once; its
+// security/advancedtls module can reload it, but is a second module for these few lines.
 type rotatingTLS struct{ serverName, caFile string }
 
 func (r *rotatingTLS) ClientHandshake(ctx context.Context, authority string, conn net.Conn) (net.Conn, credentials.AuthInfo, error) {

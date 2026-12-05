@@ -142,7 +142,7 @@ To install it:
 2. Add `spiffe://cluster.local/ns/<namespace>/sa/<name>` to the router's `ingressAllowedSPIFFEIDs`. The gate connects with the pod certificate of its ServiceAccount, and reads the file again on each connection, so a rotated certificate is used.
 3. Grant `user:system:serviceaccount:<namespace>:<name>` the `viewer` role in the atespace of each actor, with `accessBindings` of the registration chart.
 4. Set `allowFrom` to your ingress. The gate holds the identity that the router admits, so only the ingress must reach it.
-5. Point the ingress route of each user at `http://<name>.<namespace>.svc:8080`, with a headers middleware that sets `ate-target-actor`.
+5. Point the ingress route of each user at `http://<name>.<namespace>.svc:8080`, with a headers middleware that sets `ate-target-actor`. The middleware must replace any `ate-target-actor` that the client sends (Traefik `customRequestHeaders` does). The gate trusts this header, so a route without the middleware lets a client pick any actor.
 
 | Value | Default | Meaning |
 |---|---|---|
