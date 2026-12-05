@@ -17,7 +17,8 @@ Each agent can run a model gateway with a mock model. The mock answers at once a
 | `charts/substrate-idle-suspend` | A CronJob that suspends idle actors from Prometheus metrics. The `agent` chart deploys it for each agent. |
 | `charts/pr-agent-webhook` | The GitLab webhook shim, an Envoy proxy. |
 | `charts/pr-agent-metrics` | An OpenTelemetry collector for the metrics of pr-agent. |
-| `charts/model-gateway` | A LiteLLM proxy that serves one agent its models, and a mock model for tests. |
+| `charts/model-gateway` | A LiteLLM proxy that serves one agent its models, a mock model and scripted mock models for tests. |
+| `charts/mock-mcp` | A mock MCP server for tests: the reference server `server-everything`. |
 
 The Applications `substrate` and one for each agent use the shared project `ai-agents-stack`. It allows this repository, the Agent Substrate repository, and the namespaces `argocd`, of the control plane and of each agent. Each agent also has its own project, named `ai-agent-<name>`. The project allows the same repositories, the namespace of the agent and of the control plane, and no cluster-scoped kind. Every child Application of the agent uses that project. The parent passes its name to the `agent` chart in the value `project`.
 
@@ -101,6 +102,30 @@ A file cannot pick the mock. pr-agent applies the `model` of the chart after the
 The gateway serves only the models of `routes` and `mock`. A comment cannot pick a model that the gateway does not serve.
 
 The gateway, its routes and its limits are in [Model gateway](#model-gateway).
+
+### Scripted mock models
+
+The mock ends each turn with one fixed answer, so it cannot test an agent that calls tools, such as OpenCode. A scripted mock model replays a script instead. Each answer is the next step: a call of a tool that the agent offers, or a text that ends the turn. The step is the number of answers since the last user message, so each new message starts the script again. Set them in `scriptedMocks` of the model-gateway chart:
+
+```yaml
+scriptedMocks:
+  mock-analysis:
+    delaySeconds: 0
+    steps:
+      - {tool: echo, args: {message: hello from the mock}}
+      - {say: "The MCP server answered: {result}"}
+```
+
+- `tool` names a tool that the agent offers. An agent may put a prefix before the name of an MCP tool, so a name that ends with `_echo` or `-echo` also matches. If no offered tool matches, the answer is a text that lists the offered tools.
+- In every string of a step, the tool arguments included, `{url}` is the first http or https URL of the last user message. It takes no shell characters, so a user message cannot add a command to a step. `{result}` is the result of the last tool call, cut to 2000 characters. It is not cleaned, so do not put it into a shell command.
+- A script name has only letters, digits, `.`, `_` and `-`.
+- `delaySeconds` waits before each answer, so a test can send a message or stop a turn while it runs.
+
+The handler is `charts/model-gateway/files/scripted_mock.py`. It uses the custom provider of LiteLLM, so it runs in the gateway and needs no service of its own. It answers calls with and without streaming. Like the mock, it does not test the model: not the choice of tools, not long contexts and not the speed of a real model.
+
+### Mock MCP server
+
+`charts/mock-mcp` runs the image `mock-mcp`, the MCP reference server `server-everything`, in the namespace of an agent. An agent reaches it at `http://mock-mcp.<namespace>.svc:3001/mcp`. It has test tools such as `echo`, so a scripted mock model can call an MCP tool from end to end. Its NetworkPolicy admits only the egress gateway of Agent Substrate, which carries the calls of the actor.
 
 ## Webhook and pipeline route
 
@@ -437,7 +462,7 @@ make test-commit
 
 - `make charts` lints each chart and validates what it renders.
 - `make test-charts` runs the helm-unittest tests, among them those of `substrate-idle-suspend`.
-- `make test-scripts` runs the unit tests of the patch (`tests/test_actor_patch.py`), the idle suspend script against stubs of `kubectl-ate` and `curl` (`charts/substrate-idle-suspend/tests/idle_suspend_test.sh`, which needs bash and jq) and `tests/render.sh`. It renders the parent, the stack and each agent for both examples, and it checks the failures.
+- `make test-scripts` runs the unit tests of the patch (`tests/test_actor_patch.py`) and of the scripted mock (`tests/test_scripted_mock.py`), the idle suspend script against stubs of `kubectl-ate` and `curl` (`charts/substrate-idle-suspend/tests/idle_suspend_test.sh`, which needs bash and jq) and `tests/render.sh`. It renders the parent, the stack and each agent for both examples, and it checks the failures.
 
 The charts are not applied to a cluster by these checks. To test an agent on a cluster without a model server, use the mock model: see [Test an agent without a model](#test-an-agent-without-a-model).
 

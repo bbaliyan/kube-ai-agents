@@ -1,0 +1,12 @@
+mock:
+  enabled: false
+scriptedMocks:
+  mock-analysis:
+    steps:
+      - {tool: echo, args: {message: hello from the mock}}
+      - {say: "The MCP server answered: {result}"}
+  mock-fix:
+    delaySeconds: 2
+    steps:
+      - {tool: bash, args: {command: "git clone {url} work", description: Clone the repository}}
+      - {say: "Cloned."}
