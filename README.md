@@ -19,6 +19,7 @@ Each agent can run a model gateway with a mock model. The mock answers at once a
 | `charts/pr-agent-metrics` | An OpenTelemetry collector for the metrics of pr-agent. |
 | `charts/model-gateway` | A LiteLLM proxy that serves one agent its models, a mock model and scripted mock models for tests. |
 | `charts/mock-mcp` | A mock MCP server for tests: the reference server `server-everything`. |
+| `charts/session-gate` | A proxy in front of atenet-router that keeps an open OpenCode tab from waking a suspended actor. |
 
 The Applications `substrate` and one for each agent use the shared project `ai-agents-stack`. It allows this repository, the Agent Substrate repository, and the namespaces `argocd`, of the control plane and of each agent. Each agent also has its own project, named `ai-agent-<name>`. The project allows the same repositories, the namespace of the agent and of the control plane, and no cluster-scoped kind. Every child Application of the agent uses that project. The parent passes its name to the `agent` chart in the value `project`.
 
@@ -126,6 +127,32 @@ The handler is `charts/model-gateway/files/scripted_mock.py`. It uses the custom
 ### Mock MCP server
 
 `charts/mock-mcp` runs the image `mock-mcp`, the MCP reference server `server-everything`, in the namespace of an agent. An agent reaches it at `http://mock-mcp.<namespace>.svc:3001/mcp`. It has test tools such as `echo`, so a scripted mock model can call an MCP tool from end to end. Its NetworkPolicy admits only the egress gateway of Agent Substrate, which carries the calls of the actor.
+
+## Session gate
+
+The router of Agent Substrate wakes a suspended actor on every request. An open OpenCode tab polls `GET /api/info` every 10 seconds and reconnects its event stream 1 second after it breaks, so it wakes the actor again within seconds of a suspend. `charts/session-gate` fixes this until upstream can tell keepalives from real traffic (agent-substrate/substrate#465).
+
+The gate sits between the ingress and atenet-router. For each request, it reads the header `ate-target-actor` (`<atespace>/<actor>`). If the actor is suspended and the request is one of `held`, the gate answers 503 and does not forward it. Every other request goes to the router, so a page load or a message wakes the actor. The UI keeps its input open while the gate answers 503. An unknown actor, or a failed lookup, is forwarded.
+
+The gate reads the state from ate-api-server (`GetActor`) and caches a suspended state for `cacheSeconds`. It never caches a running state: a stale "running" would let the reconnect after a suspend through. The gate keeps no session state and does no login. The ingress authenticates the user and sets `ate-target-actor`.
+
+To install it:
+
+1. Install the chart in a namespace with the label `ate.dev/api-access=true`. The NetworkPolicy of ate-api-server admits only such namespaces.
+2. Add `spiffe://cluster.local/ns/<namespace>/sa/<name>` to the router's `ingressAllowedSPIFFEIDs`. The gate connects with the pod certificate of its ServiceAccount, and reads the file again on each connection, so a rotated certificate is used.
+3. Grant `user:system:serviceaccount:<namespace>:<name>` the `viewer` role in the atespace of each actor, with `accessBindings` of the registration chart.
+4. Set `allowFrom` to your ingress. The gate holds the identity that the router admits, so only the ingress must reach it.
+5. Point the ingress route of each user at `http://<name>.<namespace>.svc:8080`, with a headers middleware that sets `ate-target-actor`.
+
+| Value | Default | Meaning |
+|---|---|---|
+| `router` | `atenet-router.ate-system.svc:443` | The address of the router. The host is the name on its certificate. |
+| `api` | `api.ate-system.svc:443` | The address of ate-api-server. The host is the audience of the token. |
+| `held` | `GET /api/event`, `GET /api/info`, `GET /api/config` | The requests that a suspended actor does not get, as `METHOD /path`. The UI reads `/api/config` again when the event stream breaks. |
+| `cacheSeconds` | `5` | How long a suspended state is cached. |
+| `allowFrom` | Traefik in the namespace `traefik` | The only senders that reach the gate. |
+
+A message wakes the actor in about 1 second. On a worker that has not unpacked the image yet, the resume can take longer than the router waits, and the router answers 503. The UI keeps the text, and the user sends it again.
 
 ## Webhook and pipeline route
 
@@ -474,6 +501,7 @@ Each directory of `images/` is one image. CI builds each image on x86_64 and on 
 |---|---|
 | `opencode-agent` | The workspace of an OpenCode session: OpenCode, `git`, `rg`, `jq`, `pdftotext`, `glab` and `kubectl`. It runs as user 10001 and serves the OpenCode web UI and API on port 4096. |
 | `mock-mcp` | The MCP reference server `server-everything`, for tests. It serves Streamable HTTP on port 3001, at the path `/mcp`. |
+| `session-gate` | The session gate (see [Session gate](#session-gate)). It serves HTTP on port 8080. The build runs its unit tests. |
 
 The entrypoint of `opencode-agent` writes the OpenCode config from these variables, then starts the server:
 

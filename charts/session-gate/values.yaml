@@ -1,0 +1,39 @@
+# The session-gate image of this repository. Pin the digest. The all-zero digest never pulls.
+image: ghcr.io/bbaliyan/kube-ai-agents/session-gate@sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+# The name of the Deployment, the Service and the ServiceAccount. See the README for what the router and the API need.
+name: session-gate
+
+# The address of atenet-router. The host is also the name on its serving certificate.
+router: atenet-router.ate-system.svc:443
+
+# The address of ate-api-server. The host is also the audience of the token of the gate.
+api: api.ate-system.svc:443
+
+# The requests that a suspended actor does not get: "METHOD /path", matched exactly. The gate answers them with 503.
+# These are the background requests of the OpenCode web UI: the event stream, the health poll, and the config
+# that the UI reads again when the event stream breaks.
+held:
+  - GET /api/event
+  - GET /api/info
+  - GET /api/config
+
+# How long a suspended state is cached, in seconds. A running state is never cached.
+cacheSeconds: 5
+
+replicas: 2
+
+# Only these senders reach the gate. The gate holds the identity that the router admits, so admit only the ingress
+# that authenticates the user and sets ate-target-actor.
+allowFrom:
+  - namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: traefik
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: traefik
+
+resources:
+  requests: {cpu: 10m, memory: 32Mi}
+  limits: {memory: 128Mi}
+nodeSelector: {}

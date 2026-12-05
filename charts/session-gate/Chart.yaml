@@ -1,0 +1,5 @@
+apiVersion: v2
+name: session-gate
+description: A proxy in front of atenet-router that keeps an open browser tab from waking a suspended actor
+type: application
+version: 0.1.0
