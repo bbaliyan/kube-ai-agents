@@ -19,6 +19,19 @@
 # Input: $CONFIG_DIR/actors holds one line for each actor, atespace/name. config.env holds the
 # settings. With BUSY_ENABLED=true the optional busy signal runs, and query.busy.cap holds the stale-value cap. query.<signal> holds the PromQL of each signal, and query.health.<source> the query
 # that shows the source of a signal exists. Each query returns one sample.
+#
+# The busy probe (PROBE_ENABLED=true) replaces the Prometheus signals. It is for an agent whose
+# open UI keeps the router busy and whose actors share one template, so neither the router nor the
+# template signals can tell one idle actor. The script asks the actor itself, through a proxy that
+# takes the header ate-target-actor. Two GET requests go to the actor:
+#   PROBE_ACTIVITY_PATH, with the jq program probe.activity, gives the time of the last activity in
+#   seconds since the epoch, or 0 when there is none. The agent records it, so a turn that starts
+#   and ends between two runs is still seen, and the script keeps no state.
+#   PROBE_PATH, with the jq test probe.idle, prints true when no turn runs and false when one does.
+# The idle time counts from the last activity or the last resume (metadata.updateTime), whichever
+# is later. Any other answer, or a failed request, counts as busy and fails the run. The turn probe
+# runs last and the suspend follows it at once, so only a turn that starts in that gap can be cut:
+# upstream v1.0.1 has no "suspend if idle" call.
 set -euo pipefail
 
 CONFIG_DIR="${CONFIG_DIR:-/config}"
@@ -28,7 +41,8 @@ WORK="$(mktemp -d)"
 export ATE_NAMESPACE="$NS"
 
 IDLE_MINUTES="" IDLE_CPU_CORES="" SUSPEND_MODE="" PROMETHEUS_URL="" QUERY_TIMEOUT="" BUSY_ENABLED="" BUSY_MAX_MINUTES="" RESUME_GRACE_MINUTES="" ACTOR=""
-VALUE=""
+PROBE_ENABLED="" PROBE_URL="" PROBE_PATH="" PROBE_ACTIVITY_PATH="" PROBE_TIMEOUT="" PROBE_USERNAME=""
+VALUE="" NOW="" BODY=""
 
 log() { printf '%s\n' "$*"; }
 err() { printf 'ERROR: %s\n' "$*" >&2; }
@@ -39,13 +53,65 @@ load_config() {
   local key value
   while IFS='=' read -r key value; do
     case "$key" in
-      IDLE_MINUTES | IDLE_CPU_CORES | SUSPEND_MODE | PROMETHEUS_URL | QUERY_TIMEOUT | BUSY_ENABLED | BUSY_MAX_MINUTES | RESUME_GRACE_MINUTES) printf -v "$key" '%s' "$value" ;;
+      IDLE_MINUTES | IDLE_CPU_CORES | SUSPEND_MODE | PROMETHEUS_URL | QUERY_TIMEOUT | BUSY_ENABLED | BUSY_MAX_MINUTES | RESUME_GRACE_MINUTES | \
+        PROBE_ENABLED | PROBE_URL | PROBE_PATH | PROBE_ACTIVITY_PATH | PROBE_TIMEOUT | PROBE_USERNAME) printf -v "$key" '%s' "$value" ;;
     esac
   done <"$CONFIG_DIR/config.env"
-  local name
-  for name in IDLE_MINUTES IDLE_CPU_CORES SUSPEND_MODE PROMETHEUS_URL QUERY_TIMEOUT BUSY_ENABLED BUSY_MAX_MINUTES RESUME_GRACE_MINUTES; do
+  local name names=(IDLE_MINUTES IDLE_CPU_CORES SUSPEND_MODE PROMETHEUS_URL QUERY_TIMEOUT BUSY_ENABLED BUSY_MAX_MINUTES RESUME_GRACE_MINUTES PROBE_ENABLED)
+  [ "$PROBE_ENABLED" != true ] || names+=(PROBE_URL PROBE_PATH PROBE_ACTIVITY_PATH PROBE_TIMEOUT)
+  for name in "${names[@]}"; do
     [ -n "${!name}" ] || { err "$name is not set in config.env"; return 1; }
   done
+}
+
+# Sends a GET of PROBE_URL$1 to the actor and puts the answer in BODY. The password, if any, goes in
+# over stdin, so it is not on the command line.
+probe_get() {
+  local args=(-sS --fail-with-body --max-time "$PROBE_TIMEOUT" -H "ate-target-actor: $ACTOR") password bs='\' q='"'
+  if [ -n "${PROBE_PASSWORD_FILE:-}" ]; then
+    password="$(cat "$PROBE_PASSWORD_FILE")" || return 1
+    # A curl config string needs a backslash before each backslash and quote.
+    password="${password//"$bs"/"$bs$bs"}"
+    password="${password//"$q"/"$bs$q"}"
+    BODY="$(printf 'user = "%s:%s"\n' "$PROBE_USERNAME" "$password" | curl "${args[@]}" -K - "$PROBE_URL$1" 2>"$WORK/curl-stderr")"
+  else
+    BODY="$(curl "${args[@]}" "$PROBE_URL$1" 2>"$WORK/curl-stderr")"
+  fi
+}
+
+# Asks the actor whether it is idle and suspends it once it has been idle for IDLE_MINUTES.
+# $1 is the atespace, $2 the name and $3 the JSON of the actor, which is running.
+probe_actor() {
+  local atespace="$1" name="$2" json="$3" updated last answer idle
+  # A resume sets metadata.updateTime, so the idle time never starts before the last resume.
+  updated="$(jq -r '.metadata.updateTime | sub("[.][0-9]+"; "") | fromdateiso8601' <<<"$json" 2>/dev/null)" &&
+    [[ "$updated" =~ ^[0-9]+$ ]] || { err "actor $ACTOR has no valid metadata.updateTime"; return 1; }
+  probe_get "$PROBE_ACTIVITY_PATH" || { err "the activity probe of actor $ACTOR failed, so it counts as busy: $(cat "$WORK/curl-stderr") $BODY"; return 1; }
+  last="$(jq -r -f "$CONFIG_DIR/probe.activity" <<<"$BODY" 2>/dev/null | tr '\n' ' ')" || last=""
+  last="${last% }"
+  [[ "$last" =~ ^[0-9]+$ ]] || { err "the activity probe of actor $ACTOR gave '$last' and not a time in seconds, so it counts as busy. Answer: $BODY"; return 1; }
+  [ "$last" -ge "$updated" ] || last="$updated"
+  # A time in the future (a clock ahead) counts as now.
+  [ "$last" -le "$NOW" ] || last="$NOW"
+  idle=$((NOW - last))
+  if [ "$idle" -lt $((IDLE_MINUTES * 60)) ]; then
+    log "Actor $ACTOR is idle (probe) for ${idle}s of $IDLE_MINUTES minutes. Nothing to do."
+    return 0
+  fi
+  # The turn probe runs last, so the gap to the suspend stays short.
+  probe_get "$PROBE_PATH" || { err "the probe of actor $ACTOR failed, so it counts as busy: $(cat "$WORK/curl-stderr") $BODY"; return 1; }
+  answer="$(jq -c -f "$CONFIG_DIR/probe.idle" <<<"$BODY" 2>/dev/null | tr '\n' ' ')" || answer=""
+  case "$answer" in
+    "false ")
+      log "Actor $ACTOR is busy (probe). Answer: $BODY"
+      return 0 ;;
+    "true ") ;;
+    *)
+      err "the probe of actor $ACTOR gave '$answer' and not true or false, so it counts as busy. Answer: $BODY"
+      return 1 ;;
+  esac
+  log "Actor $ACTOR is idle (probe) for ${idle}s. Suspend it."
+  ate suspend actor "$name" -a "$atespace" --mode "$SUSPEND_MODE"
 }
 
 # Runs one query and puts the single sample value in VALUE. Any other result is an error.
@@ -115,6 +181,10 @@ check_actor() {
       return 0
     fi
   fi
+  if [ "$PROBE_ENABLED" = true ]; then
+    probe_actor "$atespace" "$name" "$json"
+    return
+  fi
   template="$(jq -r '.actorTemplate.name // ""' <<<"$json")" || return 1
   template_atespace="$(jq -r '.actorTemplate.atespace // ""' <<<"$json")" || return 1
   template_atespace="${template_atespace:-$atespace}"
@@ -162,6 +232,7 @@ check_actor() {
 }
 
 load_config
+NOW="$(date +%s)"
 failed=()
 count=0
 while read -r -u 3 line; do

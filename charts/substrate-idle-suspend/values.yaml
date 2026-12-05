@@ -87,6 +87,37 @@ busy:
   actorLabel: ate_actor
   maxMinutes: 30
 
+# A busy probe that asks each actor whether it is idle. It replaces every Prometheus signal above, so router
+# traffic, such as the polls of an open UI, does not keep an actor awake. Each run sends two GET requests to a running
+# actor. The first asks for the time of its last activity. When that time, or the last resume if it is later, is more
+# than idleMinutes ago, the second asks whether a turn runs now. If none runs, the actor is suspended at once. The agent
+# records its activity, so a turn between two runs is still seen, and the chart keeps no state. A failed request, or an
+# answer of the wrong kind, counts as busy and fails the run. The defaults fit OpenCode.
+busyProbe:
+  enabled: false
+  # The base URL of a proxy that forwards a request to the actor named in the header ate-target-actor. The router takes
+  # only mTLS from the identities it admits, so use the session gate of this repository, for example
+  # http://session-gate.<namespace>.svc:8080. The gate must admit the CronJob pods (its allowFrom) and must hold both
+  # paths below (its held list): a held request is never sent to a suspended actor, so the probe never wakes one.
+  url: ""
+  # The path that tells whether a turn runs, and a jq program that reads the answer and prints true when the actor is
+  # idle and false when it is busy. OpenCode lists its running sessions there, and an empty map means no turn runs.
+  path: /api/session/active
+  idle: 'if (.data | type) == "object" then .data == {} else error("no data") end'
+  # The path that gives the last activity, and a jq program that prints it in whole seconds since the epoch, or 0 when
+  # there is none. OpenCode lists the session that changed last first. A turn changes its session when it starts and
+  # when it ends, and so does a user who opens or renames it. The times are in milliseconds.
+  activityPath: /api/session?limit=1
+  activity: 'if (.data | type) == "array" then (.data[0].time.updated // 0) / 1000 | floor else error("no data") end'
+  # A Secret in the release namespace with the password of the agent server, sent with HTTP basic authentication. Leave
+  # the name empty to send none. OpenCode asks for it when OPENCODE_SERVER_PASSWORD is set, with the user name opencode.
+  basicAuthSecret:
+    name: ""
+    key: password
+  username: opencode
+  # Seconds that one request may take.
+  timeoutSeconds: 10
+
 substrate:
   # The namespace of ate-api-server. Must be ate-system: upstream installs there only.
   namespace: ate-system

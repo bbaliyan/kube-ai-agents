@@ -14,7 +14,7 @@ Each agent can run a model gateway with a mock model. The mock answers at once a
 | `charts/substrate-stack` | The shared control plane: the credential policy, the install and the workers. |
 | `charts/substrate-credential-policy` | The namespace policy of the credential provider, built from the list of agents. |
 | `charts/agent` | One agent: the actor, its registration, idle suspend, the webhook shim, the metrics collector and the model gateway. |
-| `charts/substrate-idle-suspend` | A CronJob that suspends idle actors from Prometheus metrics. The `agent` chart deploys it for each agent. |
+| `charts/substrate-idle-suspend` | A CronJob that suspends idle actors, from Prometheus metrics or from a busy probe that asks the actor. The `agent` chart deploys it for each agent. |
 | `charts/pr-agent-webhook` | The GitLab webhook shim, an Envoy proxy. |
 | `charts/pr-agent-metrics` | An OpenTelemetry collector for the metrics of pr-agent. |
 | `charts/model-gateway` | A LiteLLM proxy that serves one agent its models, a mock model and scripted mock models for tests. |
@@ -148,7 +148,7 @@ To install it:
 |---|---|---|
 | `router` | `atenet-router.ate-system.svc:443` | The address of the router. The host is the name on its certificate. |
 | `api` | `api.ate-system.svc:443` | The address of ate-api-server. The host is the audience of the token. |
-| `held` | `GET /api/event`, `GET /api/info`, `GET /api/config` | The requests that a suspended actor does not get, as `METHOD /path`. The UI reads `/api/config` again when the event stream breaks. |
+| `held` | `GET /api/event`, `GET /api/info`, `GET /api/config`, `GET /api/session/active`, `GET /api/session` | The requests that a suspended actor does not get, as `METHOD /path`. The UI reads `/api/config` again when the event stream breaks. The last two are the busy probe of `substrate-idle-suspend`. A tab that goes back to the session list without a reload gets 503 from a suspended actor. Opening a session or sending a message wakes it. |
 | `cacheSeconds` | `5` | How long a suspended state is cached. |
 | `allowFrom` | Traefik in the namespace `traefik` | The only senders that reach the gate. |
 
@@ -434,6 +434,10 @@ Through the `agent` chart you set `agent.idleSuspend.prometheusUrl`, `idleMinute
 The defaults differ on purpose. The chart `substrate-idle-suspend` alone suspends after 30 minutes and runs every 5 minutes. The `agent` chart sets `idleMinutes: 10` and a schedule of every minute, because it knows the actor reports `busy`. The default Prometheus address of `substrate-idle-suspend` is only an example. Set `prometheus.url` for your cluster, and set `pr-agent-metrics` `allowScrapeFrom` to the namespace where your Prometheus runs.
 
 If Prometheus needs a bearer token, set `prometheus.bearerTokenSecret.name`. If it uses a private CA, set `prometheus.caSecret.name`.
+
+### Busy probe
+
+An OpenCode tab keeps the router busy, so the Prometheus signals never read idle. Set `busyProbe.enabled` and `busyProbe.url` to the session gate instead. The probe replaces the Prometheus signals. Each run asks a running actor for the time of its last activity, and then whether a turn runs now. The actor is suspended when it runs no turn and its last activity, or its last resume, is more than `idleMinutes` ago. Add the CronJob pods to the `allowFrom` of the gate. If OpenCode has a server password, set `busyProbe.basicAuthSecret.name`. A turn that starts in the moment between the last probe and the suspend can still be cut.
 
 | Value | Default | Meaning |
 |---|---|---|

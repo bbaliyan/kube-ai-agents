@@ -20,6 +20,18 @@ data:
     BUSY_ENABLED={{ .Values.busy.enabled }}
     BUSY_MAX_MINUTES={{ .Values.busy.maxMinutes }}
     RESUME_GRACE_MINUTES={{ .Values.resumeGraceMinutes }}
+    PROBE_ENABLED={{ .Values.busyProbe.enabled }}
+    {{- if .Values.busyProbe.enabled }}
+    PROBE_URL={{ include "substrate-idle-suspend.probeUrl" . }}
+    PROBE_PATH={{ .Values.busyProbe.path }}
+    PROBE_ACTIVITY_PATH={{ .Values.busyProbe.activityPath }}
+    PROBE_TIMEOUT={{ .Values.busyProbe.timeoutSeconds }}
+    PROBE_USERNAME={{ .Values.busyProbe.username }}
+  probe.idle: |
+    {{- .Values.busyProbe.idle | nindent 4 }}
+  probe.activity: |
+    {{- .Values.busyProbe.activity | nindent 4 }}
+    {{- end }}
   query.health.envoy: |
     {{- .Values.queries.health.envoy | nindent 4 }}
   query.health.egress: |
