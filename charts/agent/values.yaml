@@ -44,6 +44,27 @@ agent:
   # Optional. A Secret in `namespace` that holds the key of the model server: {name: ..., key: ...}. The egress
   # proxy sends it as a bearer token, so the actor never holds it. Leave it empty for a server with no login.
   modelApiKeySecret: {}
+  # Optional. Runs a model gateway (charts/model-gateway, a LiteLLM proxy) in `namespace` and points the agent at it.
+  # Then leave modelEndpoint and modelApiKeySecret empty: the chart sets both, and makes the key of the gateway. `model`
+  # and `fallbackModels` start with openai/, and each name after the prefix is a route or the mock model.
+  #   routes        The models on a model server: [{name, provider: ollama|openai, url, model, apiKeySecret}]. See
+  #                 charts/model-gateway/values.yaml.
+  #   mock          The model `mock` answers every call at once with a fixed answer for the type of the agent, a
+  #                 review with no findings for pr-agent, and calls no model. Pick it for a project with
+  #                 `[config] model = "openai/mock"` in its .pr_agent.toml, or for one review with
+  #                 `/review --config.model=openai/mock`.
+  #   timeoutSeconds Optional. How long the gateway waits for a model server. Default: modelTimeoutSeconds - 10, so
+  #                 the gateway ends its call before pr-agent gives up and retries.
+  #   trustedCaPem  Optional. A CA that the gateway trusts beside the public roots, for an https server with a private CA.
+  #   helmValues    Overrides the values of the chart, for example nodeSelector or resources.
+  modelGateway:
+    enabled: false
+    routes: []
+    mock:
+      enabled: true
+    timeoutSeconds: null
+    trustedCaPem: ""
+    helmValues: {}
   # Optional. The OTLP/HTTP base URL of a collector that receives the metrics of pr-agent. Empty turns metrics off,
   # unless metricsCollector.enabled is true: then it is the collector of this repository. pr-agent also sends traces to
   # <endpoint>/v1/traces, so the collector must accept them. Do not point it at Prometheus: the egress policy

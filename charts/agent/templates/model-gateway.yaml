@@ -1,0 +1,31 @@
+{{- $a := .Values.agent }}
+{{- $g := $a.modelGateway | default dict }}
+{{- if $g.enabled }}
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+{{- include "agent.application" (dict "suffix" "model-gateway" "wave" 0 "root" $) | nindent 0 }}
+  source:
+    repoURL: {{ .Values.self.repoURL | quote }}
+    targetRevision: {{ .Values.self.revision | quote }}
+    path: charts/model-gateway
+    helm:
+      releaseName: {{ $a.name }}-model-gateway
+      valuesObject:
+        {{- $timeout := $g.timeoutSeconds | default (sub (int $a.modelTimeoutSeconds) 10) -}}
+        {{- if ge (int $timeout) (int $a.modelTimeoutSeconds) }}{{ fail "agent.modelGateway.timeoutSeconds must be below agent.modelTimeoutSeconds, so the gateway ends its call before pr-agent retries" }}{{ end -}}
+        {{- $mock := dict "enabled" (dig "mock" "enabled" true $g) "name" "mock" "agentType" $a.type -}}
+        {{- $given := dict "routes" ($g.routes | default list) "mock" $mock "timeoutSeconds" (int $timeout) "trustedCaPem" ($g.trustedCaPem | default "") -}}
+        {{- mergeOverwrite (deepCopy ($g.helmValues | default dict)) $given | toYaml | nindent 8 }}
+  destination:
+    {{- include "agent.destination" $a | nindent 4 }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    # The generator CRDs of External Secrets come from the platform, which may still be starting.
+    retry:
+      limit: 10
+      backoff:
+        duration: 1m
+        maxDuration: 10m
+{{- end }}

@@ -1,0 +1,46 @@
+# LiteLLM, pinned by digest. One process, no database: the model list is the config file.
+# renovate: datasource=docker depName=ghcr.io/berriai/litellm
+image: ghcr.io/berriai/litellm:v1.112.2@sha256:3c608333c550304e7fbfa2bcfc0cb9d6a901bba99d9b797d0ea1e3dcb268ed6f
+
+# The models that go to a model server. Each entry:
+#   name         The model name that the agent asks for, after its prefix openai/.
+#   provider     ollama (the generate API of Ollama) or openai (any server with an OpenAI-compatible API).
+#   url          The base URL of the server, for example http://ollama.example.test:11434 or https://llm.example.test/v1.
+#   model        Optional. The model id on the server. Default: name.
+#   apiKeySecret Optional. A Secret in this namespace that holds the key of the server: {name: ..., key: ...}.
+routes: []
+
+# The mock model answers every call at once with files/mock/<agentType>.yaml and calls no model server.
+mock:
+  enabled: true
+  name: mock
+  agentType: pr-agent
+
+# Seconds the gateway waits for an answer from a model server, then ends the call, and the server stops. Keep it
+# below the timeout of the agent. The gateway does not end its call when the agent gives up, so without this a retry
+# of the agent waits behind the call it gave up on. It is a read timeout: with streaming, it limits the gap between
+# two chunks, not the whole call.
+timeoutSeconds: 290
+
+# Optional. A CA in PEM that the gateway trusts beside the public roots, for an https model server with a private CA.
+trustedCaPem: ""
+
+# The key that a client sends. It is made once, inside the cluster. The agent reads the same Secret.
+key:
+  name: model-gateway
+  key: key
+
+# Only these senders reach the gateway: the egress gateway of Agent Substrate, which carries the calls of the actor.
+allowFrom:
+  - namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: ate-system
+    podSelector:
+      matchLabels:
+        app: atenet-egress
+
+# Measured: LiteLLM uses about 1 GiB of memory at rest.
+resources:
+  requests: {cpu: 100m, memory: 1Gi}
+  limits: {memory: 1536Mi}
+nodeSelector: {}

@@ -11,10 +11,11 @@ You point one Argo CD Application at the chart `ai-agent` and list your agents i
 | `charts/ai-agent` | The parent. An Argo CD project `ai-agents-stack`, one project for each agent, one Application `substrate` and one Application for each agent. |
 | `charts/substrate-stack` | The shared control plane: the credential policy, the install and the workers. |
 | `charts/substrate-credential-policy` | The namespace policy of the credential provider, built from the list of agents. |
-| `charts/agent` | One agent: the actor, its registration, idle suspend, the webhook shim and the metrics collector. |
+| `charts/agent` | One agent: the actor, its registration, idle suspend, the webhook shim, the metrics collector and the model gateway. |
 | `charts/substrate-idle-suspend` | A CronJob that suspends idle actors from Prometheus metrics. The `agent` chart deploys it for each agent. |
 | `charts/pr-agent-webhook` | The GitLab webhook shim, an Envoy proxy. |
 | `charts/pr-agent-metrics` | An OpenTelemetry collector for the metrics of pr-agent. |
+| `charts/model-gateway` | A LiteLLM proxy that serves one agent its models, and a mock model for tests. |
 
 The Applications `substrate` and one for each agent use the shared project `ai-agents-stack`. It allows this repository, the Agent Substrate repository, and the namespaces `argocd`, of the control plane and of each agent. Each agent also has its own project, named `ai-agent-<name>`. The project allows the same repositories, the namespace of the agent and of the control plane, and no cluster-scoped kind. Every child Application of the agent uses that project. The parent passes its name to the `agent` chart in the value `project`.
 
@@ -180,6 +181,55 @@ contextLength: 32000
 modelContextLengths:
   openai/large-model: 128000
 ```
+
+## Model gateway
+
+Set `modelGateway.enabled` on an agent to run a LiteLLM proxy in the namespace of the agent. The agent then calls the
+gateway, and the gateway calls the model servers. Use it to test an agent without a model: the model `mock` answers
+every call at once with a fixed answer for the type of the agent. For pr-agent, that is a review with no findings.
+
+The chart sets `modelEndpoint` and `modelApiKeySecret` of the agent, so leave both empty. It makes the key of the
+gateway once, inside the cluster. `model` and `fallbackModels` start with `openai/`, and each name after the prefix is
+a route or `mock`. A name that the gateway does not serve fails the render.
+
+```yaml
+model: openai/qwen3-coder:30b
+modelGateway:
+  enabled: true
+  routes:
+    - {name: qwen3-coder:30b, provider: ollama, url: http://ollama.example.test:11434}
+```
+
+A route to a server with an OpenAI-compatible API, a key and a private CA:
+
+```yaml
+model: openai/large
+fallbackModels: [openai/small]
+modelGateway:
+  enabled: true
+  routes:
+    - {name: large, provider: openai, url: https://llm.example.test/v1, apiKeySecret: {name: llm-key, key: token}}
+    - {name: small, provider: openai, url: https://llm.example.test/v1, apiKeySecret: {name: llm-key, key: token}}
+  trustedCaPem: |
+    -----BEGIN CERTIFICATE-----
+    ...
+```
+
+The Secret of a route is in the namespace of the agent. The gateway trusts the public roots and `trustedCaPem`.
+
+To pick the mock for pr-agent:
+
+- For every merge request of a project, add `[config]` and `model = "openai/mock"` to the file `.pr_agent.toml` of the
+  project.
+- For one review, comment `/review --config.model=openai/mock`.
+
+pr-agent lets a repository and a comment set `config.model`. Only `/review` can read the mock answer. Other commands
+fail to parse it, but the actor still runs.
+
+The gateway ends a call to a model server after `modelTimeoutSeconds` minus 10 seconds, and the server then stops.
+LiteLLM does not end its call when its client gives up, so without this limit a retry of pr-agent would wait behind
+the call that it gave up on. With `modelStreaming`, the limit is the longest gap between two chunks. The gateway retries
+nothing: pr-agent retries by itself. The gateway uses about 1 GiB of memory.
 
 ## Shared settings
 

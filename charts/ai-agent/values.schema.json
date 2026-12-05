@@ -91,6 +91,84 @@
             }
           }
         },
+        "modelGateway": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "routes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "provider",
+                  "url"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "provider": {
+                    "enum": [
+                      "ollama",
+                      "openai"
+                    ]
+                  },
+                  "url": {
+                    "type": "string",
+                    "pattern": "^https?://"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "apiKeySecret": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "name",
+                      "key"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "key": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "mock": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "timeoutSeconds": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            },
+            "trustedCaPem": {
+              "type": "string"
+            },
+            "helmValues": {
+              "type": "object"
+            }
+          }
+        },
         "metricsEndpoint": {
           "type": "string"
         },
@@ -219,7 +297,23 @@
           "type": "integer",
           "minimum": 1
         },
-        "webhook": { "type": "object", "if": { "minProperties": 1 }, "then": { "required": ["allowFrom"], "properties": { "allowFrom": { "type": "array", "minItems": 1 } } } },
+        "webhook": {
+          "type": "object",
+          "if": {
+            "minProperties": 1
+          },
+          "then": {
+            "required": [
+              "allowFrom"
+            ],
+            "properties": {
+              "allowFrom": {
+                "type": "array",
+                "minItems": 1
+              }
+            }
+          }
+        },
         "actorHelmValues": {
           "type": "object"
         },

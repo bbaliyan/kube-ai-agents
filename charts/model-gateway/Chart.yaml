@@ -1,0 +1,5 @@
+apiVersion: v2
+name: model-gateway
+description: A LiteLLM proxy that serves one agent its models - routes to Ollama or an OpenAI-compatible server, and a mock model for tests
+type: application
+version: 0.1.0
