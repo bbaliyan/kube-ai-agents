@@ -3,17 +3,28 @@
 #
 # Run inside the kube-devenv image. Values arrive as Make variables:
 #   BASE_REF  commit the branch started from; empty skips commit-messages
+#   PLATFORM  target platform of image-<name>, such as linux/arm64; empty builds for this host
+#   REGISTRY  registry path of publish-<name>, such as ghcr.io/<owner>/kube-ai-agents
+#   TAG       tag of publish-<name>
+#
+# <name> is a directory of images/. The targets image-<name>, test-image-<name>,
+# test-images and publish-<name> need Docker. Run them on the host, or with the
+# Docker of the Dev box.
 
 SHELL := bash
 .SHELLFLAGS := -eu -o pipefail -c
 
 CHECKS   ?= /usr/share/kube-devenv/checks
 BASE_REF ?= $(shell git rev-parse --verify --quiet origin/main)
+PLATFORM ?=
+REGISTRY ?=
+TAG      ?=
+IMAGES   := $(notdir $(wildcard images/*))
 export REQUIRE_SIGNOFF := 0
 
-.PHONY: test-commit test-fast hooks lint-yaml lint-pipelines lint-renovate secrets commit-messages charts test-charts test-scripts
+.PHONY: test-commit test-fast hooks lint-yaml lint-pipelines lint-renovate lint-images secrets commit-messages charts test-charts test-scripts test-images publish
 
-test-commit: test-fast lint-yaml lint-pipelines lint-renovate charts test-charts test-scripts commit-messages
+test-commit: test-fast lint-yaml lint-pipelines lint-renovate lint-images charts test-charts test-scripts commit-messages
 
 test-fast: secrets
 
@@ -56,6 +67,30 @@ lint-pipelines:
 
 lint-renovate:
 	python3 -c "import json; json.load(open('renovate.json'))"
+
+# The entrypoint runs in the busybox sh of Alpine, so it must parse as POSIX sh.
+lint-images:
+	sh -n images/opencode-agent/entrypoint.sh
+	shellcheck images/opencode-agent/entrypoint.sh tests/images/*.sh
+
+# Builds one image for the platform of this host, or for PLATFORM. Nothing is pushed.
+image-%:
+	docker build $(if $(PLATFORM),--platform $(PLATFORM)) --tag "$*:local" images/$*
+
+# Builds one image and runs its smoke test, tests/images/<name>.sh.
+test-image-%: image-%
+	IMAGE="$*:local" bash tests/images/$*.sh
+
+test-images: $(addprefix test-image-,$(IMAGES))
+
+publish: $(addprefix publish-,$(IMAGES))
+
+# Pushes one multi-arch image and prints its digest. CI runs it on main only.
+publish-%:
+	test -n "$(REGISTRY)" && test -n "$(TAG)"
+	docker buildx build --platform linux/amd64,linux/arm64 --push --tag "$(REGISTRY)/$*:$(TAG)" --metadata-file "/tmp/publish-$*.json" images/$*
+	@echo "Published $(REGISTRY)/$*:$(TAG)"
+	@echo "Digest: $$(python3 -c "import json; print(json.load(open('/tmp/publish-$*.json'))['containerimage.digest'])")"
 
 secrets:
 	$(CHECKS)/secrets.sh .

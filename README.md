@@ -441,6 +441,27 @@ make test-commit
 
 The charts are not applied to a cluster by these checks. To test an agent on a cluster without a model server, use the mock model: see [Test an agent without a model](#test-an-agent-without-a-model).
 
+## Images
+
+Each directory of `images/` is one image. CI builds each image on x86_64 and on arm64 and runs its smoke test. On `main`, it pushes the images to `ghcr.io/bbaliyan/kube-ai-agents/<name>:main-<short sha>` and writes their digests to the summary of the run. Pin an image by its digest.
+
+| Image | What it is |
+|---|---|
+| `opencode-agent` | The workspace of an OpenCode session: OpenCode, `git`, `rg`, `jq`, `pdftotext`, `glab` and `kubectl`. It runs as user 10001 and serves the OpenCode web UI and API on port 4096. |
+| `mock-mcp` | The MCP reference server `server-everything`, for tests. It serves Streamable HTTP on port 3001, at the path `/mcp`. |
+
+The entrypoint of `opencode-agent` writes the OpenCode config from these variables, then starts the server:
+
+| Variable | What it sets |
+|---|---|
+| `OPENCODE_GATEWAY_URL` | Required. The base URL of the OpenAI-compatible model gateway, with `/v1`. |
+| `OPENCODE_MODEL` | Required. The model name that the gateway serves. The model of OpenCode is `gateway/<name>`. |
+| `OPENCODE_MCP_SERVERS` | Optional. A JSON list of remote MCP servers: `[{"name": "...", "url": "...", "headers": {...}}]`. |
+| `OPENCODE_SERVER_PASSWORD` | Required. The password of the server. The user name is `opencode`. |
+| `OPENCODE_GATEWAY_API_KEY` | Optional. The key of the gateway, if no egress proxy adds it. |
+
+To build an image and run its smoke test, run `make test-image-<name>` on a host with Docker. `make test-images` does it for each image.
+
 ## Limits
 
 - The project `ai-agents-stack` allows a ClusterRoleBinding, because the install binds a cluster role. Any source that the project allows can therefore escalate. Allow only repositories that you trust.
