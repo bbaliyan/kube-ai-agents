@@ -16,6 +16,19 @@ mock:
   name: mock
   agentType: pr-agent
 
+# Scripted mock models, for an agent that calls tools. Each key is a model name. Its answers replay `steps` in order,
+# one step for each answer since the last user message, and call no model server:
+#   {tool: <name>, args: {...}}  a call of the offered tool with this name, or whose name ends with _<name> or -<name>
+#   {say: <text>}               a text that ends the turn
+# In a text, {url} is the first http or https URL of the last user message, and {result} the result of the last tool
+# call. delaySeconds waits before each answer, so a test can send a message while a turn runs. Example:
+#   mock-analysis:
+#     delaySeconds: 0
+#     steps:
+#       - {tool: echo, args: {message: hello from the mock}}
+#       - {say: "The MCP server answered: {result}"}
+scriptedMocks: {}
+
 # Seconds the gateway waits for an answer from a model server, then ends the call, and the server stops. Keep it
 # below the timeout of the agent. The gateway does not end its call when the agent gives up, so without this a retry
 # of the agent waits behind the call it gave up on. It is a read timeout: with streaming, it limits the gap between

@@ -1,0 +1,5 @@
+apiVersion: v2
+name: mock-mcp
+description: A mock MCP server for tests - the MCP reference server server-everything over Streamable HTTP
+type: application
+version: 0.1.0

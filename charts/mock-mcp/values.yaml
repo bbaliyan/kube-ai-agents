@@ -1,0 +1,19 @@
+# The mock-mcp image of this repository: the MCP reference server server-everything. Pin the digest.
+image: ghcr.io/bbaliyan/kube-ai-agents/mock-mcp:main-c46f2a4@sha256:59d4c2dbfacc637b9a59f8c7f4b89344cc67b68645feadd1177c1399c31bc5e5
+
+# The name of the Deployment and the Service. An agent reaches the server at http://<name>.<namespace>.svc:3001/mcp.
+name: mock-mcp
+
+# Only these senders reach the server: the egress gateway of Agent Substrate, which carries the calls of the actor.
+allowFrom:
+  - namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: ate-system
+    podSelector:
+      matchLabels:
+        app: atenet-egress
+
+resources:
+  requests: {cpu: 10m, memory: 64Mi}
+  limits: {memory: 256Mi}
+nodeSelector: {}
