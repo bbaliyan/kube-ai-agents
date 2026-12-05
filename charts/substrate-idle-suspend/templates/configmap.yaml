@@ -20,6 +20,15 @@ data:
     BUSY_ENABLED={{ .Values.busy.enabled }}
     BUSY_MAX_MINUTES={{ .Values.busy.maxMinutes }}
     RESUME_GRACE_MINUTES={{ .Values.resumeGraceMinutes }}
+    PROBE_ENABLED={{ .Values.busyProbe.enabled }}
+    {{- if .Values.busyProbe.enabled }}
+    PROBE_URL={{ include "substrate-idle-suspend.probeUrl" . }}
+    PROBE_TIMEOUT={{ .Values.busyProbe.timeoutSeconds }}
+    STATE_NAMESPACE={{ .Release.Namespace }}
+    STATE_CONFIGMAP={{ include "substrate-idle-suspend.stateName" . }}
+  probe.idle: |
+    {{- .Values.busyProbe.idle | nindent 4 }}
+    {{- end }}
   query.health.envoy: |
     {{- .Values.queries.health.envoy | nindent 4 }}
   query.health.egress: |
@@ -47,4 +56,15 @@ data:
   {{- end }}
   query.cpu: |
     {{- .Values.queries.cpu | nindent 4 }}
+{{- if .Values.busyProbe.enabled }}
+---
+# The time each actor was first seen idle by the busy probe. The CronJob writes the data, so the chart renders none:
+# Helm and Argo CD then leave the data alone.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "substrate-idle-suspend.stateName" . }}
+  labels:
+    {{- include "substrate-idle-suspend.labels" . | nindent 4 }}
+{{- end }}
 {{- end }}

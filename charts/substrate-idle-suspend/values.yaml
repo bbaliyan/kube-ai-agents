@@ -87,6 +87,26 @@ busy:
   actorLabel: ate_actor
   maxMinutes: 30
 
+# A busy probe that asks each actor whether it is idle. It replaces every Prometheus signal above, so router
+# traffic, such as the polls of an open UI, does not keep an actor awake. An actor is suspended once the probe has said
+# idle on every run for idleMinutes. The clock starts at the first run that sees it idle, so the real idle time can be
+# up to one schedule longer. A failed probe, or an answer that is not true or false, counts as busy, restarts the
+# clock and fails the run. The defaults fit OpenCode: no session runs a turn when /api/session/active returns
+# {"data":{}}. The chart makes a ConfigMap <fullname>-state that holds when each actor was first seen idle, and a Role
+# that lets the CronJob read and write that one ConfigMap.
+busyProbe:
+  enabled: false
+  # The base URL of a proxy that forwards a request to the actor named in the header ate-target-actor. The router takes
+  # only mTLS from the identities it admits, so use the session gate of this repository, for example
+  # http://session-gate.<namespace>.svc:8080. The gate must admit the CronJob pods (its allowFrom) and must hold
+  # "GET <path>" (its held list): a held request is never sent to a suspended actor, so the probe never wakes one.
+  url: ""
+  path: /api/session/active
+  # A jq program that reads the answer and prints true when the actor is idle and false when it is busy.
+  idle: '.data == {}'
+  # Seconds that one probe, and one call to the Kubernetes API, may take.
+  timeoutSeconds: 10
+
 substrate:
   # The namespace of ate-api-server. Must be ate-system: upstream installs there only.
   namespace: ate-system

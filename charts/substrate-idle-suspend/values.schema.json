@@ -14,6 +14,17 @@
         "maxMinutes": { "type": "integer", "minimum": 1 }
       }
     },
+    "busyProbe": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "url": { "type": "string", "pattern": "^(https?://[^\\s]+)?$" },
+        "path": { "type": "string", "pattern": "^/[^\\s]*$" },
+        "idle": { "type": "string", "minLength": 1 },
+        "timeoutSeconds": { "type": "integer", "minimum": 1 }
+      }
+    },
     "actors": {
       "type": "array",
       "items": {

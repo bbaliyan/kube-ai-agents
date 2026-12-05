@@ -48,20 +48,47 @@ STUB
 
 cat >"$work/bin/curl" <<'STUB'
 #!/usr/bin/env bash
-# Answers a Prometheus query. The signal is named by the metric in the query. A file
-# $STATE/value.<signal> holds the answer: a number, or ERR, EMPTY, MANY or NAN.
+# Answers a Prometheus query, a busy probe or a call to the Kubernetes API.
+# A Prometheus signal is named by the metric in the query. A file $STATE/value.<signal> holds the
+# answer: a number, or ERR, EMPTY, MANY or NAN.
+# A probe is a request with the header ate-target-actor. $STATE/probe holds the answer body, or ERR.
+# The Kubernetes API serves the state ConfigMap from $STATE/cm.json. A PUT stores its body in
+# $STATE/cm-put.json. $STATE/cm-get-error and $STATE/cm-put-error make the call fail.
 set -eu
 s="$STATE"
-query="" stdin=0
+query="" stdin=0 header="" method=GET data="" url=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --data-urlencode) query="${2#query=}"; shift 2 ;;
     -K) stdin=1; shift 2 ;;
+    -H) [[ "$2" != ate-target-actor:* ]] || header="$2"; shift 2 ;;
+    -X) method="$2"; shift 2 ;;
+    --data-binary) data="${2#@}"; shift 2 ;;
     --max-time | --cacert) shift 2 ;;
+    http*) url="$1"; shift ;;
     *) shift ;;
   esac
 done
 [ "$stdin" = 0 ] || cat >"$s/curl-stdin"
+if [[ "$url" == */api/v1/namespaces/* ]]; then
+  echo "$method $url" >>"$s/kube-calls"
+  if [ "$method" = GET ]; then
+    [ ! -e "$s/cm-get-error" ] || { echo "curl: (22) The requested URL returned error: 403" >&2; exit 22; }
+    cat "$s/cm.json"
+  else
+    [ ! -e "$s/cm-put-error" ] || { echo "curl: (22) The requested URL returned error: 409" >&2; exit 22; }
+    cp "$data" "$s/cm-put.json"
+    cat "$data"
+  fi
+  exit 0
+fi
+if [ -n "$header" ]; then
+  echo "$header $url" >>"$s/probe-calls"
+  answer="$(cat "$s/probe")"
+  [ "$answer" != ERR ] || { echo "curl: (7) Failed to connect" >&2; exit 7; }
+  printf '%s\n' "$answer"
+  exit 0
+fi
 printf '%s\n' "$query" >>"$s/queries"
 case "$query" in
   *envoy_server_live*'app="atenet-egress"'*) signal=health-egress ;;
@@ -106,13 +133,15 @@ render() {
 render "$work/config"
 render "$work/config-busy" --set busy.enabled=true
 render "$work/config-no-grace" --set resumeGraceMinutes=0
+render "$work/config-probe" --set busyProbe.enabled=true --set busyProbe.url=http://gate.test:8080 --namespace agents
 for f in actors config.env query.health.envoy query.health.egress query.health.router query.health.ateapi query.health.atelet query.routed query.resumed query.inflight query.egress query.cpu; do
   test -s "$work/config/$f" || { echo "FAIL: the chart did not render $f"; exit 1; }
 done
 
 state="$work/state"
 reset() {
-  rm -f "$state"/bad-json "$state"/update-time "$state"/calls "$state"/queries "$state"/signals "$state"/value.* "$state"/get-error "$state"/suspend-error "$state"/curl-stdin "$state"/actors/*
+  rm -f "$state"/bad-json "$state"/update-time "$state"/calls "$state"/queries "$state"/signals "$state"/value.* "$state"/get-error "$state"/suspend-error "$state"/curl-stdin "$state"/actors/* \
+    "$state"/probe "$state"/probe-calls "$state"/kube-calls "$state"/cm.json "$state"/cm-put.json "$state"/cm-get-error "$state"/cm-put-error
   : >"$state/calls"
   : >"$state/queries"
   : >"$state/signals"
@@ -126,7 +155,7 @@ reset() {
 
 run() {
   PATH="$work/bin:$PATH" STATE="$state" CONFIG_DIR="${CONFIG_DIR_OVERRIDE:-$work/config}" TOKEN_FILE="$work/token" \
-    PROMETHEUS_TOKEN_FILE="${PROMETHEUS_TOKEN_FILE:-}" \
+    PROMETHEUS_TOKEN_FILE="${PROMETHEUS_TOKEN_FILE:-}" KUBE_API=https://kube.test KUBE_SA_DIR="$work/sa" \
     bash "$chart/files/idle-suspend.sh" >"$work/out" 2>&1
 }
 
@@ -157,6 +186,9 @@ expect_failure_no_suspend() {
 }
 
 echo "pr-review" >"$work/token"
+mkdir -p "$work/sa"
+echo "sa-token" >"$work/sa/token"
+: >"$work/sa/ca.crt"
 
 reset
 expect_suspend "an idle running actor is suspended"
@@ -351,3 +383,73 @@ AWK
 chmod +x "$work/bin/awk"
 expect_failure_no_suspend "an awk failure fails the run and does not read as idle"
 rm "$work/bin/awk"
+
+# The busy probe. It replaces the Prometheus signals, so these cases send no query.
+# probe_reset <answer> [idle since, in seconds ago]: the state ConfigMap holds the start for reviews/pr-review when given.
+probe_reset() {
+  reset
+  printf '%s\n' "$1" >"$state/probe"
+  local data='{}'
+  [ -z "${2:-}" ] || data="$(jq -n --arg v "$(($(date +%s) - $2))" '{"reviews.pr-review": $v}')"
+  jq -n --argjson d "$data" '{apiVersion:"v1",kind:"ConfigMap",metadata:{name:"r-substrate-idle-suspend-state",resourceVersion:"7"},data:$d}' >"$state/cm.json"
+}
+saved() { jq -r '.data["reviews.pr-review"] // "none"' "$state/cm-put.json"; }
+idle='{"data":{}}'
+turn='{"data":{"ses_1":{"type":"busy"}}}'
+CONFIG_DIR_OVERRIDE="$work/config-probe"
+
+probe_reset "$idle"
+expect_no_suspend "with the probe, an actor first seen idle is not suspended"
+grep -qx 'ate-target-actor: reviews/pr-review http://gate.test:8080/api/session/active' "$state/probe-calls" || fail "the probe did not name the actor or the URL"
+test ! -s "$state/queries" || fail "the probe mode queried Prometheus"
+grep -qx 'GET https://kube.test/api/v1/namespaces/agents/configmaps/r-substrate-idle-suspend-state' "$state/kube-calls" || fail "the state was not read from the ConfigMap of the release"
+grep -qx 'PUT https://kube.test/api/v1/namespaces/agents/configmaps/r-substrate-idle-suspend-state' "$state/kube-calls" || fail "the state was not written"
+[ $(($(date +%s) - $(saved))) -lt 60 ] || fail "the idle start is not now: $(saved)"
+jq -e '.metadata.resourceVersion == "7"' "$state/cm-put.json" >/dev/null || fail "the write did not keep the resourceVersion"
+grep -qx 'header = "Authorization: Bearer sa-token"' "$state/curl-stdin" || fail "the token of the service account did not reach curl on stdin"
+
+probe_reset "$idle" 600
+expect_no_suspend "with the probe, an actor idle for 10 of 30 minutes is not suspended"
+[ $(($(date +%s) - $(saved))) -ge 600 ] || fail "the idle start moved: $(saved)"
+
+probe_reset "$idle" 1860
+expect_suspend "with the probe, an actor idle for 31 minutes is suspended"
+grep -q 'suspend actor pr-review -a reviews' "$state/calls" || fail "the suspend named the wrong actor"
+[ "$(saved)" = none ] || fail "the suspended actor kept its idle start"
+
+probe_reset "$turn" 1860
+expect_no_suspend "with the probe, a running turn keeps the actor, however long the earlier idle time"
+[ "$(saved)" = none ] || fail "a busy actor kept its idle start"
+grep -q 'is busy (probe)' "$work/out" || fail "the output did not say that the probe found the actor busy"
+
+for answer in ERR 'not json' '{"data":null}x'; do
+  probe_reset "$answer" 1860
+  expect_failure_no_suspend "with the probe, a probe answer of '$answer' counts as busy and fails the run"
+  [ "$(saved)" = none ] || fail "a failed probe kept the idle start"
+done
+
+probe_reset "$idle" 1860
+printf '.data\n' >"$work/config-probe/probe.idle"
+expect_failure_no_suspend "with the probe, a jq test that prints no boolean counts as busy and fails the run"
+printf '.data == {}\n' >"$work/config-probe/probe.idle"
+
+probe_reset "$idle" 1860
+date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%S.%6NZ >"$state/update-time"
+expect_no_suspend "with the probe, a resume restarts the idle clock"
+[ $(($(date +%s) - $(saved))) -lt 360 ] || fail "the idle start is before the resume: $(saved)"
+
+probe_reset "$idle" 1860
+echo "ACTOR_STATE_SUSPENDED pr-review-0123456789" >"$state/actors/reviews.pr-review"
+expect_no_suspend "with the probe, a suspended actor is not probed"
+test ! -e "$state/probe-calls" || fail "a suspended actor was probed, which would wake it"
+[ "$(saved)" = none ] || fail "a suspended actor kept its idle start"
+
+probe_reset "$idle" 1860
+touch "$state/cm-get-error"
+expect_failure_no_suspend "with the probe, a state that cannot be read fails the run"
+test ! -e "$state/probe-calls" || fail "the actor was probed without a state"
+
+probe_reset "$idle" 600
+touch "$state/cm-put-error"
+expect_failure_no_suspend "with the probe, a state that cannot be written fails the run"
+unset CONFIG_DIR_OVERRIDE

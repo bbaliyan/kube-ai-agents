@@ -314,3 +314,114 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "version"
+
+  - it: leaves the busy probe off by default, with no state and no extra role
+    asserts:
+      - matchRegex:
+          path: data["config.env"]
+          pattern: "PROBE_ENABLED=false\n"
+        template: templates/configmap.yaml
+      - notExists:
+          path: data["probe.idle"]
+        template: templates/configmap.yaml
+      - hasDocuments:
+          count: 1
+        template: templates/configmap.yaml
+      - hasDocuments:
+          count: 3
+        template: templates/rbac.yaml
+
+  - it: renders the busy probe with the OpenCode defaults
+    template: templates/configmap.yaml
+    release:
+      namespace: agents
+    set:
+      busyProbe.enabled: true
+      busyProbe.url: http://session-gate.agents.svc:8080/
+    documentIndex: 0
+    asserts:
+      - matchRegex:
+          path: data["config.env"]
+          pattern: "PROBE_ENABLED=true\nPROBE_URL=http://session-gate.agents.svc:8080/api/session/active\nPROBE_TIMEOUT=10\nSTATE_NAMESPACE=agents\nSTATE_CONFIGMAP=RELEASE-NAME-substrate-idle-suspend-state\n"
+      - equal:
+          path: data["probe.idle"]
+          value: ".data == {}\n"
+
+  - it: takes the probe path and the jq test from the values
+    template: templates/configmap.yaml
+    set:
+      busyProbe: {enabled: true, url: "https://proxy.test", path: /busy, idle: ".idle == true", timeoutSeconds: 3}
+    documentIndex: 0
+    asserts:
+      - matchRegex:
+          path: data["config.env"]
+          pattern: "PROBE_URL=https://proxy.test/busy\nPROBE_TIMEOUT=3\n"
+      - equal:
+          path: data["probe.idle"]
+          value: ".idle == true\n"
+
+  - it: makes a state ConfigMap with no data, so Helm and Argo CD leave the data of the CronJob alone
+    template: templates/configmap.yaml
+    set:
+      busyProbe: {enabled: true, url: "http://gate.test"}
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: metadata.name
+          value: RELEASE-NAME-substrate-idle-suspend-state
+      - notExists:
+          path: data
+      - notExists:
+          path: immutable
+
+  - it: lets the CronJob read and write only its state ConfigMap in its own namespace
+    template: templates/rbac.yaml
+    release:
+      namespace: agents
+    set:
+      busyProbe: {enabled: true, url: "http://gate.test"}
+    asserts:
+      - hasDocuments:
+          count: 5
+      - equal:
+          path: metadata.name
+          value: RELEASE-NAME-substrate-idle-suspend-state
+        documentIndex: 3
+      - notExists:
+          path: metadata.namespace
+        documentIndex: 3
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [configmaps]
+              resourceNames: [RELEASE-NAME-substrate-idle-suspend-state]
+              verbs: [get, update]
+        documentIndex: 3
+      - equal:
+          path: roleRef.name
+          value: RELEASE-NAME-substrate-idle-suspend-state
+        documentIndex: 4
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: RELEASE-NAME-substrate-idle-suspend
+              namespace: agents
+        documentIndex: 4
+
+  - it: requires the probe URL when the probe is on
+    template: templates/configmap.yaml
+    set:
+      busyProbe.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "busyProbe.url is required"
+
+  - it: rejects a probe URL that is not an http or https URL and a path without a leading slash
+    template: templates/configmap.yaml
+    set:
+      busyProbe: {enabled: true, url: "gate.test:8080", path: "api"}
+    asserts:
+      - failedTemplate: {}
+
