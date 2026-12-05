@@ -117,7 +117,8 @@ scriptedMocks:
 ```
 
 - `tool` names a tool that the agent offers. An agent may put a prefix before the name of an MCP tool, so a name that ends with `_echo` or `-echo` also matches. If no offered tool matches, the answer is a text that lists the offered tools.
-- In a text of a step, `{url}` is the first http or https URL of the last user message. `{result}` is the result of the last tool call, cut to 2000 characters.
+- In every string of a step, the tool arguments included, `{url}` is the first http or https URL of the last user message. It takes no shell characters, so a user message cannot add a command to a step. `{result}` is the result of the last tool call, cut to 2000 characters. It is not cleaned, so do not put it into a shell command.
+- A script name has only letters, digits, `.`, `_` and `-`.
 - `delaySeconds` waits before each answer, so a test can send a message or stop a turn while it runs.
 
 The handler is `charts/model-gateway/files/scripted_mock.py`. It uses the custom provider of LiteLLM, so it runs in the gateway and needs no service of its own. It answers calls with and without streaming. Like the mock, it does not test the model: not the choice of tools, not long contexts and not the speed of a real model.

@@ -20,8 +20,9 @@ mock:
 # one step for each answer since the last user message, and call no model server:
 #   {tool: <name>, args: {...}}  a call of the offered tool with this name, or whose name ends with _<name> or -<name>
 #   {say: <text>}               a text that ends the turn
-# In a text, {url} is the first http or https URL of the last user message, and {result} the result of the last tool
-# call. delaySeconds waits before each answer, so a test can send a message while a turn runs. Example:
+# In every string of a step, the tool arguments included, {url} is the first http or https URL of the last user message,
+# without shell characters, and {result} the result of the last tool call. {result} is not cleaned, so do not put it into
+# a shell command. delaySeconds waits before each answer, so a test can send a message while a turn runs. Example:
 #   mock-analysis:
 #     delaySeconds: 0
 #     steps:

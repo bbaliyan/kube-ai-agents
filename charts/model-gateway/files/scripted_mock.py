@@ -5,8 +5,10 @@ replays a script instead: each answer is the next step of the script for the mod
 text. It uses LiteLLM's own extension point for a custom provider (custom_provider_map), so it needs no service of
 its own. The scripts are in scripts.json beside this file. Each script is
     {"delaySeconds": 0, "steps": [{"tool": "<name>", "args": {...}} | {"say": "<text>"}]}
-The step to play is the number of answers that the model gave since the last user message. In a text of a step,
-{url} is the first http or https URL of the last user message, and {result} is the result of the last tool call.
+The step to play is the number of answers that the model gave since the last user message. In every string of a
+step, the tool arguments included, {url} is the first http or https URL of the last user message, and {result} is the
+result of the last tool call. The URL takes no shell characters, so a user message cannot add a command to a step.
+{result} is not cleaned: a script must not put it into a shell command.
 """
 import asyncio
 import json
@@ -17,6 +19,7 @@ from pathlib import Path
 
 SCRIPTS_FILE = Path(__file__).with_name("scripts.json")
 RESULT_LIMIT = 2000
+URL = re.compile(r"https?://[A-Za-z0-9._~:/?#@%+=&-]+")
 
 
 def load_scripts(path=SCRIPTS_FILE):
@@ -69,8 +72,8 @@ def next_step(script, messages, tools):
     played = sum(1 for message in after if message.get("role") == "assistant")
     tool_results = [message for message in after if message.get("role") == "tool"]
     result = _text(tool_results[-1].get("content"))[:RESULT_LIMIT] if tool_results else ""
-    match = re.search(r"https?://\S+", user_text)
-    url = match.group(0).rstrip(".,;)") if match else ""
+    match = URL.search(user_text)
+    url = match.group(0).rstrip(".:") if match else ""
     steps = script.get("steps", [])
     if played >= len(steps):
         return ("say", "The script has no more steps.")
@@ -108,13 +111,17 @@ class ScriptedMock(CustomLLM):
         return script, next_step(script, messages, optional_params.get("tools"))
 
     def _response(self, model, messages, optional_params):
+        """A response built here, not by mock_completion, which reads some texts as errors to raise."""
         script, answer = self._answer(model, messages, optional_params)
         if answer[0] == "say":
-            return script, litellm.mock_completion(model=model, messages=messages, mock_response=answer[1])
-        call = {"id": f"call_{uuid.uuid4().hex[:12]}", "type": "function",
-                "function": {"name": answer[1], "arguments": answer[2]}}
-        response = litellm.mock_completion(model=model, messages=messages, mock_response="", mock_tool_calls=[call])
-        response.choices[0].finish_reason = "tool_calls"
+            message, finish = litellm.Message(content=answer[1], role="assistant"), "stop"
+        else:
+            call = {"id": f"call_{uuid.uuid4().hex[:12]}", "type": "function",
+                    "function": {"name": answer[1], "arguments": answer[2]}}
+            message, finish = litellm.Message(content=None, role="assistant", tool_calls=[call]), "tool_calls"
+        response = litellm.ModelResponse(model=model, choices=[litellm.Choices(index=0, message=message,
+                                                                              finish_reason=finish)])
+        response.usage = litellm.Usage(prompt_tokens=10, completion_tokens=10, total_tokens=20)
         return script, response
 
     def completion(self, model, messages, *args, optional_params=None, **kwargs):

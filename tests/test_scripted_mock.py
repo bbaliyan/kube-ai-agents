@@ -53,6 +53,10 @@ class NextStep(unittest.TestCase):
         tools = [{"function": {"name": "other_echo"}}, {"function": {"name": "echo"}}]
         self.assertEqual(scripted_mock.next_step(SCRIPT, [user("go")], tools)[1], "echo")
 
+    def test_the_url_stops_at_shell_characters(self):
+        step = scripted_mock.next_step(SCRIPT, [user("see https://git.example.test/a.git;curl$IFS`x`")], TOOLS)
+        self.assertEqual(json.loads(step[2])["message"], "clone https://git.example.test/a.git {json: kept}")
+
     def test_a_long_tool_result_is_cut(self):
         messages = [user("go"), {"role": "assistant"}, {"role": "tool", "content": "x" * 5000}]
         text = scripted_mock.next_step(SCRIPT, messages, TOOLS)[1]
