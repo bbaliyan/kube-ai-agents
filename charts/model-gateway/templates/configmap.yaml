@@ -1,0 +1,45 @@
+{{- $names := list -}}
+{{- range .Values.routes }}
+{{- $_ := required "each entry of routes needs a name" .name -}}
+{{- if has .name $names }}{{ fail (printf "routes repeats the model %q" .name) }}{{ end -}}
+{{- $names = append $names .name -}}
+{{- if not (has .provider (list "ollama" "openai")) }}{{ fail (printf "the route %q needs a provider: ollama or openai. Got %q" .name .provider) }}{{ end -}}
+{{- if not (regexMatch "^https?://" (required (printf "the route %q needs a url" .name) .url)) }}{{ fail (printf "the url of the route %q must start with http:// or https://" .name) }}{{ end -}}
+{{- end -}}
+{{- if and .Values.mock.enabled (has .Values.mock.name $names) }}{{ fail (printf "routes repeats the mock model %q" .Values.mock.name) }}{{ end -}}
+{{- if not (or $names .Values.mock.enabled) }}{{ fail "the gateway has no model: set routes, or mock.enabled" }}{{ end -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: model-gateway
+  labels: {app.kubernetes.io/name: model-gateway}
+data:
+  config.yaml: |
+    model_list:
+    {{- range $index, $route := .Values.routes }}
+      - model_name: {{ $route.name | quote }}
+        litellm_params:
+          model: {{ printf "%s/%s" $route.provider (default $route.name $route.model) | quote }}
+          api_base: {{ $route.url | quote }}
+          timeout: {{ int $.Values.timeoutSeconds }}
+          {{- if $route.apiKeySecret }}
+          api_key: {{ printf "os.environ/ROUTE_KEY_%d" $index | quote }}
+          {{- else if eq $route.provider "openai" }}
+          api_key: none
+          {{- end }}
+    {{- end }}
+    {{- if .Values.mock.enabled }}
+      - model_name: {{ .Values.mock.name | quote }}
+        litellm_params:
+          model: openai/mock
+          api_key: none
+          mock_response: {{ required (printf "no mock answer for the agent type %q" .Values.mock.agentType) (.Files.Get (printf "files/mock/%s.yaml" .Values.mock.agentType)) | toJson }}
+    {{- end }}
+    # The agent retries a failed call itself. A retry here as well would multiply the calls to the model server.
+    router_settings:
+      num_retries: 0
+    litellm_settings:
+      num_retries: 0
+{{- if .Values.trustedCaPem }}
+  trusted-ca.pem: {{ .Values.trustedCaPem | quote }}
+{{- end }}

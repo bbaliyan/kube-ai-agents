@@ -23,9 +23,29 @@
 {{- toJson (get $providers $prefix) -}}
 {{- end -}}
 
+{{- /* With the model gateway on: the modelEndpoint and modelApiKeySecret of the gateway, as YAML. Otherwise nothing. */ -}}
+{{- define "agent.gatewayModel" -}}
+{{- $p := .Values.agent -}}
+{{- $g := $p.modelGateway | default dict -}}
+{{- if $g.enabled }}
+{{- if or $p.modelEndpoint $p.modelApiKeySecret }}{{ fail "agent.modelGateway.enabled sets the model server: leave agent.modelEndpoint and agent.modelApiKeySecret empty" }}{{ end -}}
+{{- $served := list -}}
+{{- range $g.routes | default list }}{{ $served = append $served .name }}{{ end -}}
+{{- if dig "mock" "enabled" true $g }}{{ $served = append $served "mock" }}{{ end -}}
+{{- range concat (list $p.model) ($p.fallbackModels | default list) }}
+{{- if not (hasPrefix "openai/" .) }}{{ fail (printf "With agent.modelGateway, agent.model and agent.fallbackModels start with openai/. Got %q" .) }}{{ end -}}
+{{- if not (has (trimPrefix "openai/" .) $served) }}{{ fail (printf "agent.modelGateway serves no model %q. It serves: %s" (trimPrefix "openai/" .) (join ", " $served)) }}{{ end -}}
+{{- end -}}
+{{- toYaml (dict
+  "modelEndpoint" (printf "http://model-gateway.%s.svc.cluster.local:4000/v1" (required "agent.namespace is required" $p.namespace))
+  "modelApiKeySecret" (dict "name" "model-gateway" "key" "key")) -}}
+{{- end -}}
+{{- end -}}
+
 {{- /* The actor list that the actor chart and the registration chart share, as JSON. */ -}}
 {{- define "agent.actors" -}}
-{{- $p := .Values.agent -}}
+{{- $p := deepCopy .Values.agent -}}
+{{- $p = mergeOverwrite $p (include "agent.gatewayModel" . | fromYaml) -}}
 {{- $_ := required "agent.namespace is required" $p.namespace -}}
 {{- $_ := required "agent.atespace is required" $p.atespace -}}
 {{- $_ := required "agent.gitlabUrl is required, the GitLab address that the actor calls, for example http://gitlab.example.test" $p.gitlabUrl -}}

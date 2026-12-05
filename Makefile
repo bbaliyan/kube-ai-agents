@@ -32,7 +32,7 @@ lint-yaml:
 charts: export KUBECONFORM_IGNORE_MISSING_SCHEMAS = 1
 charts: export HELM_VALUES_ROOT = $(CURDIR)/tests/values
 charts:
-	for chart in agent substrate-stack substrate-credential-policy substrate-idle-suspend pr-agent-webhook pr-agent-metrics; do \
+	for chart in agent substrate-stack substrate-credential-policy substrate-idle-suspend pr-agent-webhook pr-agent-metrics model-gateway; do \
 		$(CHECKS)/helm-kubeconform.sh charts/$$chart; \
 	done
 	for example in examples/*.yaml; do \

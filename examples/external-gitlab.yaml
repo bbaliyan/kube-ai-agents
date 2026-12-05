@@ -35,13 +35,20 @@ agents:
           podSelector:
             matchLabels:
               app: ingress-controller
+  # This agent calls the model server through a model gateway in its namespace. The gateway also serves the model
+  # mock, for tests: comment `/review --config.model=openai/mock`.
   - name: reviewer-docs
     type: pr-agent
     namespace: reviewer-docs-agent
     model: openai/example-model
-    modelEndpoint: https://model.example.test/v1
-    modelApiKeySecret:
-      name: model-key
-      key: api-key
+    modelGateway:
+      enabled: true
+      routes:
+        - name: example-model
+          provider: openai
+          url: https://model.example.test/v1
+          apiKeySecret:
+            name: model-key
+            key: api-key
     gitlabUrl: https://gitlab.example.test
     egressTrustBundle: true

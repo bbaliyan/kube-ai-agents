@@ -291,6 +291,12 @@ python3 - "$incluster" "$work/routed.yaml" <<'PY'
 import sys, yaml
 values = yaml.safe_load(open(sys.argv[1]))
 values["agents"][0]["webhook"]["ingressRoute"] = {"enabled": True, "host": "review.example.test"}
+# The model gateway too, with a route, a key and a CA, so its objects meet the rights of the account.
+agent = values["agents"][0]
+agent.pop("modelEndpoint", None)
+agent["model"] = "openai/m"
+agent["modelGateway"] = {"enabled": True, "trustedCaPem": "x", "routes": [
+    {"name": "m", "provider": "openai", "url": "https://llm.example.test/v1", "apiKeySecret": {"name": "llm-key", "key": "token"}}]}
 yaml.safe_dump(values, open(sys.argv[2], "w"))
 PY
 render_chain deploy "$work/routed.yaml"
@@ -423,6 +429,9 @@ refuse "two actors with one name in one atespace fail" 'two agents use the actor
 refuse "an agent named like another agent plus a suffix fails" 'would make an Application named' "agents:
   - {name: rev, type: pr-agent, $addresses}
   - {name: rev-actor, type: pr-agent, $addresses}"
+refuse "an agent named like another agent plus -model-gateway fails" 'would make an Application named' "agents:
+  - {name: rev, type: pr-agent, $addresses}
+  - {name: rev-model-gateway, type: pr-agent, $addresses}"
 refuse "an agent named substrate fails" 'would make an Application named' "agents:
   - {name: substrate, type: pr-agent, $addresses}"
 refuse "an agent name that is not a DNS label fails" 'name' "agents:
@@ -448,6 +457,57 @@ is "agent.actorName sets the name of the actor" "$?" "$out"
 out="$(agent_chart --set agent.model=openai/large --set agent.modelEndpoint=http://Model.example.test:4000/v1 --set agent.modelStreaming=true --show-only templates/actor.yaml)"
 grep -q 'LITELLM__CUSTOM_LLM_PROVIDER: openai$' <<<"$out" && grep -q 'LITELLM__FORCE_STREAMING_CUSTOM_LLM_PROVIDER: openai$' <<<"$out" && grep -A1 'LITELLM__FORCE_STREAMING_API_BASE_SUBSTRINGS' <<<"$out" | grep -qF '["http://model.example.test:4000/v1"]'
 is "agent.modelStreaming sets the provider and the base URL that pr-agent streams for" "$?" "$out"
+
+# ---- the model gateway --------------------------------------------------------------------------
+gw=(--set agent.modelEndpoint= --set agent.modelGateway.enabled=true --set agent.model=openai/small --set-json 'agent.modelGateway.routes=[{"name":"small","provider":"ollama","url":"http://ollama.example.test:11434"}]')
+out="$(agent_chart "${gw[@]}" --show-only templates/actor.yaml)"
+grep -q 'OPENAI__API_BASE: http://model-gateway.a.svc.cluster.local:4000/v1' <<<"$out" && grep -q 'ate-secret://k8s.io/default/a/model-gateway/key' <<<"$out" \
+  && grep -q 'model-gateway.a.svc.cluster.local' <<<"$out"
+is "with the model gateway, the actor calls the gateway of its namespace with the key of the gateway" "$?" "$out"
+out="$(agent_chart "${gw[@]}" --show-only templates/model-gateway.yaml)"
+grep -q 'path: charts/model-gateway' <<<"$out" && grep -q 'timeoutSeconds: 290' <<<"$out" && grep -q 'agentType: pr-agent' <<<"$out" \
+  && grep -q 'name: a-model-gateway' <<<"$out" && grep -q 'resources-finalizer.argocd.argoproj.io' <<<"$out"
+is "the gateway Application ends a call 10 seconds before pr-agent gives up, and answers the mock for the type of the agent" "$?" "$out"
+! agent_chart --show-only templates/model-gateway.yaml >/dev/null 2>&1
+is "without modelGateway.enabled there is no gateway" "$?"
+agent_fails "the gateway and a model endpoint of your own fail" 'leave agent.modelEndpoint and agent.modelApiKeySecret empty' "${gw[@]}" --set agent.modelEndpoint=http://model.example.test:11434
+agent_fails "a model that the gateway does not serve fails" 'serves no model "large"' "${gw[@]}" --set agent.model=openai/large
+agent_fails "a fallback model that the gateway does not serve fails" 'serves no model "other"' "${gw[@]}" --set 'agent.fallbackModels={openai/other}'
+agent_fails "an ollama/ model with the gateway fails" 'start with openai/' "${gw[@]}" --set agent.model=ollama/small
+agent_fails "a gateway timeout as long as the timeout of pr-agent fails" 'below agent.modelTimeoutSeconds' "${gw[@]}" --set agent.modelGateway.timeoutSeconds=300
+agent_fails "a pr-agent timeout of 10 seconds or less leaves the gateway no time and fails" 'at least 1' "${gw[@]}" --set agent.modelTimeoutSeconds=10
+agent_fails "a gateway timeout of 0 fails, and is not read as unset" 'timeoutSeconds' "${gw[@]}" --set agent.modelGateway.timeoutSeconds=0
+out="$(agent_chart "${gw[@]}" --set substrate.namespace=control --set agent.modelGateway.helmValues.key.name=other --show-only templates/model-gateway.yaml)"
+grep -q 'kubernetes.io/metadata.name: control' <<<"$out" && grep -A2 '^        key:' <<<"$out" | grep -q 'name: model-gateway$'
+is "the gateway lets in the egress gateway of the control plane, and keeps the key name that the agent reads" "$?" "$out"
+out="$(agent_chart --set agent.modelEndpoint= --set agent.modelGateway.enabled=true --set agent.model=openai/mock --show-only templates/model-gateway.yaml)"
+grep -q 'routes: \[\]' <<<"$out" && grep -q 'enabled: true' <<<"$out"
+is "a test agent with only the mock renders, with no route" "$?" "$out"
+out="$(agent_chart "${gw[@]}" --set agent.model=openai/mock --show-only templates/actor.yaml)"
+grep -q 'CONFIG__MODEL: openai/mock' <<<"$out"
+is "the mock model is a model of the gateway" "$?" "$out"
+agent_fails "the mock model fails when the mock is off" 'serves no model "mock"' "${gw[@]}" --set agent.model=openai/mock --set agent.modelGateway.mock.enabled=false
+out="$(agent_chart "${gw[@]}" --show-only templates/deployer.yaml)"
+grep -q 'model-gateway' <<<"$out"
+is "the deployment account of the agent may write the network policy of the gateway" "$?" "$out"
+
+gateway() { helm template g "$repo/charts/model-gateway" "$@"; }
+out="$(gateway -f "$repo/tests/values/model-gateway/routes.yaml")"
+grep -q 'model: "ollama/small"' <<<"$out" && grep -q 'model: "openai/vendor/large"' <<<"$out" && grep -q 'api_key: "os.environ/ROUTE_KEY_1"' <<<"$out" \
+  && grep -A4 'name: ROUTE_KEY_1' <<<"$out" | grep -q 'name: llm-key' && grep -q 'timeout: 290' <<<"$out" && grep -q 'num_retries: 0' <<<"$out"
+is "a route names its provider and model, reads its key from the Secret, ends a call after the timeout and retries nothing" "$?" "$out"
+grep -q 'name: ca-bundle' <<<"$out" && grep -q '/etc/ssl/certs/ca-certificates.crt /config/trusted-ca.pem' <<<"$out" && grep -A1 'name: SSL_CERT_FILE' <<<"$out" | grep -q '/ca/ca-bundle.pem'
+is "a private CA joins the public roots in the file that the gateway trusts" "$?" "$out"
+out="$(gateway)"
+grep -q 'mock_response: "review:' <<<"$out" && ! grep -q 'name: ca-bundle' <<<"$out" && ! grep -q 'SSL_CERT_FILE' <<<"$out" \
+  && grep -q 'refreshPolicy: CreatedOnce' <<<"$out" && grep -qF 'key: "sk-{{ .password }}"' <<<"$out"
+is "by default the gateway serves the pr-agent mock, trusts the public roots only and makes its key once" "$?" "$out"
+out="$(gateway --set mock.enabled=false 2>&1)"
+[ $? -ne 0 ] && grep -q 'the gateway has no model' <<<"$out"
+is "a gateway with no route and no mock fails" "$?" "$out"
+out="$(gateway --set-json 'routes=[{"name":"m","provider":"ollama","url":"http://a.example.test"},{"name":"m","provider":"ollama","url":"http://b.example.test"}]' 2>&1)"
+[ $? -ne 0 ] && grep -q 'routes repeats the model "m"' <<<"$out"
+is "two routes with one name fail" "$?" "$out"
 ! grep -q 'LITELLM__' <<<"$(agent_chart --set agent.model=openai/large --show-only templates/actor.yaml)"
 is "without agent.modelStreaming the actor has no streaming setting" "$?"
 agent_fails "streaming with a model that is not openai/ fails" 'agent.modelStreaming needs a model name' --set agent.modelStreaming=true

@@ -1,0 +1,32 @@
+# The key is made once, inside the cluster. Nobody types it or sees it. The generator writes the key `password`.
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: Password
+metadata:
+  name: {{ .Values.key.name }}
+spec:
+  length: 40
+  digits: 8
+  symbols: 0
+  noUpper: false
+  allowRepeat: true
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ .Values.key.name }}
+spec:
+  # CreatedOnce: a later sync does not change the key. The gateway reads it only at start.
+  refreshPolicy: CreatedOnce
+  target:
+    name: {{ .Values.key.name }}
+    creationPolicy: Owner
+    template:
+      data:
+        # LiteLLM refuses a master key that does not look like an API key.
+        {{ .Values.key.key }}: "sk-{{ "{{" }} .password {{ "}}" }}"
+  dataFrom:
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: Password
+          name: {{ .Values.key.name }}
