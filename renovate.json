@@ -4,6 +4,11 @@
     "local>bbaliyan/renovate-config"
   ],
   "enabledManagers": [
-    "github-actions"
-  ]
+    "github-actions",
+    "dockerfile",
+    "npm"
+  ],
+  "lockFileMaintenance": {
+    "enabled": true
+  }
 }
