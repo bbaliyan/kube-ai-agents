@@ -23,8 +23,8 @@ agent:
   type: pr-agent
   # The atespace and the namespace of the actor. The parent defaults both to the name of the agent.
   # The namespace holds the Secrets of the actor: gitlab-pr-agent (keys token and WEBHOOK_SECRET) and the key
-  # Secret of the model server, or the key Secrets of the routes of modelGateway. The consumer makes the namespace and the Secrets. The credential provider may
-  # read Secrets of this namespace only. Do not use a namespace of Substrate.
+  # Secret of the model server, or the key Secrets of the routes of modelGateway. The consumer makes the namespace and
+  # the Secrets. The credential provider may read Secrets of this namespace only. Do not use a namespace of Substrate.
   atespace: ""
   namespace: ""
   # The name of the actor inside the atespace.

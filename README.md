@@ -52,7 +52,7 @@ With the mock, a test runs the real path of the agent. Only the model is replace
 1. GitLab sends the webhook, and the shim checks it.
 2. If the actor is suspended, the router resumes it, and the actor restores its snapshot.
 3. pr-agent reads the merge request from GitLab through the egress proxy.
-4. pr-agent calls the model through the egress proxy, which adds the key of the gateway. The mock answers.
+4. pr-agent calls the model through the egress proxy. The egress proxy adds the gateway key, and the mock answers.
 5. pr-agent posts its comment.
 6. With `idleSuspend.enabled`, the actor is suspended again after it has been idle.
 
