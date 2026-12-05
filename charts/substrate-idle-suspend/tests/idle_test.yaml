@@ -315,7 +315,7 @@ tests:
       - failedTemplate:
           errorPattern: "version"
 
-  - it: leaves the busy probe off by default, with no state and no extra role
+  - it: leaves the busy probe off by default, with no extra role and no password
     asserts:
       - matchRegex:
           path: data["config.env"]
@@ -330,85 +330,66 @@ tests:
       - hasDocuments:
           count: 3
         template: templates/rbac.yaml
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: {name: PROBE_PASSWORD_FILE, value: /var/run/probe/password}
+        template: templates/cronjob.yaml
 
-  - it: renders the busy probe with the OpenCode defaults
-    template: templates/configmap.yaml
+  - it: renders the busy probe with the OpenCode defaults and keeps no state
     release:
       namespace: agents
     set:
       busyProbe.enabled: true
       busyProbe.url: http://session-gate.agents.svc:8080/
-    documentIndex: 0
     asserts:
       - matchRegex:
           path: data["config.env"]
-          pattern: "PROBE_ENABLED=true\nPROBE_URL=http://session-gate.agents.svc:8080/api/session/active\nPROBE_TIMEOUT=10\nSTATE_NAMESPACE=agents\nSTATE_CONFIGMAP=RELEASE-NAME-substrate-idle-suspend-state\n"
+          pattern: "PROBE_ENABLED=true\nPROBE_URL=http://session-gate.agents.svc:8080\nPROBE_PATH=/api/session/active\nPROBE_ACTIVITY_PATH=/api/session[?]limit=1\nPROBE_TIMEOUT=10\nPROBE_USERNAME=opencode\n"
+        template: templates/configmap.yaml
       - equal:
           path: data["probe.idle"]
           value: ".data == {}\n"
+        template: templates/configmap.yaml
+      - equal:
+          path: data["probe.activity"]
+          value: "(.data[0].time.updated // 0) / 1000 | floor\n"
+        template: templates/configmap.yaml
+      - hasDocuments:
+          count: 1
+        template: templates/configmap.yaml
+      - hasDocuments:
+          count: 3
+        template: templates/rbac.yaml
 
-  - it: takes the probe path and the jq test from the values
+  - it: takes the probe paths, the jq programs and the user name from the values
     template: templates/configmap.yaml
     set:
-      busyProbe: {enabled: true, url: "https://proxy.test", path: /busy, idle: ".idle == true", timeoutSeconds: 3}
-    documentIndex: 0
+      busyProbe: {enabled: true, url: "https://proxy.test", path: /busy, idle: ".idle == true", activityPath: /last, activity: ".last", username: agent, timeoutSeconds: 3}
     asserts:
       - matchRegex:
           path: data["config.env"]
-          pattern: "PROBE_URL=https://proxy.test/busy\nPROBE_TIMEOUT=3\n"
+          pattern: "PROBE_URL=https://proxy.test\nPROBE_PATH=/busy\nPROBE_ACTIVITY_PATH=/last\nPROBE_TIMEOUT=3\nPROBE_USERNAME=agent\n"
       - equal:
           path: data["probe.idle"]
           value: ".idle == true\n"
+      - equal:
+          path: data["probe.activity"]
+          value: ".last\n"
 
-  - it: makes a state ConfigMap with no data, so Helm and Argo CD leave the data of the CronJob alone
-    template: templates/configmap.yaml
+  - it: passes the password of the agent server from a Secret as a file
+    template: templates/cronjob.yaml
     set:
-      busyProbe: {enabled: true, url: "http://gate.test"}
-    documentIndex: 1
+      busyProbe: {enabled: true, url: "http://gate.test", basicAuthSecret: {name: opencode, key: pw}}
     asserts:
-      - equal:
-          path: metadata.name
-          value: RELEASE-NAME-substrate-idle-suspend-state
-      - notExists:
-          path: data
-      - notExists:
-          path: immutable
-
-  - it: lets the CronJob read and write only its state ConfigMap in its own namespace
-    template: templates/rbac.yaml
-    release:
-      namespace: agents
-    set:
-      busyProbe: {enabled: true, url: "http://gate.test"}
-    asserts:
-      - hasDocuments:
-          count: 5
-      - equal:
-          path: metadata.name
-          value: RELEASE-NAME-substrate-idle-suspend-state
-        documentIndex: 3
-      - notExists:
-          path: metadata.namespace
-        documentIndex: 3
-      - equal:
-          path: rules
-          value:
-            - apiGroups: [""]
-              resources: [configmaps]
-              resourceNames: [RELEASE-NAME-substrate-idle-suspend-state]
-              verbs: [get, update]
-        documentIndex: 3
-      - equal:
-          path: roleRef.name
-          value: RELEASE-NAME-substrate-idle-suspend-state
-        documentIndex: 4
-      - equal:
-          path: subjects
-          value:
-            - kind: ServiceAccount
-              name: RELEASE-NAME-substrate-idle-suspend
-              namespace: agents
-        documentIndex: 4
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: {name: PROBE_PASSWORD_FILE, value: /var/run/probe/pw}
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].volumeMounts
+          content: {name: probe-password, mountPath: /var/run/probe, readOnly: true}
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.volumes
+          content: {name: probe-password, secret: {secretName: opencode}}
 
   - it: requires the probe URL when the probe is on
     template: templates/configmap.yaml
@@ -425,3 +406,16 @@ tests:
     asserts:
       - failedTemplate: {}
 
+  - it: rejects an activity path without a leading slash
+    template: templates/configmap.yaml
+    set:
+      busyProbe: {enabled: true, url: "http://gate.test", activityPath: "api/session"}
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a user name with a colon or a quote
+    template: templates/configmap.yaml
+    set:
+      busyProbe: {enabled: true, url: "http://gate.test", username: 'a:"b'}
+    asserts:
+      - failedTemplate: {}

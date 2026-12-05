@@ -22,6 +22,17 @@
         "url": { "type": "string", "pattern": "^(https?://[^\\s]+)?$" },
         "path": { "type": "string", "pattern": "^/[^\\s]*$" },
         "idle": { "type": "string", "minLength": 1 },
+        "activityPath": { "type": "string", "pattern": "^/[^\\s]*$" },
+        "activity": { "type": "string", "minLength": 1 },
+        "basicAuthSecret": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": { "type": "string" },
+            "key": { "type": "string", "minLength": 1 }
+          }
+        },
+        "username": { "type": "string", "pattern": "^[^\\s:\"\\\\]+$" },
         "timeoutSeconds": { "type": "integer", "minimum": 1 }
       }
     },
