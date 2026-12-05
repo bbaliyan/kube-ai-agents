@@ -315,7 +315,7 @@ tests:
       - failedTemplate:
           errorPattern: "version"
 
-  - it: leaves the busy probe off by default, with no extra role and no password
+  - it: leaves the busy probe off by default, with no password
     asserts:
       - matchRegex:
           path: data["config.env"]
@@ -335,7 +335,7 @@ tests:
           content: {name: PROBE_PASSWORD_FILE, value: /var/run/probe/password}
         template: templates/cronjob.yaml
 
-  - it: renders the busy probe with the OpenCode defaults and keeps no state
+  - it: renders the busy probe with the OpenCode defaults, the three RBAC objects only and no password
     release:
       namespace: agents
     set:
@@ -348,11 +348,11 @@ tests:
         template: templates/configmap.yaml
       - equal:
           path: data["probe.idle"]
-          value: ".data == {}\n"
+          value: "if (.data | type) == \"object\" then .data == {} else error(\"no data\") end\n"
         template: templates/configmap.yaml
       - equal:
           path: data["probe.activity"]
-          value: "(.data[0].time.updated // 0) / 1000 | floor\n"
+          value: "if (.data | type) == \"array\" then (.data[0].time.updated // 0) / 1000 | floor else error(\"no data\") end\n"
         template: templates/configmap.yaml
       - hasDocuments:
           count: 1
@@ -360,6 +360,10 @@ tests:
       - hasDocuments:
           count: 3
         template: templates/rbac.yaml
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: {name: PROBE_PASSWORD_FILE, value: /var/run/probe/password}
+        template: templates/cronjob.yaml
 
   - it: takes the probe paths, the jq programs and the user name from the values
     template: templates/configmap.yaml

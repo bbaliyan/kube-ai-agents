@@ -103,12 +103,12 @@ busyProbe:
   # The path that tells whether a turn runs, and a jq program that reads the answer and prints true when the actor is
   # idle and false when it is busy. OpenCode lists its running sessions there, and an empty map means no turn runs.
   path: /api/session/active
-  idle: '.data == {}'
+  idle: 'if (.data | type) == "object" then .data == {} else error("no data") end'
   # The path that gives the last activity, and a jq program that prints it in whole seconds since the epoch, or 0 when
   # there is none. OpenCode lists the session that changed last first. A turn changes its session when it starts and
   # when it ends, and so does a user who opens or renames it. The times are in milliseconds.
   activityPath: /api/session?limit=1
-  activity: '(.data[0].time.updated // 0) / 1000 | floor'
+  activity: 'if (.data | type) == "array" then (.data[0].time.updated // 0) / 1000 | floor else error("no data") end'
   # A Secret in the release namespace with the password of the agent server, sent with HTTP basic authentication. Leave
   # the name empty to send none. OpenCode asks for it when OPENCODE_SERVER_PASSWORD is set, with the user name opencode.
   basicAuthSecret:

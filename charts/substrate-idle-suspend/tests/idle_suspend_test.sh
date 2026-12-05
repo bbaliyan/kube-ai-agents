@@ -386,6 +386,8 @@ probed_turn() { grep -q '/api/session/active$' "$state/probe-calls"; }
 idle='{"data":{}}'
 turn='{"data":{"ses_1":{"type":"running"}}}'
 CONFIG_DIR_OVERRIDE="$work/config-probe"
+cp "$work/config-probe/probe.activity" "$work/config-probe/probe.activity.default"
+cp "$work/config-probe/probe.idle" "$work/config-probe/probe.idle.default"
 
 probe_reset "$idle" 1860
 expect_suspend "with the probe, an actor whose last activity was 31 minutes ago and that runs no turn is suspended"
@@ -399,9 +401,6 @@ probe_reset "$idle" 600
 expect_no_suspend "with the probe, an actor whose last activity was 10 of 30 minutes ago is not suspended"
 probed_turn && fail "the turn was probed although the actor is not idle for long enough"
 grep -Eq 'is idle \(probe\) for 60[01]s of 30 minutes' "$work/out" || fail "the output did not give the idle time"
-
-probe_reset "$idle" 60
-expect_no_suspend "with the probe, a turn that ended between two runs keeps the actor"
 
 probe_reset "$idle"
 expect_suspend "with the probe, an actor with no session counts from its last resume"
@@ -417,7 +416,7 @@ probe_reset "$turn" 1860
 expect_no_suspend "with the probe, a running turn keeps the actor, however old the last activity"
 grep -q 'is busy (probe)' "$work/out" || fail "the output did not say that the probe found the actor busy"
 
-for answer in ERR 'not json' '{"data":[{"time":{"updated":"soon"}}]}' '{"data":[{"time":{"updated":1}},{"time":{"updated":2}}]}x'; do
+for answer in ERR 'not json' '{}' '{"data":null}' '{"data":[{"time":{"updated":"soon"}}]}' '{"data":[{"time":{"updated":1}},{"time":{"updated":2}}]}x'; do
   probe_reset "$idle" 1860
   printf '%s\n' "$answer" >"$state/activity"
   expect_failure_no_suspend "with the probe, an activity answer of '$answer' counts as busy and fails the run"
@@ -428,9 +427,9 @@ probe_reset "$idle" 1860
 printf '.data[].time.updated / 1000 | floor\n' >"$work/config-probe/probe.activity"
 jq -c '.data += .data' "$state/activity" >"$state/activity.tmp" && mv "$state/activity.tmp" "$state/activity"
 expect_failure_no_suspend "with the probe, an activity program that prints two times counts as busy and fails the run"
-printf '(.data[0].time.updated // 0) / 1000 | floor\n' >"$work/config-probe/probe.activity"
+cp "$work/config-probe/probe.activity.default" "$work/config-probe/probe.activity"
 
-for answer in ERR 'not json' '{"data":null}x'; do
+for answer in ERR 'not json' '{}' '{"data":[]}' '{"data":null}x'; do
   probe_reset "$answer" 1860
   expect_failure_no_suspend "with the probe, a turn answer of '$answer' counts as busy and fails the run"
 done
@@ -438,7 +437,7 @@ done
 probe_reset "$idle" 1860
 printf '.data\n' >"$work/config-probe/probe.idle"
 expect_failure_no_suspend "with the probe, a jq test that prints no boolean counts as busy and fails the run"
-printf '.data == {}\n' >"$work/config-probe/probe.idle"
+cp "$work/config-probe/probe.idle.default" "$work/config-probe/probe.idle"
 
 probe_reset "$idle" 1860
 echo "ACTOR_STATE_SUSPENDED pr-review-0123456789" >"$state/actors/reviews.pr-review"
