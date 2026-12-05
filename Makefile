@@ -87,7 +87,8 @@ publish: $(addprefix publish-,$(IMAGES))
 
 # Pushes one multi-arch image and prints its digest. CI runs it on main only.
 publish-%:
-	test -n "$(REGISTRY)" && test -n "$(TAG)"
+	@test -n "$(REGISTRY)" || { echo "REGISTRY must be set" >&2; exit 1; }
+	@test -n "$(TAG)" || { echo "TAG must be set" >&2; exit 1; }
 	docker buildx build --platform linux/amd64,linux/arm64 --push --tag "$(REGISTRY)/$*:$(TAG)" --metadata-file "/tmp/publish-$*.json" images/$*
 	@echo "Published $(REGISTRY)/$*:$(TAG)"
 	@echo "Digest: $$(python3 -c "import json; print(json.load(open('/tmp/publish-$*.json'))['containerimage.digest'])")"

@@ -2,13 +2,8 @@
 # Writes the OpenCode config from the environment, then starts the OpenCode
 # server with its web UI. OpenCode reads a config file, not environment
 # variables, for its providers and MCP servers, and the list of MCP servers
-# must become a map, so a script is needed.
-#
-#   OPENCODE_GATEWAY_URL      Required. Base URL of the OpenAI-compatible model gateway, with /v1.
-#   OPENCODE_MODEL            Required. The model name that the gateway serves.
-#   OPENCODE_MCP_SERVERS      Optional. A JSON list of remote MCP servers: [{"name": ..., "url": ..., "headers": {...}}].
-#   OPENCODE_SERVER_PASSWORD  Required. The password of the server. OpenCode reads it itself (user "opencode").
-#   OPENCODE_GATEWAY_API_KEY  Optional. The key of the gateway, if no egress proxy adds it. OpenCode reads it itself.
+# must become a map, so a script is needed. The variables are in the README,
+# section Images.
 set -eu
 
 : "${OPENCODE_GATEWAY_URL:?must be set}"
@@ -19,6 +14,8 @@ set -eu
   exit 1
 }
 
+# The headers of an MCP server can hold a token, so only this user reads the config.
+umask 077
 config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
 mkdir -p "$config_dir"
 jq -n \
@@ -43,7 +40,8 @@ jq -n \
         models: {($model): {}}
       }
     },
-    mcp: {servers: ($mcp | map(server) | from_entries)}
+    mcp: {servers: (if ($mcp | type) == "array" then $mcp | map(server) | from_entries
+                    else error("OPENCODE_MCP_SERVERS must be a JSON list") end)}
   }' >"$config_dir/opencode.json"
 
 exec opencode serve --hostname 0.0.0.0 --port 4096 "$@"

@@ -29,6 +29,7 @@ expect_refusal() {
   grep -qF "$message" <<<"$output" || fail "expected '$message', got: $output"
 }
 expect_refusal 'needs a name and a url' -e OPENCODE_SERVER_PASSWORD="$password" -e OPENCODE_MCP_SERVERS='[{"url":"http://x"}]'
+expect_refusal 'must be a JSON list' -e OPENCODE_SERVER_PASSWORD="$password" -e OPENCODE_MCP_SERVERS='{"mock":{"name":"a","url":"http://x"}}'
 expect_refusal 'OPENCODE_SERVER_PASSWORD must be set'
 
 container=$(docker run -d -p 127.0.0.1::4096 \
@@ -57,5 +58,7 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -u "$wrong_credentials" "$info")
 server=(opencode --server http://127.0.0.1:4096)
 docker exec "$container" "${server[@]}" models | grep -qx 'gateway/mock-opencode' \
   || fail "OpenCode does not list the gateway model"
+mode=$(docker exec "$container" stat -c %a /home/opencode/.config/opencode/opencode.json)
+[ "$mode" = 600 ] || fail "the config has mode $mode, not 600"
 docker exec "$container" "${server[@]}" mcp list 2>&1 | grep -q mock || fail "OpenCode does not list the MCP server"
 echo "opencode-agent: ok"

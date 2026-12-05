@@ -15,7 +15,8 @@ WORKDIR /opt/mock-mcp
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 
-USER node
+# The user node of the base image, as a number, so runAsNonRoot can verify it.
+USER 1000:1000
 # The server listens on loopback unless HOST is set, and a pod port cannot reach loopback.
 ENV HOST=0.0.0.0 PORT=3001
 EXPOSE 3001
