@@ -4,6 +4,8 @@ Helm charts that run AI agents on Agent Substrate with Argo CD.
 
 You point one Argo CD Application at the chart `ai-agent` and list your agents in its values. The chart makes the rest. This repository holds no environment values: the GitLab address, the model, the storage and the names of your Secrets are yours to set.
 
+Each agent can run a model gateway with a mock model. The mock answers at once and calls no model, so you can test the whole path of an agent on a cluster without a model server. See [Test an agent without a model](#test-an-agent-without-a-model).
+
 ## Charts
 
 | Chart | What it makes |
@@ -23,7 +25,7 @@ The Applications `substrate` and one for each agent use the shared project `ai-a
 
 1. The project `ai-agents-stack` and the project of each agent sync first (wave -1).
 2. The Application `substrate` syncs next (wave 0). Inside it, the credential policy comes first, then the install, then the workers.
-3. One Application for each agent syncs last (wave 1). Inside it, the actor, the shim and the collector come first, then the registration, then idle suspend.
+3. One Application for each agent syncs last (wave 1). Inside it, the actor, the shim, the collector and the model gateway come first, then the registration, then idle suspend.
 
 Argo CD does not assess the health of a child Application unless the platform has a health rule for the Application kind. Without that rule, a wave only sets the order of creation and does not wait for the previous wave to be ready. The charts work either way, but a strict order needs the rule.
 
@@ -34,12 +36,65 @@ The install lists the registration service account of each agent as an owner of 
 1. Pin `substrate.revision` and `substrate.installImageDigest` to a commit of Agent Substrate and to the image that was built from it.
 2. Set `substrate.s3Endpoint` to your S3 store.
 3. Make the Secret `snapshot-store-keys` in the namespace `ate-system`. It holds the keys `access-key-id` and `secret-access-key` of the store.
-4. For each agent, make its namespace and these Secrets in it: `gitlab-pr-agent` (keys `token` and `WEBHOOK_SECRET`) and, if the model server needs a key, the Secret that `modelApiKeySecret` names.
+4. For each agent, make its namespace and these Secrets in it: `gitlab-pr-agent` (keys `token` and `WEBHOOK_SECRET`) and, if the model server needs a key, the Secret that `modelApiKeySecret` or a route of `modelGateway` names.
 5. Add one entry to `agents` for each agent. See `examples/in-cluster-gitlab.yaml` and `examples/external-gitlab.yaml`.
 
 An agent entry takes `name` and `type`, and every key of `charts/agent/values.yaml` under `agent`. The only type is `pr-agent`. The `atespace` and the `namespace` default to the name. The actor is named `pr-agent` in its atespace, unless you set `actorName`.
 
 Names must be unique. The chart fails if two agents share a name, a namespace, or an actor name in one atespace.
+
+## Test an agent without a model
+
+A test of an agent on a cluster usually needs a model server: it is slow, it costs money or GPU time, and its answers change from run to run. The mock model of the model gateway takes its place. It answers every call at once with a fixed answer for the type of the agent, and calls no model. For pr-agent the answer is a review with no findings, which pr-agent posts as "No major issues detected".
+
+So a test runs the real path of the agent, with only the model replaced:
+
+1. GitLab sends the webhook, and the shim checks it.
+2. The router resumes the actor if it is suspended, and the actor restores its snapshot.
+3. pr-agent reads the merge request from GitLab through the egress proxy.
+4. pr-agent calls the model, and the mock answers.
+5. pr-agent posts its comment, and idle suspend suspends the actor again.
+
+Use it to:
+
+- verify a new release of Agent Substrate, pr-agent or these charts before it meets a real model;
+- verify the webhook, the egress rules and the credentials of a new cluster;
+- measure the resume and suspend times, with no model time in them;
+- fill and check the dashboards;
+- send many reviews at once, with no load on a model server.
+
+The mock does not test the model: not the quality of a review, the use of tokens, a long call or a timeout, the chunks of a large merge request, or the commands other than `/review`. Those commands fail to parse the mock answer, but the actor still runs.
+
+### Turn it on
+
+A test agent that has only the mock:
+
+```yaml
+model: openai/mock
+modelGateway:
+  enabled: true
+```
+
+An agent with a real model and the mock beside it:
+
+```yaml
+model: openai/qwen3-coder:30b
+modelGateway:
+  enabled: true
+  routes:
+    - {name: qwen3-coder:30b, provider: ollama, url: http://ollama.example.test:11434}
+```
+
+### Pick the mock
+
+With a real model beside the mock, pick the mock in one of these ways:
+
+- For every merge request of a project, add `[config]` and `model = "openai/mock"` to the file `.pr_agent.toml` of the project. A test project then always gets the mock, and the other projects get the real model.
+- For one review, comment `/review --config.model=openai/mock` on the merge request.
+
+pr-agent lets a repository and a comment set `config.model`. The gateway serves only the models of `routes` and `mock`, so a comment cannot pick a model that the gateway does not serve.
+
+The gateway, its routes and its limits are in [Model gateway](#model-gateway).
 
 ## Webhook and pipeline route
 
@@ -185,8 +240,8 @@ modelContextLengths:
 ## Model gateway
 
 Set `modelGateway.enabled` on an agent to run a LiteLLM proxy in the namespace of the agent. The agent then calls the
-gateway, and the gateway calls the model servers. Use it to test an agent without a model: the model `mock` answers
-every call at once with a fixed answer for the type of the agent. For pr-agent, that is a review with no findings.
+gateway, and the gateway calls the model servers. The gateway also serves the model `mock`, which is described in
+[Test an agent without a model](#test-an-agent-without-a-model). Set `modelGateway.mock.enabled` to `false` to leave it out.
 
 The chart sets `modelEndpoint` and `modelApiKeySecret` of the agent, so leave both empty. It makes the key of the
 gateway once, inside the cluster. `model` and `fallbackModels` start with `openai/`, and each name after the prefix is
@@ -216,15 +271,6 @@ modelGateway:
 ```
 
 The Secret of a route is in the namespace of the agent. The gateway trusts the public roots and `trustedCaPem`.
-
-To pick the mock for pr-agent:
-
-- For every merge request of a project, add `[config]` and `model = "openai/mock"` to the file `.pr_agent.toml` of the
-  project.
-- For one review, comment `/review --config.model=openai/mock`.
-
-pr-agent lets a repository and a comment set `config.model`. Only `/review` can read the mock answer. Other commands
-fail to parse it, but the actor still runs.
 
 The gateway ends a call to a model server after `modelTimeoutSeconds` minus 10 seconds, and the server then stops.
 LiteLLM does not end its call when its client gives up, so without this limit a retry of pr-agent would wait behind
@@ -388,7 +434,7 @@ make test-commit
 - `make test-charts` runs the helm-unittest tests, among them those of `substrate-idle-suspend`.
 - `make test-scripts` runs the unit tests of the patch (`tests/test_actor_patch.py`), the idle suspend script against stubs of `kubectl-ate` and `curl` (`charts/substrate-idle-suspend/tests/idle_suspend_test.sh`, which needs bash and jq) and `tests/render.sh`. It renders the parent, the stack and each agent for both examples, and it checks the failures.
 
-The charts are not applied to a cluster by these checks.
+The charts are not applied to a cluster by these checks. To test an agent on a cluster without a model server, use the mock model: see [Test an agent without a model](#test-an-agent-without-a-model).
 
 ## Limits
 

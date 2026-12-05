@@ -474,6 +474,9 @@ agent_fails "a gateway timeout of 0 fails, and is not read as unset" 'timeoutSec
 out="$(agent_chart "${gw[@]}" --set substrate.namespace=control --set agent.modelGateway.helmValues.key.name=other --show-only templates/model-gateway.yaml)"
 grep -q 'kubernetes.io/metadata.name: control' <<<"$out" && grep -A2 '^        key:' <<<"$out" | grep -q 'name: model-gateway$'
 is "the gateway lets in the egress gateway of the control plane, and keeps the key name that the agent reads" "$?" "$out"
+out="$(agent_chart --set agent.modelEndpoint= --set agent.modelGateway.enabled=true --set agent.model=openai/mock --show-only templates/model-gateway.yaml)"
+grep -q 'routes: \[\]' <<<"$out" && grep -q 'enabled: true' <<<"$out"
+is "a test agent with only the mock renders, with no route" "$?" "$out"
 out="$(agent_chart "${gw[@]}" --set agent.model=openai/mock --show-only templates/actor.yaml)"
 grep -q 'CONFIG__MODEL: openai/mock' <<<"$out"
 is "the mock model is a model of the gateway" "$?" "$out"
