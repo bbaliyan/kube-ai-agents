@@ -11,10 +11,13 @@ kind: Application
     helm:
       releaseName: {{ $a.name }}-model-gateway
       valuesObject:
-        {{- $timeout := $g.timeoutSeconds | default (sub (int $a.modelTimeoutSeconds) 10) -}}
-        {{- if ge (int $timeout) (int $a.modelTimeoutSeconds) }}{{ fail "agent.modelGateway.timeoutSeconds must be below agent.modelTimeoutSeconds, so the gateway ends its call before pr-agent retries" }}{{ end -}}
+        {{- $timeout := sub (int $a.modelTimeoutSeconds) 10 -}}
+        {{- if not (kindIs "invalid" $g.timeoutSeconds) }}{{ $timeout = int $g.timeoutSeconds }}{{ end -}}
+        {{- if or (lt (int $timeout) 1) (ge (int $timeout) (int $a.modelTimeoutSeconds)) }}{{ fail (printf "agent.modelGateway.timeoutSeconds must be at least 1 and below agent.modelTimeoutSeconds (%d), so the gateway ends its call before pr-agent retries. Got %d" (int $a.modelTimeoutSeconds) (int $timeout)) }}{{ end -}}
         {{- $mock := dict "enabled" (dig "mock" "enabled" true $g) "name" "mock" "agentType" $a.type -}}
-        {{- $given := dict "routes" ($g.routes | default list) "mock" $mock "timeoutSeconds" (int $timeout) "trustedCaPem" ($g.trustedCaPem | default "") -}}
+        {{- /* The agent reads the key from model-gateway/key, so helmValues cannot rename it. Only the egress gateway of the control plane calls the gateway. */ -}}
+        {{- $egress := dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" .Values.substrate.namespace)) "podSelector" (dict "matchLabels" (dict "app" "atenet-egress")) -}}
+        {{- $given := dict "routes" ($g.routes | default list) "mock" $mock "timeoutSeconds" (int $timeout) "trustedCaPem" ($g.trustedCaPem | default "") "key" (dict "name" "model-gateway" "key" "key") "allowFrom" (list $egress) -}}
         {{- mergeOverwrite (deepCopy ($g.helmValues | default dict)) $given | toYaml | nindent 8 }}
   destination:
     {{- include "agent.destination" $a | nindent 4 }}

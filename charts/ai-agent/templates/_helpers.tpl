@@ -14,9 +14,9 @@
 {{- if has $agent.namespace $namespaces }}{{ fail (printf "two agents use the namespace %q. Each agent needs its own namespace" $agent.namespace) }}{{ end -}}
 {{- $actor := printf "%s/%s" $agent.atespace (default "pr-agent" $agent.actorName) -}}
 {{- if has $actor $actors }}{{ fail (printf "two agents use the actor %q. An actor name must be unique in its atespace" $actor) }}{{ end -}}
-{{- range $suffix := list "" "-actor" "-registration" "-idle-suspend" "-webhook" "-metrics" -}}
+{{- range $suffix := list "" "-actor" "-registration" "-idle-suspend" "-webhook" "-metrics" "-model-gateway" -}}
 {{- $application := printf "%s%s" $name $suffix -}}
-{{- if has $application $applications }}{{ fail (printf "agents[%s] would make an Application named %q, which another agent or the substrate stack already has. Choose a name that is not another name plus -actor, -registration, -idle-suspend, -webhook or -metrics" $name $application) }}{{ end -}}
+{{- if has $application $applications }}{{ fail (printf "agents[%s] would make an Application named %q, which another agent or the substrate stack already has. Choose a name that is not another name plus -actor, -registration, -idle-suspend, -webhook, -metrics or -model-gateway" $name $application) }}{{ end -}}
 {{- $applications = append $applications $application -}}
 {{- end -}}
 {{- $names = append $names $name -}}

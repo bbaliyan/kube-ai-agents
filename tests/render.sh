@@ -423,6 +423,9 @@ refuse "two actors with one name in one atespace fail" 'two agents use the actor
 refuse "an agent named like another agent plus a suffix fails" 'would make an Application named' "agents:
   - {name: rev, type: pr-agent, $addresses}
   - {name: rev-actor, type: pr-agent, $addresses}"
+refuse "an agent named like another agent plus -model-gateway fails" 'would make an Application named' "agents:
+  - {name: rev, type: pr-agent, $addresses}
+  - {name: rev-model-gateway, type: pr-agent, $addresses}"
 refuse "an agent named substrate fails" 'would make an Application named' "agents:
   - {name: substrate, type: pr-agent, $addresses}"
 refuse "an agent name that is not a DNS label fails" 'name' "agents:
@@ -465,7 +468,12 @@ agent_fails "the gateway and a model endpoint of your own fail" 'leave agent.mod
 agent_fails "a model that the gateway does not serve fails" 'serves no model "large"' "${gw[@]}" --set agent.model=openai/large
 agent_fails "a fallback model that the gateway does not serve fails" 'serves no model "other"' "${gw[@]}" --set 'agent.fallbackModels={openai/other}'
 agent_fails "an ollama/ model with the gateway fails" 'start with openai/' "${gw[@]}" --set agent.model=ollama/small
-agent_fails "a gateway timeout as long as the timeout of pr-agent fails" 'must be below agent.modelTimeoutSeconds' "${gw[@]}" --set agent.modelGateway.timeoutSeconds=300
+agent_fails "a gateway timeout as long as the timeout of pr-agent fails" 'below agent.modelTimeoutSeconds' "${gw[@]}" --set agent.modelGateway.timeoutSeconds=300
+agent_fails "a pr-agent timeout of 10 seconds or less leaves the gateway no time and fails" 'at least 1' "${gw[@]}" --set agent.modelTimeoutSeconds=10
+agent_fails "a gateway timeout of 0 fails, and is not read as unset" 'timeoutSeconds' "${gw[@]}" --set agent.modelGateway.timeoutSeconds=0
+out="$(agent_chart "${gw[@]}" --set substrate.namespace=control --set agent.modelGateway.helmValues.key.name=other --show-only templates/model-gateway.yaml)"
+grep -q 'kubernetes.io/metadata.name: control' <<<"$out" && grep -A2 '^        key:' <<<"$out" | grep -q 'name: model-gateway$'
+is "the gateway lets in the egress gateway of the control plane, and keeps the key name that the agent reads" "$?" "$out"
 out="$(agent_chart "${gw[@]}" --set agent.model=openai/mock --show-only templates/actor.yaml)"
 grep -q 'CONFIG__MODEL: openai/mock' <<<"$out"
 is "the mock model is a model of the gateway" "$?" "$out"
