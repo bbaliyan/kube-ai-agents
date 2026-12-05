@@ -291,6 +291,12 @@ python3 - "$incluster" "$work/routed.yaml" <<'PY'
 import sys, yaml
 values = yaml.safe_load(open(sys.argv[1]))
 values["agents"][0]["webhook"]["ingressRoute"] = {"enabled": True, "host": "review.example.test"}
+# The model gateway too, with a route, a key and a CA, so its objects meet the rights of the account.
+agent = values["agents"][0]
+agent.pop("modelEndpoint", None)
+agent["model"] = "openai/m"
+agent["modelGateway"] = {"enabled": True, "trustedCaPem": "x", "routes": [
+    {"name": "m", "provider": "openai", "url": "https://llm.example.test/v1", "apiKeySecret": {"name": "llm-key", "key": "token"}}]}
 yaml.safe_dump(values, open(sys.argv[2], "w"))
 PY
 render_chain deploy "$work/routed.yaml"

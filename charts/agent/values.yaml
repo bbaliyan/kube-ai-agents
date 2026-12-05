@@ -23,7 +23,7 @@ agent:
   type: pr-agent
   # The atespace and the namespace of the actor. The parent defaults both to the name of the agent.
   # The namespace holds the Secrets of the actor: gitlab-pr-agent (keys token and WEBHOOK_SECRET) and the key
-  # Secret of the model server. The consumer makes the namespace and the Secrets. The credential provider may
+  # Secret of the model server, or the key Secrets of the routes of modelGateway. The consumer makes the namespace and the Secrets. The credential provider may
   # read Secrets of this namespace only. Do not use a namespace of Substrate.
   atespace: ""
   namespace: ""
@@ -36,7 +36,8 @@ agent:
   # The model, as the model name of pr-agent: a provider prefix and a name. The prefix must be ollama or openai
   # (the latter for any server with an OpenAI-compatible API).
   model: ollama/qwen3-coder:30b
-  # The base URL of the model server. Use a DNS name, not an IP address. Empty fails the render.
+  # The base URL of the model server. Use a DNS name, not an IP address. Empty fails the render, unless
+  # modelGateway.enabled sets it.
   modelEndpoint: ""
   # Optional. Models that pr-agent tries, in order, when a call to `model` fails or times out. They run on the same
   # server as `model`, so each must start with the same prefix. Example: [ollama/qwen3:8b].
@@ -50,9 +51,9 @@ agent:
   #   routes        The models on a model server: [{name, provider: ollama|openai, url, model, apiKeySecret}]. See
   #                 charts/model-gateway/values.yaml.
   #   mock          The model `mock` answers every call at once with a fixed answer for the type of the agent, a
-  #                 review with no findings for pr-agent, and calls no model. Pick it for a project with
-  #                 `[config] model = "openai/mock"` in its .pr_agent.toml, or for one review with
-  #                 `/review --config.model=openai/mock`.
+  #                 review with no findings for pr-agent, and calls no model. Set model to openai/mock for a test
+  #                 agent, or pick it for one review with `/review --config.model=openai/mock`. A .pr_agent.toml
+  #                 cannot pick it: the model of the chart wins over the files.
   #   timeoutSeconds Optional. How long the gateway waits for a model server. Default: modelTimeoutSeconds - 10, so
   #                 the gateway ends its call before pr-agent gives up and retries.
   #   trustedCaPem  Optional. A CA that the gateway trusts beside the public roots, for an https server with a private CA.
@@ -130,7 +131,8 @@ agent:
   # The webhook shim sends this fixed value in X-Gitlab-Token. The actor expects the same value. It is public and
   # is not the webhook secret.
   hopToken: internal-hop-from-the-webhook-shim
-  # Mounts the CA of the egress gateway into the actor. An https gitlabUrl or modelEndpoint needs it.
+  # Mounts the CA of the egress gateway into the actor. An https gitlabUrl or modelEndpoint needs it. The model
+  # gateway is http, so an https route of modelGateway does not.
   egressTrustBundle: false
   cpuMillicores: 1000
   memoryBytes: 2147483648

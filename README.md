@@ -45,17 +45,18 @@ Names must be unique. The chart fails if two agents share a name, a namespace, o
 
 ## Test an agent without a model
 
-A test of an agent on a cluster usually needs a model server: it is slow, it costs money or GPU time, and its answers change from run to run. The mock model of the model gateway takes its place. It answers every call at once with a fixed answer for the type of the agent, and calls no model. For pr-agent the answer is a review with no findings, which pr-agent posts as "No major issues detected".
+A model server makes a test of an agent slow and costly, and its answers change from run to run. The model gateway has a mock model for tests. The mock answers every call at once with a fixed answer for the type of the agent. It calls no model server. For pr-agent, the answer is a review with no findings. pr-agent posts it as "No major issues detected".
 
-So a test runs the real path of the agent, with only the model replaced:
+With the mock, a test runs the real path of the agent. Only the model is replaced:
 
 1. GitLab sends the webhook, and the shim checks it.
-2. The router resumes the actor if it is suspended, and the actor restores its snapshot.
+2. If the actor is suspended, the router resumes it, and the actor restores its snapshot.
 3. pr-agent reads the merge request from GitLab through the egress proxy.
-4. pr-agent calls the model, and the mock answers.
-5. pr-agent posts its comment, and idle suspend suspends the actor again.
+4. pr-agent calls the model through the egress proxy, which adds the key of the gateway. The mock answers.
+5. pr-agent posts its comment.
+6. With `idleSuspend.enabled`, the actor is suspended again after it has been idle.
 
-Use it to:
+Use the mock to:
 
 - verify a new release of Agent Substrate, pr-agent or these charts before it meets a real model;
 - verify the webhook, the egress rules and the credentials of a new cluster;
@@ -63,7 +64,9 @@ Use it to:
 - fill and check the dashboards;
 - send many reviews at once, with no load on a model server.
 
-The mock does not test the model: not the quality of a review, the use of tokens, a long call or a timeout, the chunks of a large merge request, or the commands other than `/review`. Those commands fail to parse the mock answer, but the actor still runs.
+The mock does not test the model. It does not show the quality of a review, the use of tokens, or a slow call or a timeout. It does not test the chunks of a large merge request. Only `/review` reads the answer as a review. `/ask` posts the answer as text. Other commands may fail to read it, but the actor still runs.
+
+The gateway needs External Secrets in the cluster: it makes its key with a `Password` generator.
 
 ### Turn it on
 
@@ -87,12 +90,15 @@ modelGateway:
 
 ### Pick the mock
 
-With a real model beside the mock, pick the mock in one of these ways:
+The agent uses its `model` for every review. With a real model beside the mock, you can pick the mock for one review. Comment this on the merge request:
 
-- For every merge request of a project, add `[config]` and `model = "openai/mock"` to the file `.pr_agent.toml` of the project. A test project then always gets the mock, and the other projects get the real model.
-- For one review, comment `/review --config.model=openai/mock` on the merge request.
+```
+/review --config.model=openai/mock
+```
 
-pr-agent lets a repository and a comment set `config.model`. The gateway serves only the models of `routes` and `mock`, so a comment cannot pick a model that the gateway does not serve.
+A file cannot pick the mock. pr-agent applies the `model` of the chart after the `.pr_agent.toml` files, so the chart wins. For a project where every review uses the mock, add a second agent with `model: openai/mock`, and give that project the webhook of the second agent.
+
+The gateway serves only the models of `routes` and `mock`. A comment cannot pick a model that the gateway does not serve.
 
 The gateway, its routes and its limits are in [Model gateway](#model-gateway).
 
@@ -143,9 +149,9 @@ The shim writes one JSON line to stdout for each request, but not for the probes
 
 ## Names
 
-For an agent named `reviewer`, the Applications are `reviewer`, `reviewer-actor`, `reviewer-registration`, `reviewer-idle-suspend`, `reviewer-webhook` and `reviewer-metrics`. The service accounts are `reviewer-registration`, `reviewer-idle-suspend` and `reviewer-webhook`.
+For an agent named `reviewer`, the Applications are `reviewer`, `reviewer-actor`, `reviewer-registration`, `reviewer-idle-suspend`, `reviewer-webhook`, `reviewer-metrics` and `reviewer-model-gateway`. The service accounts are `reviewer-registration`, `reviewer-idle-suspend` and `reviewer-webhook`.
 
-The metrics collector uses fixed resource names in its namespace, so each agent needs its own namespace.
+The metrics collector and the model gateway use fixed resource names in their namespace, so each agent needs its own namespace.
 
 ## Removing the stack
 
@@ -192,7 +198,7 @@ Kubernetes lets an account write any Role within its own rights and name anyone 
 - Traefik routes: only `Host` with the host of `webhook.ingressRoute`, on its entry points, to Services of the namespace of the agent. A route has no priority, no Middleware and no TLS setting other than the name of a Secret. An agent without that route can make none.
 - Services: only `ClusterIP`, with no external IP.
 - ServiceMonitors: only Services of their own namespace, with no credential, proxy or change of the target address.
-- NetworkPolicies: only those of the shim and the metrics collector. Each one selects only the Pods that have its own name, covers only incoming traffic and allows it only from named senders. It does not limit outgoing traffic. The account can still change the senders in them, or delete them.
+- NetworkPolicies: only those of the shim, the metrics collector and the model gateway. Each one selects only the Pods that have its own name, covers only incoming traffic and allows it only from named senders. It does not limit outgoing traffic. The account can still change the senders in them, or delete them.
 
 **You must also enforce a Pod Security level on the namespace of each agent.** The account makes Deployments and Jobs there. Without this, a Pod can be privileged or mount the disk of its node, and that gives control of the cluster. The Pods of the charts pass the strictest level:
 
@@ -239,13 +245,9 @@ modelContextLengths:
 
 ## Model gateway
 
-Set `modelGateway.enabled` on an agent to run a LiteLLM proxy in the namespace of the agent. The agent then calls the
-gateway, and the gateway calls the model servers. The gateway also serves the model `mock`, which is described in
-[Test an agent without a model](#test-an-agent-without-a-model). Set `modelGateway.mock.enabled` to `false` to leave it out.
+Set `modelGateway.enabled` on an agent to run a LiteLLM proxy in the namespace of the agent. The agent then calls the gateway, and the gateway calls the model servers. The gateway also serves the model `mock`. See [Test an agent without a model](#test-an-agent-without-a-model). To leave the mock out, set `modelGateway.mock.enabled` to `false`.
 
-The chart sets `modelEndpoint` and `modelApiKeySecret` of the agent, so leave both empty. It makes the key of the
-gateway once, inside the cluster. `model` and `fallbackModels` start with `openai/`, and each name after the prefix is
-a route or `mock`. A name that the gateway does not serve fails the render.
+The chart sets `modelEndpoint` and `modelApiKeySecret` of the agent, so leave both empty. It makes the key of the gateway once, inside the cluster, in the Secret `model-gateway`. `model` and each of `fallbackModels` start with `openai/`. The name after the prefix must be a route or `mock`. A name that the gateway does not serve fails the render.
 
 ```yaml
 model: openai/qwen3-coder:30b
@@ -255,7 +257,7 @@ modelGateway:
     - {name: qwen3-coder:30b, provider: ollama, url: http://ollama.example.test:11434}
 ```
 
-A route to a server with an OpenAI-compatible API, a key and a private CA:
+A route can go to a server with an OpenAI-compatible API, with a key and a private CA:
 
 ```yaml
 model: openai/large
@@ -270,12 +272,15 @@ modelGateway:
     ...
 ```
 
-The Secret of a route is in the namespace of the agent. The gateway trusts the public roots and `trustedCaPem`.
-
-The gateway ends a call to a model server after `modelTimeoutSeconds` minus 10 seconds, and the server then stops.
-LiteLLM does not end its call when its client gives up, so without this limit a retry of pr-agent would wait behind
-the call that it gave up on. With `modelStreaming`, the limit is the longest gap between two chunks. The gateway retries
-nothing: pr-agent retries by itself. The gateway uses about 1 GiB of memory.
+- A route takes `name`, `provider` (`ollama` or `openai`), `url`, and optionally `model` (the model id on the server, by default `name`) and `apiKeySecret`.
+- The Secret of a route is in the namespace of the agent. You make it.
+- The gateway trusts the public roots and `trustedCaPem`. The agent calls the gateway over http, so an https route does not need `egressTrustBundle`.
+- The gateway ends a call to a model server after `modelTimeoutSeconds` minus 10 seconds. The server then stops its work. `modelGateway.timeoutSeconds` sets another limit. It must be below `modelTimeoutSeconds`.
+- LiteLLM does not end its call when its client gives up. Without this limit, a retry of pr-agent would wait behind the call that it gave up on.
+- With `modelStreaming`, the limit is the longest gap between two chunks, not the whole call.
+- The gateway retries nothing, because pr-agent retries by itself.
+- `modelGateway.helmValues` sets other values of the chart, for example `nodeSelector` or `resources`. It cannot change the routes, the mock, the limit, the CA, the key or the senders.
+- The gateway uses about 1 GiB of memory, and each agent with the gateway runs its own.
 
 ## Shared settings
 
