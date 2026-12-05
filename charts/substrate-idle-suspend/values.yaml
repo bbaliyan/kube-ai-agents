@@ -90,7 +90,8 @@ busy:
 # A busy probe that asks each actor whether it is idle. It replaces every Prometheus signal above, so router
 # traffic, such as the polls of an open UI, does not keep an actor awake. An actor is suspended once the probe has said
 # idle on every run for idleMinutes. The clock starts at the first run that sees it idle, so the real idle time can be
-# up to one schedule longer. A failed probe, or an answer that is not true or false, counts as busy, restarts the
+# up to one schedule longer. The probe samples once a run, so a turn that starts and ends between two runs is not seen,
+# and a message that arrives between the probe and the suspend can still be cut. A failed probe, or an answer that is not true or false, counts as busy, restarts the
 # clock and fails the run. The defaults fit OpenCode: no session runs a turn when /api/session/active returns
 # {"data":{}}. The chart makes a ConfigMap <fullname>-state that holds when each actor was first seen idle, and a Role
 # that lets the CronJob read and write that one ConfigMap.

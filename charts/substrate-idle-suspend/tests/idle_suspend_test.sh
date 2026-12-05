@@ -417,6 +417,12 @@ expect_suspend "with the probe, an actor idle for 31 minutes is suspended"
 grep -q 'suspend actor pr-review -a reviews' "$state/calls" || fail "the suspend named the wrong actor"
 [ "$(saved)" = none ] || fail "the suspended actor kept its idle start"
 
+probe_reset "$idle" 1860
+touch "$state/suspend-error"
+if run; then fail "with the probe, a failed suspend passed"; fi
+[ $(($(date +%s) - $(saved))) -ge 1860 ] || fail "a failed suspend lost the idle start: $(saved)"
+echo "ok: with the probe, a failed suspend fails the run and keeps the idle start"
+
 probe_reset "$turn" 1860
 expect_no_suspend "with the probe, a running turn keeps the actor, however long the earlier idle time"
 [ "$(saved)" = none ] || fail "a busy actor kept its idle start"

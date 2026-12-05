@@ -27,7 +27,9 @@
 # false (busy). Any other answer, or a failed request, counts as busy and fails the run. A probe
 # cannot look back like a query, so the time an actor was first seen idle is kept in the ConfigMap
 # STATE_CONFIGMAP. An actor is suspended once it has been idle on every run for IDLE_MINUTES. A
-# resume restarts the clock, because the start is never earlier than metadata.updateTime.
+# resume restarts the clock, because the start is never earlier than metadata.updateTime. The probe
+# samples once a run, so a turn that starts and ends between two runs is not seen. A message that
+# arrives between the probe and the suspend can still be cut: upstream has no "suspend if idle" call.
 set -euo pipefail
 
 CONFIG_DIR="${CONFIG_DIR:-/config}"
@@ -112,13 +114,17 @@ probe_actor() {
   [[ "$since" =~ ^[0-9]+$ ]] && [ "$since" -le "$NOW" ] || since="$NOW"
   [ "$since" -ge "$updated" ] || since="$updated"
   idle=$((NOW - since))
+  # The entry stays when a suspend fails, so the next run tries again.
+  { jq --arg k "$key" --arg v "$since" '.[$k] = $v' "$WORK/next.json" >"$WORK/next.tmp" && mv "$WORK/next.tmp" "$WORK/next.json"; } ||
+    { err "recording the idle start of actor $ACTOR failed"; return 1; }
   if [ "$idle" -lt $((IDLE_MINUTES * 60)) ]; then
-    jq --arg k "$key" --arg v "$since" '.[$k] = $v' "$WORK/next.json" >"$WORK/next.tmp" && mv "$WORK/next.tmp" "$WORK/next.json"
     log "Actor $ACTOR is idle (probe) for ${idle}s of $IDLE_MINUTES minutes. Nothing to do."
     return 0
   fi
   log "Actor $ACTOR is idle (probe) for ${idle}s. Suspend it."
-  ate suspend actor "$name" -a "$atespace" --mode "$SUSPEND_MODE"
+  ate suspend actor "$name" -a "$atespace" --mode "$SUSPEND_MODE" || return 1
+  { jq --arg k "$key" 'del(.[$k])' "$WORK/next.json" >"$WORK/next.tmp" && mv "$WORK/next.tmp" "$WORK/next.json"; } ||
+    { err "clearing the idle start of actor $ACTOR failed"; return 1; }
 }
 
 # Runs one query and puts the single sample value in VALUE. Any other result is an error.
