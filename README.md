@@ -195,7 +195,7 @@ connectors:
 - Use `credentials` or `credential`, not both. A header name must not appear twice in a list, in any letter case. The chart refuses a connector that breaks this.
 - On the `Authorization` header of a git connector the default prefix is `Basic `. For every other case it is `Bearer `. Set `prefix: ""` for a header such as `PRIVATE-TOKEN` that takes the bare token.
 - The Secret of the `Authorization` entry holds `base64(oauth2:<token>)` as its value, with no newline: `printf 'oauth2:%s' "$TOKEN" | base64 -w0`. The proxy sends `Basic ` and that value.
-- The proxy replaces a header only when the actor sends it. The chart sets the placeholder for `Authorization` only. A client of the API must send its own placeholder in `PRIVATE-TOKEN`. For `glab`, set the header in its config, for example `glab config set --host git.example.test job_token placeholder`. If your `glab` has no such setting, call the API with `curl -H 'PRIVATE-TOKEN: placeholder'`.
+- The proxy replaces a header only when the actor sends it. The chart sets the placeholder for `Authorization` only. A client of the API must send its own placeholder in `PRIVATE-TOKEN`. `glab` sends a personal access token in `PRIVATE-TOKEN`, so for `glab` set `GITLAB_TOKEN=placeholder` in the actor. For `curl`, use `-H 'PRIVATE-TOKEN: placeholder'`.
 - The egress rule and the git config use the host and the port of the URL, and nothing else. A port other than 443 stays in both.
 - A connector name uses letters, digits and `_`, as in `^[A-Za-z_][A-Za-z0-9_]*$`. A hyphen is not allowed.
 - Connectors use https only. Do not use an http URL: a credential over http travels in clear text, and the schema refuses it.
