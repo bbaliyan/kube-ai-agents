@@ -31,6 +31,9 @@ data:
     {{- .Values.busyProbe.idle | nindent 4 }}
   probe.activity: |
     {{- .Values.busyProbe.activity | nindent 4 }}
+    {{- if and .Values.busyProbe.password (not .Values.busyProbe.basicAuthSecret.name) }}
+  probe.password: {{ .Values.busyProbe.password | quote }}
+    {{- end }}
     {{- end }}
   query.health.envoy: |
     {{- .Values.queries.health.envoy | nindent 4 }}

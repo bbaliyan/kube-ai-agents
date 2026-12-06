@@ -1,0 +1,56 @@
+{{- /*
+One route for each user: the host of the user, a ForwardAuth that lets only that user through, and a headers
+Middleware that names the actor of the user. Traefik replaces a header of the same name that the client sends, so a
+client cannot pick another actor.
+*/ -}}
+{{- $gate := .Values.name }}
+{{- $r := .Values.routes }}
+{{- $labels := dict "app.kubernetes.io/name" $gate }}
+{{- range $r.users }}
+{{- $user := printf "%s-%s" $gate (required "each entry of routes.users needs a name" .name) }}
+{{- if ne (len (compact (list (.email | default "") (.group | default "")))) 1 }}{{ fail (printf "routes.users[%s] needs one of email or group" .name) }}{{ end }}
+{{- $who := ternary (printf "allowed_emails=%s" (urlquery (.email | default ""))) (printf "allowed_groups=%s" (urlquery (.group | default ""))) (not (empty .email)) }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ $user }}-auth
+  labels: {{ toYaml $labels | nindent 4 }}
+spec:
+  forwardAuth:
+    address: {{ printf "%s?%s" (required "routes.forwardAuthUrl is required with routes.users" $r.forwardAuthUrl) $who | quote }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ $user }}-target
+  labels: {{ toYaml $labels | nindent 4 }}
+spec:
+  headers:
+    customRequestHeaders:
+      {{- range $name, $value := $r.headers }}
+      {{ $name }}: {{ $value | quote }}
+      {{- end }}
+      ate-target-actor: {{ required (printf "routes.users[%s] needs an actor, <atespace>/<name>" .name) .actor | quote }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: {{ $user }}
+  labels: {{ toYaml $labels | nindent 4 }}
+spec:
+  entryPoints: {{ toJson $r.entryPoints }}
+  routes:
+    - match: {{ printf "Host(`%s`)" (required (printf "routes.users[%s] needs a host" .name) .host) | quote }}
+      kind: Rule
+      middlewares:
+        {{- range $r.middlewares }}
+        - {{ toJson . }}
+        {{- end }}
+        - {name: {{ $user }}-auth}
+        - {name: {{ $user }}-target}
+      services:
+        - {name: {{ $gate }}, port: 8080}
+  {{- /* Without a tls block, Traefik serves the route over plain HTTP only. */}}
+  tls: {{ ternary (dict "secretName" $r.tlsSecretName) dict (not (empty $r.tlsSecretName)) | toJson }}
+{{- end }}
