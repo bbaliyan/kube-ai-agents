@@ -400,6 +400,12 @@
               "additionalProperties": {
                 "type": "object",
                 "additionalProperties": false,
+                "not": {
+                  "required": [
+                    "credential",
+                    "credentials"
+                  ]
+                },
                 "properties": {
                   "urls": {
                     "type": "array",

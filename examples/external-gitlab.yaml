@@ -75,8 +75,12 @@ agents:
         - {name: oncall, group: oncall, connectors: [logs]}
       connectors:
         gitlab:
+          git: true
           urls: [https://gitlab.example.test]
-          credential: {secretName: "gitlab-{user}", key: token}
+          # git takes Basic on Authorization. The API takes the bare token in PRIVATE-TOKEN.
+          credentials:
+            - {secretName: "gitlab-git-{user}", key: basic}
+            - {secretName: "gitlab-{user}", key: token, header: PRIVATE-TOKEN, prefix: ""}
         logs:
           urls: [https://logs.example.test]
           credential: {secretName: logs-read-only, key: token}

@@ -699,7 +699,7 @@ def apps(path):
     return {d["metadata"]["name"]: d["spec"]["source"]["helm"]["valuesObject"] for d in yaml.safe_load_all(open(path)) if d and d["kind"] == "Application"}
 bundle = "/run/ate/egress-trust-bundle/trust-bundle.pem"
 def hosts(actor):
-    return [(r["protocol"], r["hostnames"][0], r["ports"][0], r.get("credential", {}).get("credentialUri")) for r in actor["egress"]]
+    return [(r["protocol"], r["hostnames"][0], r["ports"][0], (r.get("credential") or (r.get("credentials") or [{}])[0]).get("credentialUri")) for r in actor["egress"]]
 key = "ate-secret://k8s.io/default/coder/model-gateway/key"
 gateway = ("http", "model-gateway.coder.svc.cluster.local", 4000, key)
 inc, ext = apps(sys.argv[1]), apps(sys.argv[2])
@@ -731,7 +731,7 @@ check(inc["coder-model-gateway"]["mock"]["agentType"] == "opencode", "the gatewa
 # The connectors of each user, with a token of each user, over https. No mock MCP server.
 ann, oncall = ext["coder-actor"]["actors"]
 store = ("https", "s3.example.test", 443, None)
-check(hosts(ann) == [gateway, store, ("https", "gitlab.example.test", 443, "ate-secret://k8s.io/default/coder/gitlab-ann/token")], "ann reaches GitLab with her own token")
+check(hosts(ann) == [gateway, store, ("https", "gitlab.example.test", 443, "ate-secret://k8s.io/default/coder/gitlab-git-ann/basic")], "ann reaches GitLab with her own tokens")
 check(hosts(oncall) == [gateway, store, ("https", "logs.example.test", 443, "ate-secret://k8s.io/default/coder/logs-read-only/token")], "oncall reaches only the logs")
 check(json.loads(ann["env"]["OPENCODE_MCP_SERVERS"]) == [] and "coder-mock-mcp" not in ext, "no mock MCP server unless it is on")
 check(ext["coder-session-gate"]["routes"]["users"][1].get("group") == "oncall", "a group may open an agent")
@@ -785,7 +785,7 @@ if any(k.startswith("GIT_CONFIG") for k in bob["env"]):
 print(chr(10).join(problems))
 sys.exit(1 if problems else 0)')"
 is "a connector with a credentials list renders a two-header rule and the placeholder git config for its own host and port, the single credential keeps Bearer, and other users get no git config" "$?" "$out"
-opencode_fails "a connector with credential and credentials fails" 'sets both credential and credentials' --set-json 'agent.opencode.connectors.git.credential={"secretName":"s","key":"k"}' --set-json 'agent.opencode.connectors.git.credentials=[{"secretName":"s","key":"k"}]'
+opencode_fails "the schema refuses credential and credentials together" 'not' --set-json 'agent.opencode.connectors.git.credential={"secretName":"s","key":"k"}' --set-json 'agent.opencode.connectors.git.credentials=[{"secretName":"s","key":"k"}]'
 opencode_fails "a repeated header of a credentials list fails, in any case" 'sends the header' --set-json 'agent.opencode.connectors.git.credentials=[{"secretName":"s","key":"k"},{"secretName":"s","key":"k","header":"authorization"}]'
 opencode_fails "an empty credentials list fails the schema" 'minItems' --set-json 'agent.opencode.connectors.git.credentials=[]'
 opencode_fails "a credentials list of 17 entries fails the schema" 'maxItems' --set-json "agent.opencode.connectors.git.credentials=$(python3 -c 'import json; print(json.dumps([{"secretName": "s", "key": "k", "header": "H%d" % i} for i in range(17)]))')"

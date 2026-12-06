@@ -63,7 +63,6 @@ and the object store, and the connectors of its user. The egress proxy adds ever
 {{- if not $other }}
 {{- $_ := set $owner $hostPort $name -}}
 {{- $rule := dict "protocol" "https" "hostnames" (list $endpoint.host) "ports" (list $endpoint.port) -}}
-{{- if and $c.credential $c.credentials }}{{ fail (printf "agent.opencode.connectors.%s sets both credential and credentials. Use credentials for one or more headers" $name) }}{{ end -}}
 {{- $entries := $c.credentials | default (ternary (list $c.credential) list (not (empty $c.credential))) -}}
 {{- $headers := list -}}
 {{- $credentials := list -}}
