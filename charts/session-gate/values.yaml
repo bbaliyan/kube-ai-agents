@@ -37,6 +37,22 @@ allowFrom:
       matchLabels:
         app.kubernetes.io/name: traefik
 
+# Optional. One Traefik route for each user, to this gate. See the README, "Session gate".
+routes:
+  # The /oauth2/auth address of oauth2-proxy, for example http://oauth2-proxy.auth.svc:4180/oauth2/auth. The ForwardAuth
+  # of each user adds allowed_emails or allowed_groups, so oauth2-proxy lets only that user through.
+  forwardAuthUrl: ""
+  # Middlewares that run before the ForwardAuth, as {name, namespace}. Use one that sends a user with no session to the
+  # sign-in page of oauth2-proxy: the ForwardAuth only answers 401.
+  middlewares: []
+  entryPoints: [websecure]
+  # The Secret of the TLS certificate of the hosts. Empty uses the default certificate of Traefik.
+  tlsSecretName: ""
+  # Headers that each route sets beside ate-target-actor, such as the Authorization of the actor.
+  headers: {}
+  # One entry for each user: {name, host, actor: <atespace>/<name>, and email or group}.
+  users: []
+
 resources:
   requests: {cpu: 10m, memory: 32Mi}
   limits: {memory: 128Mi}

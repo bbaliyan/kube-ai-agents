@@ -114,6 +114,9 @@ busyProbe:
   basicAuthSecret:
     name: ""
     key: password
+  # A password that is not a secret, sent like basicAuthSecret, which wins. It is for a fixed password whose guard is
+  # elsewhere, such as the server password of an OpenCode actor that only the session gate reaches. It goes in the ConfigMap.
+  password: ""
   username: opencode
   # Seconds that one request may take.
   timeoutSeconds: 10

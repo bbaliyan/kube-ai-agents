@@ -159,6 +159,7 @@ To install it:
 | `held` | `GET /api/event`, `GET /api/info`, `GET /api/config`, `GET /api/session/active`, `GET /api/session` | The requests that a suspended actor does not get, as `METHOD /path`. The UI reads `/api/config` again when the event stream breaks. The last two are the busy probe of `substrate-idle-suspend`. A tab that goes back to the session list without a reload gets 503 from a suspended actor. Opening a session or sending a message wakes it. |
 | `cacheSeconds` | `5` | How long a suspended state is cached. |
 | `allowFrom` | Traefik in the namespace `traefik` | The only senders that reach the gate. |
+| `routes` | none | One route for each user: `users` (`name`, `host`, `actor`, and `email` or `group`), `forwardAuthUrl`, `middlewares`, `entryPoints`, `tlsSecretName` and `headers`. |
 
 A message wakes the actor in about 1 second. On a worker that has not unpacked the image yet, the resume can take longer than the router waits, and the router answers 503. The UI keeps the text, and the user sends it again.
 
@@ -445,7 +446,7 @@ If Prometheus needs a bearer token, set `prometheus.bearerTokenSecret.name`. If 
 
 ### Busy probe
 
-An OpenCode tab keeps the router busy, so the Prometheus signals never read idle. Set `busyProbe.enabled` and `busyProbe.url` to the session gate instead. The probe replaces the Prometheus signals. Each run asks a running actor for the time of its last activity, and then whether a turn runs now. The actor is suspended when it runs no turn and its last activity, or its last resume, is more than `idleMinutes` ago. Add the CronJob pods to the `allowFrom` of the gate. If OpenCode has a server password, set `busyProbe.basicAuthSecret.name`. A turn that starts in the moment between the last probe and the suspend can still be cut.
+An OpenCode tab keeps the router busy, so the Prometheus signals never read idle. Set `busyProbe.enabled` and `busyProbe.url` to the session gate instead. The probe replaces the Prometheus signals. Each run asks a running actor for the time of its last activity, and then whether a turn runs now. The actor is suspended when it runs no turn and its last activity, or its last resume, is more than `idleMinutes` ago. Add the CronJob pods to the `allowFrom` of the gate. If OpenCode has a server password, set `busyProbe.basicAuthSecret.name`, or `busyProbe.password` for a fixed password that is not a secret. A turn that starts in the moment between the last probe and the suspend can still be cut.
 
 | Value | Default | Meaning |
 |---|---|---|

@@ -1,0 +1,69 @@
+suite: session-gate routes
+templates:
+  - templates/routes.yaml
+set:
+  name: a-session-gate
+  routes:
+    forwardAuthUrl: http://oauth2-proxy.auth.svc:4180/oauth2/auth
+    middlewares: [{name: sign-in, namespace: auth}]
+    headers: {Authorization: Basic eA==}
+    users:
+      - {name: ann, host: ann.agents.example.test, actor: a/ann, email: ann+x@example.test}
+      - {name: bob, host: bob.agents.example.test, actor: a/bob, group: team a}
+tests:
+  - it: renders no route by default
+    set:
+      routes.users: []
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: lets only the user through, by email or by group
+    documentSelector: {path: metadata.name, value: a-session-gate-ann-auth}
+    asserts:
+      - equal:
+          path: spec.forwardAuth.address
+          value: http://oauth2-proxy.auth.svc:4180/oauth2/auth?allowed_emails=ann%2Bx%40example.test
+  - it: lets a group through
+    documentSelector: {path: metadata.name, value: a-session-gate-bob-auth}
+    asserts:
+      - equal:
+          path: spec.forwardAuth.address
+          value: http://oauth2-proxy.auth.svc:4180/oauth2/auth?allowed_groups=team+a
+
+  - it: replaces ate-target-actor with the actor of the user, and sets the extra headers
+    documentSelector: {path: metadata.name, value: a-session-gate-ann-target}
+    asserts:
+      - equal:
+          path: spec.headers.customRequestHeaders
+          value: {Authorization: Basic eA==, ate-target-actor: a/ann}
+
+  - it: sends the host of the user through the consumer middlewares, the auth and the target, to the gate
+    documentSelector: {path: metadata.name, value: a-session-gate-ann}
+    asserts:
+      - equal:
+          path: spec.routes[0]
+          value:
+            match: Host(`ann.agents.example.test`)
+            kind: Rule
+            middlewares:
+              - {name: sign-in, namespace: auth}
+              - {name: a-session-gate-ann-auth}
+              - {name: a-session-gate-ann-target}
+            services:
+              - {name: a-session-gate, port: 8080}
+      - notExists:
+          path: spec.tls
+
+  - it: needs exactly one of email or group
+    set:
+      routes.users: [{name: x, host: x.example.test, actor: a/x}]
+    asserts:
+      - failedTemplate:
+          errorPattern: needs one of email or group
+
+  - it: needs the address of oauth2-proxy
+    set:
+      routes.forwardAuthUrl: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: routes.forwardAuthUrl is required

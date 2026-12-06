@@ -395,6 +395,32 @@ tests:
           path: spec.jobTemplate.spec.template.spec.volumes
           content: {name: probe-password, secret: {secretName: opencode}}
 
+  - it: passes a fixed password from the ConfigMap
+    template: templates/cronjob.yaml
+    set:
+      busyProbe: {enabled: true, url: "http://gate.test", password: fixed}
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: {name: PROBE_PASSWORD_FILE, value: /config/probe.password}
+
+  - it: puts the fixed password in the ConfigMap, unless a Secret holds the password
+    template: templates/configmap.yaml
+    set:
+      busyProbe: {enabled: true, url: "http://gate.test", password: fixed}
+    asserts:
+      - equal:
+          path: data["probe.password"]
+          value: fixed
+
+  - it: leaves the fixed password out when a Secret holds the password
+    template: templates/configmap.yaml
+    set:
+      busyProbe: {enabled: true, url: "http://gate.test", password: fixed, basicAuthSecret: {name: opencode}}
+    asserts:
+      - notExists:
+          path: data["probe.password"]
+
   - it: requires the probe URL when the probe is on
     template: templates/configmap.yaml
     set:
