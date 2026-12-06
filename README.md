@@ -193,10 +193,11 @@ connectors:
     credential: {secretName: "gitlab-{user}", key: token}
 ```
 
-- Each name must resolve from the actor and reach the same service. Make sure the server answers for both names.
+- Each name must resolve from the actor and reach the same service. Make sure the server answers for both names and that its TLS certificate covers both.
 - The egress rule and the git config use the host and the port of the URL, and nothing else. A port other than 443 stays in both.
 - The prefix of a git connector is `Basic ` unless you set `credential.prefix`. Other connectors use `Bearer `.
-- The Secret of a git connector holds the key `key` with `base64(oauth2:<token>)` as its value, with no newline: `printf 'oauth2:%s' "$TOKEN" | base64 -w0`. The proxy sends `Basic ` and that value.
+- The Secret of a git connector holds the key that `credential.key` names, with `base64(oauth2:<token>)` as its value, with no newline: `printf 'oauth2:%s' "$TOKEN" | base64 -w0`. The proxy sends `Basic ` and that value.
+- A git connector needs a `credential`.
 - Give the git connector to a user together with the API connector: `connectors: [gitlab-git, gitlab-api]`.
 
 Before you install it:

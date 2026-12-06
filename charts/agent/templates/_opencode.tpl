@@ -72,6 +72,7 @@ and the object store, and the connectors of its user. The egress proxy adds ever
 {{- end -}}
 {{- $rules = append $rules $rule -}}
 {{- /* A git URL is matched by scheme, host and port, so the config takes them from the URL as the egress rule does. */ -}}
+{{- if and $c.git (not $c.credential) }}{{ fail (printf "agent.opencode.connectors.%s has git: true and no credential, so git would send the placeholder header to the server" $name) }}{{ end -}}
 {{- if and $c.git (has $url ($c.urls | default list)) }}
 {{- $scope := printf "%s://%s" $endpoint.protocol $endpoint.host -}}
 {{- if ne (int $endpoint.port) 443 }}{{ $scope = printf "%s:%d" $scope (int $endpoint.port) }}{{ end -}}
