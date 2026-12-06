@@ -46,7 +46,7 @@ routes:
   # sign-in page of oauth2-proxy: the ForwardAuth only answers 401.
   middlewares: []
   entryPoints: [websecure]
-  # The Secret of the TLS certificate of the hosts. Empty uses the default certificate of Traefik.
+  # The Secret of the TLS certificate of the hosts. Each route serves TLS; empty uses the default certificate of Traefik.
   tlsSecretName: ""
   # Headers that each route sets beside ate-target-actor, such as the Authorization of the actor.
   headers: {}

@@ -51,8 +51,6 @@ spec:
         - {name: {{ $user }}-target}
       services:
         - {name: {{ $gate }}, port: 8080}
-  {{- with $r.tlsSecretName }}
-  tls:
-    secretName: {{ . }}
-  {{- end }}
+  {{- /* Without a tls block, Traefik serves the route over plain HTTP only. */}}
+  tls: {{ ternary (dict "secretName" $r.tlsSecretName) dict (not (empty $r.tlsSecretName)) | toJson }}
 {{- end }}

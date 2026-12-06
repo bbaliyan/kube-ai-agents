@@ -51,8 +51,18 @@ tests:
               - {name: a-session-gate-ann-target}
             services:
               - {name: a-session-gate, port: 8080}
-      - notExists:
+      - equal:
           path: spec.tls
+          value: {}
+
+  - it: names the certificate Secret when it is set
+    documentSelector: {path: metadata.name, value: a-session-gate-ann}
+    set:
+      routes.tlsSecretName: wildcard
+    asserts:
+      - equal:
+          path: spec.tls
+          value: {secretName: wildcard}
 
   - it: needs exactly one of email or group
     set:
