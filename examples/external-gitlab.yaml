@@ -52,3 +52,36 @@ agents:
             key: api-key
     gitlabUrl: https://gitlab.example.test
     egressTrustBundle: true
+  # OpenCode for a team, with a real model. A user reaches GitLab with a token of their own, the Secret gitlab-<user>,
+  # so a merge request is opened as that user. The members of the group oncall share one agent that reads the logs with
+  # a read-only token. The egress proxy adds each token, so no actor holds one.
+  - name: coder
+    type: opencode
+    model: openai/example-model
+    modelGateway:
+      enabled: true
+      routes:
+        - name: example-model
+          provider: openai
+          url: https://model.example.test/v1
+          apiKeySecret:
+            name: model-key
+            key: api-key
+    opencode:
+      baseHost: agents.example.test
+      objectStoreUrl: https://s3.example.test
+      users:
+        - {name: ann, email: ann@example.test, connectors: [gitlab]}
+        - {name: oncall, group: oncall, connectors: [logs]}
+      connectors:
+        gitlab:
+          urls: [https://gitlab.example.test]
+          credential: {secretName: "gitlab-{user}", key: token}
+        logs:
+          urls: [https://logs.example.test]
+          credential: {secretName: logs-read-only, key: token}
+      access:
+        forwardAuthUrl: http://oauth2-proxy.auth.svc:4180/oauth2/auth
+        # Sends a user with no session to the sign-in page of oauth2-proxy.
+        middlewares: [{name: oauth2-sign-in}]
+        tlsSecretName: agents-tls

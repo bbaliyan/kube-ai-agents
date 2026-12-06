@@ -82,7 +82,7 @@ render_chain() { # name, values file
 incluster="$repo/examples/in-cluster-gitlab.yaml"
 external="$repo/examples/external-gitlab.yaml"
 
-# ---- the in-cluster-gitlab example: one agent with a webhook, metrics and idle suspend -----------
+# ---- the in-cluster-gitlab example: one agent with a webhook, metrics and idle suspend, and one opencode agent ----
 render_chain incluster "$incluster"
 is "the in-cluster-gitlab example renders the whole chain" "$?"
 parent="$work/incluster/parent.yaml"
@@ -90,15 +90,15 @@ grep -q 'kind: AppProject' "$parent" && grep -q '^  name: ai-agents-stack$' "$pa
 is "the parent renders the shared project ai-agents-stack" "$?"
 grep -q 'github.com/bbaliyan/kube-ai-agents' "$parent" && grep -q 'github.com/bbaliyan/kube-agent-substrate' "$parent"
 is "the project allows this repository and the Substrate repository" "$?"
-[ "$(grep -c '^kind: Application' "$parent")" -eq 2 ] && [ "$(grep -c '^  project: ai-agents-stack$' "$parent")" -eq 2 ]
-is "the parent renders the substrate Application and one Application for the one agent, both in the shared project" "$?"
+[ "$(grep -c '^kind: Application' "$parent")" -eq 3 ] && [ "$(grep -c '^  project: ai-agents-stack$' "$parent")" -eq 3 ]
+is "the parent renders the substrate Application and one Application for each of the two agents, all in the shared project" "$?"
 ! grep -q '^  project: default$' "$work"/incluster/*.yaml
 is "no Application of the chain uses the default project" "$?"
 python3 - "$parent" <<'PY'
 import sys, yaml
 p = {d["metadata"]["name"]: d["spec"] for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] == "AppProject"}
-assert sorted(p) == ["ai-agent-pr-agent", "ai-agents-stack"], sorted(p)
-assert [x["namespace"] for x in p["ai-agents-stack"]["destinations"]] == ["argocd", "ate-system", "pr-agent"], p["ai-agents-stack"]["destinations"]
+assert sorted(p) == ["ai-agent-coder", "ai-agent-pr-agent", "ai-agents-stack"], sorted(p)
+assert [x["namespace"] for x in p["ai-agents-stack"]["destinations"]] == ["argocd", "ate-system", "pr-agent", "coder"], p["ai-agents-stack"]["destinations"]
 assert [x["namespace"] for x in p["ai-agent-pr-agent"]["destinations"]] == ["pr-agent", "ate-system"], p["ai-agent-pr-agent"]["destinations"]
 for k in ("sourceRepos", "namespaceResourceWhitelist"):
     assert p["ai-agent-pr-agent"][k] == p["ai-agents-stack"][k], k
@@ -113,10 +113,10 @@ is "the project syncs first, then the control plane, then the agents" "$?"
 is "the project of an agent has a lower wave than its Application, so removal prunes the Application first" "$?"
 
 stack="$work/incluster/stack.yaml"
-[ "$(install_value "$stack" config.ateapi.authz.bootstrapOwners)" = 'system:serviceaccount:ate-system:ate-client,system:serviceaccount:pr-agent:pr-agent-registration' ]
-is "the install owners are the control plane client and the registration account of the agent" "$?" "$(install_value "$stack" config.ateapi.authz.bootstrapOwners)"
-[ "$(install_value "$stack" config.ingressAllowedSPIFFEIDs)" = 'spiffe://cluster.local/ns/pr-agent/sa/pr-agent-webhook' ]
-is "the router allow-list holds the webhook shim identity of the agent" "$?"
+[ "$(install_value "$stack" config.ateapi.authz.bootstrapOwners)" = 'system:serviceaccount:ate-system:ate-client,system:serviceaccount:pr-agent:pr-agent-registration,system:serviceaccount:coder:coder-registration' ]
+is "the install owners are the control plane client and the registration account of each agent" "$?" "$(install_value "$stack" config.ateapi.authz.bootstrapOwners)"
+[ "$(install_value "$stack" config.ingressAllowedSPIFFEIDs)" = 'spiffe://cluster.local/ns/pr-agent/sa/pr-agent-webhook,spiffe://cluster.local/ns/coder/sa/coder-session-gate' ]
+is "the router allow-list holds the webhook shim of the pr-agent and the session gate of the opencode agent, and no actor" "$?"
 grep -q 'credentialProvider: .{"name":"k8s.io"}.' "$stack"
 is "the credential provider is on when an agent exists" "$?"
 [ "$(wave_of "$stack" Application substrate-credential-policy) $(wave_of "$stack" Application substrate-install) $(wave_of "$stack" Application substrate-workers)" = '0 1 2' ]
@@ -126,7 +126,7 @@ is "the credential policy allows the namespace of the agent in its atespace" "$?
 [ "$(install_value "$stack" podMonitoringCrdStub)" = True ] && ! grep -q 'kind: CustomResourceDefinition' "$work/incluster/policy.yaml"
 is "the install makes the PodMonitoring CRD stub, and the credential policy chart does not" "$?"
 out="$(helm template stack "$repo/charts/substrate-stack" -f "$work/incluster/stack-values.yaml" --set substrate.install.helmValues.config.ingressAllowedSPIFFEIDs=spiffe://cluster.local/ns/x/sa/y)"
-[ "$(install_value <(printf '%s\n' "$out") config.ingressAllowedSPIFFEIDs)" = 'spiffe://cluster.local/ns/pr-agent/sa/pr-agent-webhook,spiffe://cluster.local/ns/x/sa/y' ]
+[ "$(install_value <(printf '%s\n' "$out") config.ingressAllowedSPIFFEIDs)" = 'spiffe://cluster.local/ns/pr-agent/sa/pr-agent-webhook,spiffe://cluster.local/ns/coder/sa/coder-session-gate,spiffe://cluster.local/ns/x/sa/y' ]
 is "a consumer allow-list is appended to the shim identities" "$?"
 out="$(helm template stack "$repo/charts/substrate-stack" -f "$work/incluster/stack-values.yaml" --set substrate.install.helmValues.postgres.storage=20Gi)"
 grep -q 'storage: 20Gi' <<<"$out"
@@ -172,15 +172,15 @@ is "the webhook shim is named <agent>-webhook" "$?"
 render_chain external "$external"
 is "the external-gitlab example renders the whole chain, with https addresses" "$?"
 parent="$work/external/parent.yaml"
-[ "$(grep -c '^kind: Application' "$parent")" -eq 3 ]
-is "the parent renders one Application for each of the two agents, and the control plane" "$?"
-[ -z "$({ app_names "$work/external/reviewer.yaml"; app_names "$work/external/reviewer-docs.yaml"; app_names "$parent"; } | sort | uniq -d)" ]
+[ "$(grep -c '^kind: Application' "$parent")" -eq 4 ]
+is "the parent renders one Application for each of the three agents, and the control plane" "$?"
+[ -z "$({ app_names "$work/external/reviewer.yaml"; app_names "$work/external/reviewer-docs.yaml"; app_names "$work/external/coder.yaml"; app_names "$parent"; } | sort | uniq -d)" ]
 is "no Application name repeats across the agents" "$?"
 owners="$(install_value "$work/external/stack.yaml" config.ateapi.authz.bootstrapOwners)"
 grep -q 'system:serviceaccount:reviewer:reviewer-registration' <<<"$owners" && grep -q 'system:serviceaccount:reviewer-docs-agent:reviewer-docs-registration' <<<"$owners"
 is "the install owners list the registration account of both agents" "$?" "$owners"
-[ "$(install_value "$work/external/stack.yaml" config.ingressAllowedSPIFFEIDs)" = 'spiffe://cluster.local/ns/reviewer/sa/reviewer-webhook' ]
-is "only the agent with a webhook is on the router allow-list" "$?"
+[ "$(install_value "$work/external/stack.yaml" config.ingressAllowedSPIFFEIDs)" = 'spiffe://cluster.local/ns/reviewer/sa/reviewer-webhook,spiffe://cluster.local/ns/coder/sa/coder-session-gate' ]
+is "only the agent with a webhook and the session gate of the opencode agent are on the router allow-list" "$?"
 grep -q 'atespace: reviewer-docs' "$work/external/policy.yaml" && grep -q '  - reviewer-docs-agent$' "$work/external/policy.yaml"
 is "the credential policy has one entry for each agent, and the atespace defaults to the name" "$?"
 grep -q 'egressTrustBundle: true' "$work/external/reviewer.yaml" && grep -q 'ate-secret://k8s.io/default/reviewer/model-key/api-key' "$work/external/reviewer.yaml"
@@ -300,11 +300,13 @@ agent["modelGateway"] = {"enabled": True, "trustedCaPem": "x", "routes": [
 yaml.safe_dump(values, open(sys.argv[2], "w"))
 PY
 render_chain deploy "$work/routed.yaml"
-python3 - "$work/deploy" "$repo" <<'PY'
-import pathlib, subprocess, sys, yaml
+for deployed in pr-agent coder; do
+python3 - "$work/deploy" "$repo" "$deployed" <<'PY'
+import json, pathlib, subprocess, sys, yaml
 chain, repo = pathlib.Path(sys.argv[1]), sys.argv[2]
 parent = [d for d in yaml.safe_load_all(open(chain / "parent.yaml")) if d]
-agent = next(d for d in parent if d["kind"] == "Application" and d["spec"]["source"]["path"] == "charts/agent")
+agent = next(d for d in parent if d["kind"] == "Application" and d["spec"]["source"]["path"] == "charts/agent" and d["metadata"]["name"] == sys.argv[3])
+kind = agent["spec"]["source"]["helm"]["valuesObject"]["agent"]["type"]
 name = agent["metadata"]["name"]
 values = chain / "agent-values.yaml"
 values.write_text(yaml.safe_dump(agent["spec"]["source"]["helm"]["valuesObject"]))
@@ -316,7 +318,7 @@ plane = "ate-system"
 plural = lambda kind: {"NetworkPolicy": "networkpolicies"}.get(kind, kind.lower() + "s")
 def allows(rules, group, resource, verb, obj=None):
     return any(group in r["apiGroups"] and resource in r["resources"] and verb in r["verbs"] and (not r.get("resourceNames") or obj in r["resourceNames"]) for r in rules)
-problems, checked, routes, network_policies = [], 0, [], []
+problems, checked, routes, network_policies, middlewares = [], 0, [], [], []
 for app in (d for d in tree if d["kind"] == "Application"):
     path = app["spec"]["source"]["path"]
     if not pathlib.Path(repo, path).is_dir() or app["spec"]["source"]["repoURL"] != agent["spec"]["source"]["repoURL"]:
@@ -334,7 +336,9 @@ for app in (d for d in tree if d["kind"] == "Application"):
             if extra:
                 problems.append(f"{release}: the policy refuses the ServiceMonitor fields {sorted(extra)}")
         if doc["kind"] == "IngressRoute":
-            routes.extend((r["match"], doc["spec"]["entryPoints"]) for r in doc["spec"]["routes"])
+            routes.extend((r["match"], doc["spec"]["entryPoints"], [m.get("namespace", agent_ns) + "/" + m["name"] for m in r.get("middlewares", [])]) for r in doc["spec"]["routes"])
+        if doc["kind"] == "Middleware":
+            middlewares.append(doc)
         group = doc["apiVersion"].rpartition("/")[0]
         namespace = doc["metadata"].get("namespace") or app["spec"]["destination"]["namespace"]
         obj = doc["metadata"]["name"]
@@ -363,18 +367,30 @@ if not allows(held, "", "namespaces", "get", plane):
 policies = {d["metadata"]["name"]: d["spec"] for d in tree if d["kind"] == "ValidatingAdmissionPolicy"}
 bound = {d["spec"]["policyName"] for d in tree if d["kind"] == "ValidatingAdmissionPolicyBinding" and d["spec"]["validationActions"] == ["Deny"]}
 user = f"request.userInfo.username == 'system:serviceaccount:argocd:{name}-deployer'"
-for policy, resource in ((f"{name}-deployer-roles", "roles"), (f"{name}-deployer-bindings", "rolebindings"), (f"{name}-deployer-routes", "ingressroutes"), (f"{name}-deployer-services", "services"), (f"{name}-deployer-monitors", "servicemonitors"), (f"{name}-deployer-networkpolicies", "networkpolicies")):
+for policy, resource in ((f"{name}-deployer-roles", "roles"), (f"{name}-deployer-bindings", "rolebindings"), (f"{name}-deployer-routes", "ingressroutes"), (f"{name}-deployer-middlewares", "middlewares"), (f"{name}-deployer-services", "services"), (f"{name}-deployer-monitors", "servicemonitors"), (f"{name}-deployer-networkpolicies", "networkpolicies")):
     spec = policies.get(policy)
     if not spec or policy not in bound or spec["failurePolicy"] != "Fail" or spec["matchConditions"][0]["expression"] != user             or spec["matchConstraints"]["resourceRules"][0]["resources"] != [resource]:
         problems.append(f"the policy {policy} is missing, not bound with Deny, or does not match the account and {resource}")
 allowed = [v["expression"] for v in policies.get(f"{name}-deployer-routes", {}).get("validations", [])]
 if not routes:
     problems.append("the example renders no route, so the route policy is not compared with one")
-for match, entry_points in routes:
-    if not any(f"r.match == '{match}'" in e for e in allowed) or not any(all(f'"{p}"' in e for p in entry_points) for e in allowed):
-        problems.append(f"the route policy does not allow the route that the webhook chart makes: {match} {entry_points}")
+for match, entry_points, used in routes:
+    if not any(f"r.match == '{match}'" in e or json.dumps(match) in e for e in allowed) or not any(all(f'"{p}"' in e for p in entry_points) for e in allowed) \
+            or not all(any(json.dumps(m) in e for e in allowed) for m in used):
+        problems.append(f"the route policy does not allow the route that a child chart makes: {match} {entry_points} {used}")
+shapes = [v["expression"] for v in policies.get(f"{name}-deployer-middlewares", {}).get("validations", [])]
+for m in middlewares:
+    spec = m["spec"]
+    ok = json.dumps(m["metadata"]["name"]) in shapes[0] and len(spec) == 1
+    ok = ok and (("forwardAuth" in spec and list(spec["forwardAuth"]) == ["address"] and json.dumps(spec["forwardAuth"]["address"]) in shapes[0])
+                 or ("headers" in spec and list(spec["headers"]) == ["customRequestHeaders"] and set(spec["headers"]["customRequestHeaders"]) <= {"ate-target-actor", "Authorization"}
+                     and json.dumps(spec["headers"]["customRequestHeaders"].get("ate-target-actor")) in shapes[0]))
+    if not ok:
+        problems.append(f"the middleware policy refuses the Middleware {m['metadata']['name']}")
+if kind == "opencode" and len(middlewares) < 2:
+    problems.append("the opencode agent renders no Middleware, so the middleware policy is not compared with one")
 names = [v["expression"] for v in policies.get(f"{name}-deployer-networkpolicies", {}).get("validations", [])]
-if f"{name}-webhook" not in network_policies:
+if kind == "pr-agent" and f"{name}-webhook" not in network_policies:
     problems.append("the example renders no network policy of the shim, so its name is not compared")
 for made in network_policies:
     if not any(e.startswith("object.metadata.name in ") and f'"{made}"' in e for e in names):
@@ -394,7 +410,8 @@ if not checked:
 print("\n".join(sorted(set(problems))))
 sys.exit(1 if problems else 0)
 PY
-is "the deployment account covers what the child charts make, and holds no more in the control plane namespace than their Roles need" "$?"
+is "the deployment account of the $deployed agent covers what its child charts make, and holds no more in the control plane namespace than their Roles need" "$?"
+done
 
 out="$(helm template d "$repo/charts/agent" -f "$repo/tests/values/agent/minimal.yaml" --set agent.webhook=null --show-only templates/deployer.yaml)"
 grep -q 'expression: "false"' <<<"$out"
@@ -667,6 +684,87 @@ agent_fails "a nested value that the schema does not know fails" 'enable' --set 
 agent_fails "a model timeout that is not a number fails" 'agent.modelTimeoutSeconds' --set agent.modelTimeoutSeconds=abc
 agent_fails "a webhook with no sender fails in the agent chart" 'allowFrom' --set agent.webhook.port=8080
 agent_fails "idle suspend with no Prometheus address fails" 'agent.idleSuspend.prometheusUrl is required' --set agent.idleSuspend.enabled=true
+
+# ---- the opencode agent of each example ---------------------------------------------------------
+coder="$work/incluster/coder.yaml"
+for suffix in actor registration idle-suspend model-gateway session-gate mock-mcp; do
+  grep -q "^  name: coder-$suffix\$" "$coder"
+  is "the opencode agent renders the Application coder-$suffix" "$?" missing
+done
+! grep -qE '^  name: coder-(webhook|metrics)$' "$coder"
+is "the opencode agent renders no webhook shim and no metrics collector" "$?"
+out="$(python3 - "$work/incluster/coder.yaml" "$work/external/coder.yaml" <<'PY' 2>&1
+import base64, json, sys, yaml
+def apps(path):
+    return {d["metadata"]["name"]: d["spec"]["source"]["helm"]["valuesObject"] for d in yaml.safe_load_all(open(path)) if d and d["kind"] == "Application"}
+bundle = "/run/ate/egress-trust-bundle/trust-bundle.pem"
+def hosts(actor):
+    return [(r["protocol"], r["hostnames"][0], r["ports"][0], r.get("credential", {}).get("credentialUri")) for r in actor["egress"]]
+key = "ate-secret://k8s.io/default/coder/model-gateway/key"
+gateway = ("http", "model-gateway.coder.svc.cluster.local", 4000, key)
+inc, ext = apps(sys.argv[1]), apps(sys.argv[2])
+problems = []
+def check(ok, what):
+    if not ok:
+        problems.append(what)
+# One actor for each user, from one image, with the egress CA for node, git and the others, on port 80.
+actors = inc["coder-actor"]["actors"]
+check([a["name"] for a in actors] == ["ann", "bob"], "one actor for each user")
+for a in actors:
+    env = a["env"]
+    check(all(env[v] == bundle for v in ("NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "GIT_SSL_CAINFO")), "the three CA variables")
+    check(a["egressTrustBundle"] and not a["warm"] and env["OPENCODE_PORT"] == "80" and a["wakeupProbe"]["port"] == 80, "port 80, cold, the trust bundle")
+    check(env["OPENCODE_MODEL"] == "mock-plan" and json.loads(env["OPENCODE_MODELS"]) == ["mock", "mock-build"], "the models of the gateway")
+    check(json.loads(env["OPENCODE_MCP_SERVERS"]) == [{"name": "mock", "url": "http://mock-mcp.coder.svc.cluster.local:3001/mcp"}], "the mock MCP server")
+    check(hosts(a) == [gateway, ("http", "mock-mcp.coder.svc.cluster.local", 3001, None)], "the base egress: the gateway and the mock MCP server")
+check(inc["coder-registration"]["actors"] == actors, "the registration gets the same actors")
+bindings = {b["role"]: b["members"] for b in inc["coder-registration"]["accessBindings"]}
+check(bindings == {"editor": ["user:system:serviceaccount:coder:coder-idle-suspend"], "viewer": ["user:system:serviceaccount:coder:coder-session-gate"]}, "the gate reads and idle suspend edits the atespace")
+password = actors[0]["env"]["OPENCODE_SERVER_PASSWORD"]
+idle = inc["coder-idle-suspend"]
+check([a["name"] for a in idle["actors"]] == ["ann", "bob"] and idle["busyProbe"] == {"enabled": True, "url": "http://coder-session-gate.coder.svc:8080", "password": password} and "prometheus" not in idle, "idle suspend probes each actor through the gate")
+gate = inc["coder-session-gate"]
+check(gate["name"] == "coder-session-gate" and {"podSelector": {"matchLabels": {"app.kubernetes.io/instance": "coder-idle-suspend"}}} in gate["allowFrom"], "the idle suspend pods reach the gate")
+check(gate["routes"]["headers"] == {"Authorization": "Basic " + base64.b64encode(f"opencode:{password}".encode()).decode()}, "the route sends the password of the server")
+check(gate["routes"]["users"][0] == {"name": "ann", "host": "ann.agents.example.test", "actor": "coder/ann", "email": "ann@example.test"}, "the route of a user")
+check(inc["coder-model-gateway"]["mock"]["agentType"] == "opencode", "the gateway serves the mocks of opencode")
+# The connectors of each user, with a token of each user, over https. No mock MCP server.
+ann, oncall = ext["coder-actor"]["actors"]
+store = ("https", "s3.example.test", 443, None)
+check(hosts(ann) == [gateway, store, ("https", "gitlab.example.test", 443, "ate-secret://k8s.io/default/coder/gitlab-ann/token")], "ann reaches GitLab with her own token")
+check(hosts(oncall) == [gateway, store, ("https", "logs.example.test", 443, "ate-secret://k8s.io/default/coder/logs-read-only/token")], "oncall reaches only the logs")
+check(json.loads(ann["env"]["OPENCODE_MCP_SERVERS"]) == [] and "coder-mock-mcp" not in ext, "no mock MCP server unless it is on")
+check(ext["coder-session-gate"]["routes"]["users"][1].get("group") == "oncall", "a group may open an agent")
+print("\n".join(problems))
+sys.exit(1 if problems else 0)
+PY
+)"
+is "each user gets one actor with the egress CA, the base egress and its own connectors, and a route through the gate" "$?" "$out"
+
+opencode_fails() { # name, expected text, helm arguments
+  local name=$1 text=$2 out
+  shift 2
+  out="$(helm template coder "$repo/charts/agent" -f "$repo/tests/values/agent/opencode.yaml" "$@" 2>&1)"
+  [ $? -ne 0 ] && grep -q "$text" <<<"$out" && ! grep -q 'kind: Application' <<<"$out"
+  is "$name" "$?" "$out"
+}
+helm template coder "$repo/charts/agent" -f "$repo/tests/values/agent/opencode.yaml" >/dev/null
+is "the smallest opencode values render" "$?"
+opencode_fails "an opencode agent without the model gateway fails" 'needs agent.modelGateway.enabled' --set agent.modelGateway.enabled=false
+opencode_fails "an opencode agent without users fails" 'agent.opencode.users is empty' --set-json 'agent.opencode.users=[]'
+opencode_fails "an unknown connector fails" 'which is not in agent.opencode.connectors' --set-json 'agent.opencode.users=[{"name":"ann","email":"a@example.test","connectors":["other"]}]'
+opencode_fails "a connector over http fails the schema" "does not match pattern '\^https://'" --set-json 'agent.opencode.connectors.git.urls=["http://git.example.test"]'
+opencode_fails "two connectors on one host fail" 'One host cannot send two credentials' --set-json 'agent.opencode.connectors.wiki={"urls":["https://git.example.test"]}' --set-json 'agent.opencode.users=[{"name":"ann","email":"a@example.test","connectors":["git","wiki"]}]'
+opencode_fails "a user with an email and a group fails" 'oneOf' --set-json 'agent.opencode.users=[{"name":"ann","email":"a@example.test","group":"g"}]'
+opencode_fails "a connector name that is not an identifier fails" 'git-lab' --set-json 'agent.opencode.connectors.git-lab={"urls":["https://x.example.test"]}'
+opencode_fails "an opencode agent without a base host fails" 'agent.opencode.baseHost is required' --set agent.opencode.baseHost=
+refuse "two opencode agents with one user host fail" 'two agents route the host' "agents:
+  - {name: a, type: opencode, opencode: {baseHost: h.example.test, users: [{name: ann, email: a@example.test}]}}
+  - {name: b, type: opencode, opencode: {baseHost: h.example.test, users: [{name: ann, email: a@example.test}]}}"
+refuse "two opencode agents with one user in one atespace fail" 'two agents use the actor' "agents:
+  - {name: a, type: opencode, atespace: s, opencode: {baseHost: a.example.test, users: [{name: ann, email: a@example.test}]}}
+  - {name: b, type: opencode, atespace: s, opencode: {baseHost: b.example.test, users: [{name: ann, email: a@example.test}]}}"
+
 
 # ---- the webhook and the registration -------------------------------------------------------
 out="$(agent_chart --set agent.webhook.port=8080 --set 'agent.webhook.allowFrom[0].podSelector.matchLabels.app=sender' --set agent.hopToken=custom-hop --set agent.webhook.hopToken=other --show-only templates/webhook.yaml)"

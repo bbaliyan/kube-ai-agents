@@ -1,0 +1,27 @@
+{{- $a := .Values.agent }}
+{{- if and (eq $a.type "opencode") $a.opencode.mockMcp.enabled }}
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+{{- include "agent.application" (dict "suffix" "mock-mcp" "wave" 0 "root" $) | nindent 0 }}
+  source:
+    repoURL: {{ .Values.self.repoURL | quote }}
+    targetRevision: {{ .Values.self.revision | quote }}
+    path: charts/mock-mcp
+    helm:
+      releaseName: {{ $a.name }}-mock-mcp
+      valuesObject:
+        {{- /* The actors reach it at mock-mcp, through the egress gateway of the control plane. */ -}}
+        {{- $egress := dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" .Values.substrate.namespace)) "podSelector" (dict "matchLabels" (dict "app" "atenet-egress")) -}}
+        {{- mergeOverwrite (deepCopy $a.opencode.mockMcp.helmValues) (dict "name" "mock-mcp" "allowFrom" (list $egress) "nodeSelector" .Values.substrate.nodeSelector) | toYaml | nindent 8 }}
+  destination:
+    {{- include "agent.destination" $a | nindent 4 }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 5
+      backoff:
+        duration: 2m
+        maxDuration: 10m
+{{- end }}

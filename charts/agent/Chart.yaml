@@ -1,5 +1,5 @@
 apiVersion: v2
 name: agent
-description: One AI agent on Agent Substrate, as Argo CD Applications - the actor, its registration, idle suspend, the webhook shim and the metrics collector
+description: One AI agent on Agent Substrate, as Argo CD Applications - pr-agent with its webhook shim and metrics collector, or OpenCode with one actor for each user and the session gate
 type: application
 version: 0.1.0

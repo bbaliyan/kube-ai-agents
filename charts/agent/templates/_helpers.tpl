@@ -23,15 +23,25 @@
 {{- toJson (get $providers $prefix) -}}
 {{- end -}}
 
+{{- /* The models that the model gateway serves, as a JSON list. With the mock, an opencode agent also gets the scripted mocks of its profiles (charts/model-gateway/files/scripts/opencode.yaml). */ -}}
+{{- define "agent.gatewayServed" -}}
+{{- $g := .Values.agent.modelGateway | default dict -}}
+{{- $served := list -}}
+{{- range $g.routes | default list }}{{ $served = append $served .name }}{{ end -}}
+{{- if dig "mock" "enabled" true $g }}
+{{- $served = append $served "mock" -}}
+{{- if eq .Values.agent.type "opencode" }}{{ $served = concat $served (list "mock-plan" "mock-build") }}{{ end -}}
+{{- end -}}
+{{- toJson $served -}}
+{{- end -}}
+
 {{- /* With the model gateway on: the modelEndpoint and modelApiKeySecret of the gateway, as YAML. Otherwise nothing. */ -}}
 {{- define "agent.gatewayModel" -}}
 {{- $p := .Values.agent -}}
 {{- $g := $p.modelGateway | default dict -}}
 {{- if $g.enabled }}
 {{- if or $p.modelEndpoint $p.modelApiKeySecret }}{{ fail "agent.modelGateway.enabled sets the model server: leave agent.modelEndpoint and agent.modelApiKeySecret empty" }}{{ end -}}
-{{- $served := list -}}
-{{- range $g.routes | default list }}{{ $served = append $served .name }}{{ end -}}
-{{- if dig "mock" "enabled" true $g }}{{ $served = append $served "mock" }}{{ end -}}
+{{- $served := include "agent.gatewayServed" . | fromJsonArray -}}
 {{- range concat (list $p.model) ($p.fallbackModels | default list) }}
 {{- if not (hasPrefix "openai/" .) }}{{ fail (printf "With agent.modelGateway, agent.model and agent.fallbackModels start with openai/. Got %q" .) }}{{ end -}}
 {{- if not (has (trimPrefix "openai/" .) $served) }}{{ fail (printf "agent.modelGateway serves no model %q. It serves: %s" (trimPrefix "openai/" .) (join ", " $served)) }}{{ end -}}
@@ -44,6 +54,10 @@
 
 {{- /* The actor list that the actor chart and the registration chart share, as JSON. */ -}}
 {{- define "agent.actors" -}}
+{{- if eq .Values.agent.type "opencode" }}{{ include "agent.opencodeActors" . }}{{ else }}{{ include "agent.prAgentActors" . }}{{ end -}}
+{{- end -}}
+
+{{- define "agent.prAgentActors" -}}
 {{- $p := deepCopy .Values.agent -}}
 {{- $p = mergeOverwrite $p (include "agent.gatewayModel" . | fromYaml) -}}
 {{- $_ := required "agent.namespace is required" $p.namespace -}}

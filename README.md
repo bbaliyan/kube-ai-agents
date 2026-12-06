@@ -13,7 +13,7 @@ Each agent can run a model gateway with a mock model. The mock answers at once a
 | `charts/ai-agent` | The parent. An Argo CD project `ai-agents-stack`, one project for each agent, one Application `substrate` and one Application for each agent. |
 | `charts/substrate-stack` | The shared control plane: the credential policy, the install and the workers. |
 | `charts/substrate-credential-policy` | The namespace policy of the credential provider, built from the list of agents. |
-| `charts/agent` | One agent: the actor, its registration, idle suspend, the webhook shim, the metrics collector and the model gateway. |
+| `charts/agent` | One agent of type `pr-agent` or `opencode`: the actors, their registration, idle suspend, the model gateway, and the webhook shim and metrics collector of pr-agent, or the session gate and mock MCP server of OpenCode. |
 | `charts/substrate-idle-suspend` | A CronJob that suspends idle actors, from Prometheus metrics or from a busy probe that asks the actor. The `agent` chart deploys it for each agent. |
 | `charts/pr-agent-webhook` | The GitLab webhook shim, an Envoy proxy. |
 | `charts/pr-agent-metrics` | An OpenTelemetry collector for the metrics of pr-agent. |
@@ -136,6 +136,83 @@ The handler is `charts/model-gateway/files/scripted_mock.py`. It uses the custom
 
 `charts/mock-mcp` runs the image `mock-mcp`, the MCP reference server `server-everything`, in the namespace of an agent. An agent reaches it at `http://mock-mcp.<namespace>.svc:3001/mcp`. It has test tools such as `echo`, so a scripted mock model can call an MCP tool from end to end. Its NetworkPolicy admits only the egress gateway of Agent Substrate, which carries the calls of the actor.
 
+## OpenCode agents
+
+An agent of type `opencode` runs OpenCode on Agent Substrate, one actor for each user. The user opens `https://<name>.<baseHost>`, logs in with oauth2-proxy, and runs sessions in the OpenCode web UI. A suspended actor wakes when the user loads the page or sends a message.
+
+For each entry of `opencode.users`, the chart renders:
+
+- one actor with its egress policy, through `substrate-actor`. The actor reaches the model gateway, the mock MCP server (with `opencode.mockMcp.enabled`), `opencode.objectStoreUrl` and the connectors of the user, and nothing else;
+- one Traefik route on the host of the user: a ForwardAuth to oauth2-proxy that lets only that user through (`allowed_emails` or `allowed_groups`), then a headers Middleware that replaces `ate-target-actor` with the actor of the user, to the session gate.
+
+For the agent, it renders the session gate, the model gateway, the mock MCP server and idle suspend in busy-probe mode. Only the identity of the session gate goes on the router allow-list, so nothing else reaches an actor.
+
+```yaml
+agents:
+  - name: coder
+    type: opencode
+    model: openai/example-model
+    modelGateway:
+      enabled: true
+      routes:
+        - {name: example-model, provider: openai, url: https://model.example.test/v1}
+    idleSuspend:
+      enabled: true
+      idleMinutes: 15
+    opencode:
+      image: ghcr.io/bbaliyan/kube-ai-agents/opencode-agent@sha256:<digest>
+      baseHost: agents.example.test
+      users:
+        - {name: ann, email: ann@example.test, connectors: [gitlab]}
+      connectors:
+        gitlab:
+          urls: [https://gitlab.example.test]
+          credential: {secretName: "gitlab-{user}", key: token}
+      access:
+        forwardAuthUrl: http://oauth2-proxy.auth.svc:4180/oauth2/auth
+      sessionGate:
+        image: ghcr.io/bbaliyan/kube-ai-agents/session-gate@sha256:<digest>
+```
+
+A connector is a named set of https endpoints with its credential. The egress proxy sends the token of the Secret, so no actor and no snapshot holds it. `{user}` in `secretName` is the name of the user, so a merge request is opened as that user. A connector name is a valid identifier, because OpenCode calls an MCP server by it. A change of a user or a connector is a pull request to the values.
+
+Before you install it:
+
+1. Install oauth2-proxy with your OIDC provider. Set its cookie domain to `.<baseHost>`, so one login covers every user host.
+2. If a user with no session must see the sign-in page, add a Middleware in the namespace of the agent that sends a 401 answer there, and name it in `opencode.access.middlewares`.
+3. Label the namespace of the agent with `ate.dev/api-access=true`. The session gate reads the state of each actor from ate-api-server.
+4. Pin `opencode.image` and `opencode.sessionGate.image` to the digests of the images of this repository.
+5. For each connector with a credential, make its Secret in the namespace of the agent.
+
+The gate reaches every actor that the router serves, and trusts `ate-target-actor`. Any route that reaches the gate can therefore name any actor. If Traefik allows cross-namespace references (`providers.kubernetesCRD.allowCrossNamespace`), a route in another namespace can point at the gate with its own header and skip the login. Keep the option off, and put the sign-in Middleware in the namespace of the agent. If you must turn it on, control who can make an IngressRoute in any namespace.
+
+OpenCode always asks for a password. `opencode.serverPassword` is not a secret: the route and the idle suspend send it, and only the session gate reaches an actor. The UI of OpenCode uses absolute paths, so each user needs a host, not a path.
+
+What it cannot do: a user or a connector cannot be added from the chat, and a suspended agent shows no sleeping page. An actor runs in gVisor with no Docker inside, so a test that needs containers cannot run in a session.
+
+Each user has an actor and a template of its own, because `substrate-actor` registers one template for each actor. Each template has its own golden snapshot.
+
+## Test an OpenCode agent without a model
+
+With `modelGateway.enabled` and the mock on, the gateway of an opencode agent serves the mock `mock` (a fixed text, for a load test) and the scripted mocks `mock-plan` and `mock-build`. Set `opencode.mockMcp.enabled` as well: the scripts call the MCP server `mock` from the `execute` tool of OpenCode. See [Scripted mock models](#scripted-mock-models).
+
+```yaml
+model: openai/mock-plan
+modelGateway:
+  enabled: true
+opencode:
+  mockMcp:
+    enabled: true
+```
+
+1. Open the host of the user, and log in.
+2. Start a session, and send any message. The tool call `execute` runs `tools.mock.echo`, and the answer quotes the mock MCP server.
+3. Pick the model `mock-build`, and send a message with the URL of a repository. The agent calls the MCP server, then clones the repository through the egress proxy.
+4. Leave the tab open. Verify that the actor is suspended after `idleSuspend.idleMinutes`, and stays suspended.
+5. Send a message. Verify that the actor resumes, and that the session is still there.
+
+The mocks do not test the model: not the choice of tools, not a long context and not the speed of a real model.
+
 ## Session gate
 
 The router of Agent Substrate wakes a suspended actor on every request. An open OpenCode tab polls `GET /api/info` every 10 seconds and reconnects its event stream 1 second after it breaks, so it wakes the actor again within seconds of a suspend. `charts/session-gate` fixes this until upstream can tell keepalives from real traffic (agent-substrate/substrate#465).
@@ -144,7 +221,7 @@ The gate sits between the ingress and atenet-router. For each request, it reads 
 
 The gate reads the state from ate-api-server (`GetActor`) and caches a suspended state for `cacheSeconds`. It never caches a running state: a stale "running" would let the reconnect after a suspend through. The gate keeps no session state and does no login. The ingress authenticates the user and sets `ate-target-actor`.
 
-To install it:
+An agent of type `opencode` does steps 2 to 5 for you. To install it by hand:
 
 1. Install the chart in a namespace with the label `ate.dev/api-access=true`. The NetworkPolicy of ate-api-server admits only such namespaces.
 2. Add `spiffe://cluster.local/ns/<namespace>/sa/<name>` to the router's `ingressAllowedSPIFFEIDs`. The gate connects with the pod certificate of its ServiceAccount, and reads the file again on each connection, so a rotated certificate is used.
@@ -249,17 +326,18 @@ The charts need no other change: each agent project names the account for every 
 
 The account can do this:
 
-- In the namespace of the agent: manage the kinds that the charts of an agent make. It cannot read or write a Secret, and it cannot make a Role.
+- In the namespace of the agent: manage the kinds that the charts of an agent make, Traefik routes and Middlewares included. It cannot read or write a Secret, and it cannot make a Role.
 - In the namespace of the control plane: make Roles and bindings, and change only the two of the agent. Their rules can give no more than the account holds. That is: read the namespace and the Service `api`, list Pods, forward a port to a Pod, and manage the two Roles and bindings. It cannot make a Pod or read a Secret there.
 
-Kubernetes lets an account write any Role within its own rights and name anyone in a binding. RBAC also says nothing about what an object holds. Six [ValidatingAdmissionPolicies](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/) limit what the account writes:
+Kubernetes lets an account write any Role within its own rights and name anyone in a binding. RBAC also says nothing about what an object holds. Seven [ValidatingAdmissionPolicies](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/) limit what the account writes:
 
 - Roles: only the two of the agent, with no other rules than reading the Service `api`, listing Pods and forwarding a port.
 - Bindings: only to those two Roles, and only for service accounts of the namespace of the agent.
-- Traefik routes: only `Host` with the host of `webhook.ingressRoute`, on its entry points, to Services of the namespace of the agent. A route has no priority, no Middleware and no TLS setting other than the name of a Secret. An agent without that route can make none.
+- Traefik routes: only `Host` with the host of `webhook.ingressRoute`, or of a user of an opencode agent, on their entry points, to Services of the namespace of the agent. A route has no priority and no TLS setting other than the name of a Secret. The route of the webhook has no Middleware. The route of a user has only the Middlewares of `opencode.access.middlewares` and the two of that user. An agent without these hosts can make no route.
+- Traefik Middlewares: only the two of each user. One is a ForwardAuth to `opencode.access.forwardAuthUrl`. The other sets only `ate-target-actor` and `Authorization`.
 - Services: only `ClusterIP`, with no external IP.
 - ServiceMonitors: only Services of their own namespace, with no credential, proxy or change of the target address.
-- NetworkPolicies: only those of the shim, the metrics collector and the model gateway. Each one selects only the Pods that have its own name, covers only incoming traffic and allows it only from named senders. It does not limit outgoing traffic. The account can still change the senders in them, or delete them.
+- NetworkPolicies: only those of the shim, the metrics collector, the model gateway, the session gate and the mock MCP server. Each one selects only the Pods that have its own name, covers only incoming traffic and allows it only from named senders. It does not limit outgoing traffic. The account can still change the senders in them, or delete them.
 
 **You must also enforce a Pod Security level on the namespace of each agent.** The account makes Deployments and Jobs there. Without this, a Pod can be privileged or mount the disk of its node, and that gives control of the cluster. The Pods of the charts pass the strictest level:
 

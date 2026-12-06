@@ -22,6 +22,7 @@ spec:
         {{- range .Values.agents }}
         {{- $owners = append $owners (printf "system:serviceaccount:%s:%s-registration" .namespace .name) -}}
         {{- if .webhook }}{{- $shims = append $shims (printf "spiffe://cluster.local/ns/%s/sa/%s-webhook" .namespace .name) -}}{{- end }}
+        {{- if .sessionGate }}{{- $shims = append $shims (printf "spiffe://cluster.local/ns/%s/sa/%s-session-gate" .namespace .name) -}}{{- end }}
         {{- end }}
         {{- $install := dict
           "image" (dict "digest" .Values.substrate.installImageDigest)
@@ -45,7 +46,7 @@ spec:
             "storage" "10Gi") -}}
         {{- $consumer := deepCopy .Values.substrate.install.helmValues -}}
         {{- if $shims }}
-        {{- /* The shim identities come first. A consumer allow-list is appended. */ -}}
+        {{- /* The identities of the shims and the session gates come first. A consumer allow-list is appended. */ -}}
         {{- $extra := dig "config" "ingressAllowedSPIFFEIDs" "" $consumer -}}
         {{- $_ := set (get $install "config") "ingressAllowedSPIFFEIDs" (join "," (concat $shims (ternary (list) (list $extra) (eq $extra "")))) -}}
         {{- if hasKey $consumer "config" }}{{- $_ := unset (get $consumer "config") "ingressAllowedSPIFFEIDs" -}}{{- end }}

@@ -106,6 +106,9 @@
           "webhook": {
             "type": "boolean"
           },
+          "sessionGate": {
+            "type": "boolean"
+          },
           "idleSuspend": {
             "type": "boolean"
           }
