@@ -755,6 +755,43 @@ opencode_fails "an opencode agent without users fails" 'agent.opencode.users is 
 opencode_fails "an unknown connector fails" 'which is not in agent.opencode.connectors' --set-json 'agent.opencode.users=[{"name":"ann","email":"a@example.test","connectors":["other"]}]'
 opencode_fails "a connector over http fails the schema" "does not match pattern '\^https://'" --set-json 'agent.opencode.connectors.git.urls=["http://git.example.test"]'
 opencode_fails "two connectors on one host fail" 'One host cannot send two credentials' --set-json 'agent.opencode.connectors.wiki={"urls":["https://git.example.test"]}' --set-json 'agent.opencode.users=[{"name":"ann","email":"a@example.test","connectors":["git","wiki"]}]'
+# The actors of an opencode agent, from the opencode fixture and extra values, as JSON.
+opencode_actors() { # helm arguments
+  helm template coder "$repo/charts/agent" -f "$repo/tests/values/agent/opencode.yaml" "$@" | python3 -c '
+import sys, json, yaml
+for d in yaml.safe_load_all(sys.stdin):
+    if d and d["kind"] == "Application" and d["metadata"]["name"] == "coder-actor":
+        print(json.dumps(d["spec"]["source"]["helm"]["valuesObject"]["actors"]))'
+}
+git_connectors='{"gitapi":{"urls":["https://gitlab.coder.svc"],"credential":{"secretName":"api-{user}","key":"token"}},"gitrepo":{"git":true,"urls":["https://gitlab.coder.svc.cluster.local:8443"],"credential":{"secretName":"git-{user}","key":"basic"}},"plain":{"urls":["https://wiki.example.test"]}}'
+out="$(opencode_actors --set-json "agent.opencode.connectors=$git_connectors" --set-json 'agent.opencode.users=[{"name":"ann","email":"a@example.test","connectors":["gitapi","gitrepo"]},{"name":"bob","email":"b@example.test","connectors":["gitapi","plain"]}]' | python3 -c '
+import sys, json
+ann, bob = json.load(sys.stdin)
+problems = []
+def rule(actor, host):
+    return next(r for r in actor["egress"] if r["hostnames"] == [host])
+api = rule(ann, "gitlab.coder.svc")
+if api["credential"] != {"header": "Authorization", "prefix": "Bearer ", "credentialUri": "ate-secret://k8s.io/default/coder/api-ann/token"}:
+    problems.append("the default rule is not Bearer: %s" % api)
+git = rule(ann, "gitlab.coder.svc.cluster.local")
+if git["ports"] != [8443] or git["credential"] != {"header": "Authorization", "prefix": "Basic ", "credentialUri": "ate-secret://k8s.io/default/coder/git-ann/basic"}:
+    problems.append("the git rule is not Basic with its key and port: %s" % git)
+want = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.https://gitlab.coder.svc.cluster.local:8443/.extraHeader", "GIT_CONFIG_VALUE_0": "Authorization: placeholder"}
+if {k: v for k, v in ann["env"].items() if k.startswith("GIT_CONFIG")} != want:
+    problems.append("the git config of ann is wrong: %s" % ann["env"])
+if any(k.startswith("GIT_CONFIG") for k in bob["env"]):
+    problems.append("a user with no git connector has git config")
+print(chr(10).join(problems))
+sys.exit(1 if problems else 0)')"
+is "a git connector renders a Basic rule and the placeholder git config for its own host and port, an API connector on a second name of the service keeps Bearer, and other users get no git config" "$?" "$out"
+out="$(opencode_actors --set-json 'agent.opencode.connectors.git.git=true' --set-json 'agent.opencode.connectors.git.credential={"secretName":"s","key":"k","prefix":"Token "}' | python3 -c '
+import sys, json
+actor = json.load(sys.stdin)[0]
+rule = next(r for r in actor["egress"] if r["hostnames"] == ["git.example.test"])
+assert rule["credential"]["prefix"] == "Token ", rule
+assert actor["env"]["GIT_CONFIG_KEY_0"] == "http.https://git.example.test/.extraHeader", actor["env"]')"
+is "a prefix that is set wins over the Basic default of a git connector, and a default port gives a URL without a port" "$?" "$out"
+opencode_fails "a git connector with no credential fails" 'has git: true and no credential' --set-json 'agent.opencode.connectors.git.git=true'
 opencode_fails "a user with an email and a group fails" 'oneOf' --set-json 'agent.opencode.users=[{"name":"ann","email":"a@example.test","group":"g"}]'
 opencode_fails "a connector name that is not an identifier fails" 'git-lab' --set-json 'agent.opencode.connectors.git-lab={"urls":["https://x.example.test"]}'
 opencode_fails "an opencode agent without a base host fails" 'agent.opencode.baseHost is required' --set agent.opencode.baseHost=

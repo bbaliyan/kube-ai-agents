@@ -176,6 +176,30 @@ agents:
 
 A connector is a named set of https endpoints with its credential. The egress proxy sends the token of the Secret, so no actor and no snapshot holds it. `{user}` in `secretName` is the name of the user, so a merge request is opened as that user. A connector name is a valid identifier, because OpenCode calls an MCP server by it. A change of a user or a connector is a pull request to the values.
 
+#### Git over https
+
+The egress proxy replaces a header only when the request carries it. An API client sends `Authorization`, but `git` does not send one before the server answers 401. So a connector with `git: true` makes the chart set `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>` in the actor. They give git `http.<url>.extraHeader` with the value `Authorization: placeholder` for the host and port of each URL of the connector. The proxy swaps the placeholder for the credential.
+
+Git needs its own host entry. GitLab and similar servers take `Basic` for git over https and answer 401 to `Bearer`. They take `Bearer` for the API and answer 401 to `Basic`. The proxy sends `prefix` and the secret as one header, so one host can carry only one form, and the chart refuses two credentials on one host. A service that has two names in the cluster can serve both. Use one name for git and another for the API:
+
+```yaml
+connectors:
+  gitlab-git:
+    git: true
+    urls: [https://gitlab.coder.svc.cluster.local]
+    credential: {secretName: "gitlab-git-{user}", key: basic}
+  gitlab-api:
+    urls: [https://gitlab.coder.svc]
+    credential: {secretName: "gitlab-{user}", key: token}
+```
+
+- Each name must resolve from the actor and reach the same service. Make sure the server answers for both names and that its TLS certificate covers both.
+- The egress rule and the git config use the host and the port of the URL, and nothing else. A port other than 443 stays in both.
+- The prefix of a git connector is `Basic ` unless you set `credential.prefix`. Other connectors use `Bearer `.
+- The Secret of a git connector holds the key that `credential.key` names, with `base64(oauth2:<token>)` as its value, with no newline: `printf 'oauth2:%s' "$TOKEN" | base64 -w0`. The proxy sends `Basic ` and that value.
+- A git connector needs a `credential`.
+- Give the git connector to a user together with the API connector: `connectors: [gitlab-git, gitlab-api]`.
+
 Before you install it:
 
 1. Install oauth2-proxy with your OIDC provider. Set its cookie domain to `.<baseHost>`, so one login covers every user host.

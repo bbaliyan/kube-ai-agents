@@ -46,6 +46,7 @@ and the object store, and the connectors of its user. The egress proxy adds ever
 {{- $rules := $base -}}
 {{- $mcp := $baseMcp -}}
 {{- $owner := dict -}}
+{{- $gitScopes := list -}}
 {{- range $user.connectors | default list }}
 {{- $name := . -}}
 {{- $c := get $o.connectors $name -}}
@@ -53,6 +54,7 @@ and the object store, and the connectors of its user. The egress proxy adds ever
 {{- $urls := $c.urls | default list -}}
 {{- if $c.mcp }}{{ $urls = append $urls $c.mcp }}{{ $mcp = append $mcp (dict "name" $name "url" $c.mcp) }}{{ end -}}
 {{- range $urls }}
+{{- $url := . -}}
 {{- $endpoint := include "agent.checkedAddress" (dict "address" . "name" (printf "agent.opencode.connectors.%s" $name)) | fromJson -}}
 {{- $hostPort := printf "%s:%d" $endpoint.host (int $endpoint.port) -}}
 {{- if has $endpoint.host $baseHosts }}{{ fail (printf "agent.opencode.connectors.%s uses the host %q of the model gateway, the mock MCP server or the object store" $name $endpoint.host) }}{{ end -}}
@@ -65,18 +67,32 @@ and the object store, and the connectors of its user. The egress proxy adds ever
 {{- $secret := replace "{user}" $user.name (required (printf "agent.opencode.connectors.%s.credential needs a secretName" $name) .secretName) -}}
 {{- $_ := set $rule "credential" (dict
   "header" (.header | default "Authorization")
-  "prefix" (ternary .prefix "Bearer " (hasKey . "prefix"))
+  "prefix" (ternary .prefix (ternary "Basic " "Bearer " (default false $c.git)) (hasKey . "prefix"))
   "credentialUri" (printf "ate-secret://k8s.io/default/%s/%s/%s" $ns $secret (required (printf "agent.opencode.connectors.%s.credential needs a key" $name) .key))) -}}
 {{- end -}}
 {{- $rules = append $rules $rule -}}
+{{- /* A git URL is matched by scheme, host and port, so the config takes them from the URL as the egress rule does. */ -}}
+{{- if and $c.git (not $c.credential) }}{{ fail (printf "agent.opencode.connectors.%s has git: true and no credential, so git would send the placeholder header to the server" $name) }}{{ end -}}
+{{- if and $c.git (has $url ($c.urls | default list)) }}
+{{- $scope := printf "%s://%s" $endpoint.protocol $endpoint.host -}}
+{{- if ne (int $endpoint.port) 443 }}{{ $scope = printf "%s:%d" $scope (int $endpoint.port) }}{{ end -}}
+{{- $gitScopes = append $gitScopes $scope -}}
 {{- end -}}
 {{- end -}}
+{{- end -}}
+{{- end -}}
+{{- /* The egress proxy replaces a header only when the request carries it, and git sends no Authorization header on its own. */ -}}
+{{- $gitEnv := dict -}}
+{{- if $gitScopes }}{{ $_ := set $gitEnv "GIT_CONFIG_COUNT" (len $gitScopes | toString) }}{{ end -}}
+{{- range $i, $scope := $gitScopes }}
+{{- $_ := set $gitEnv (printf "GIT_CONFIG_KEY_%d" $i) (printf "http.%s/.extraHeader" $scope) -}}
+{{- $_ := set $gitEnv (printf "GIT_CONFIG_VALUE_%d" $i) "Authorization: placeholder" -}}
 {{- end -}}
 {{- $actors = append $actors (dict
   "name" $user.name
   "atespace" $p.atespace
   "image" $o.image
-  "env" (merge (dict "OPENCODE_MCP_SERVERS" (toJson $mcp)) $env)
+  "env" (merge (dict "OPENCODE_MCP_SERVERS" (toJson $mcp)) $gitEnv $env)
   "resources" (dict "cpuMillicores" $p.cpuMillicores "memoryBytes" $p.memoryBytes)
   "wakeupProbe" (dict "path" "/" "port" 80)
   "warm" false
