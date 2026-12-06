@@ -513,6 +513,11 @@ grep -q 'model: "scripted-mock/mock-analysis"' <<<"$out" && grep -q 'custom_hand
 is "scripted mocks are models of the custom provider, with the handler and the scripts beside the config" "$?" "$out"
 ! grep -q 'custom_provider_map' <<<"$(gateway)"
 is "without scripted mocks the gateway loads no handler" "$?"
+out="$(gateway --set mock.agentType=opencode --set-json 'scriptedMocks={"mock-build":{"steps":[{"say":"mine"}]}}')"
+grep -q 'model: "scripted-mock/mock-plan"' <<<"$out" && grep -q 'model: "scripted-mock/mock-build"' <<<"$out" \
+  && grep -q 'mock_response: "This is the fixed answer of the mock model' <<<"$out" && grep -q 'tools.mock.echo' <<<"$out" \
+  && grep '^  scripts.json: ' <<<"$out" | grep -q 'mine'
+is "the opencode mock answers a fixed text and brings the scripts of the two profiles, which the values override" "$?" "$out"
 out="$(gateway --set-json 'scriptedMocks={"mock":{"steps":[{"say":"x"}]}}' 2>&1)"
 [ $? -ne 0 ] && grep -q 'the scripted mock "mock" has the name of another model' <<<"$out"
 is "a scripted mock with the name of the mock fails" "$?" "$out"

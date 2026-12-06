@@ -1,6 +1,6 @@
 # The workspace image of an OpenCode session: OpenCode and the tools that the
 # agent runs. The entrypoint writes the OpenCode config from the environment and
-# starts the server with its web UI on port 4096.
+# starts the server with its web UI on port 4096, or on OPENCODE_PORT.
 #
 # It builds on the upstream OpenCode image, which is Alpine with a musl build of
 # OpenCode. kubectl and glab come from their upstream images as static binaries.

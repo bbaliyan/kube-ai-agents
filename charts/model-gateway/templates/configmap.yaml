@@ -6,12 +6,15 @@
 {{- if not (has .provider (list "ollama" "openai")) }}{{ fail (printf "the route %q needs a provider: ollama or openai. Got %q" .name .provider) }}{{ end -}}
 {{- if not (regexMatch "^https?://" (required (printf "the route %q needs a url" .name) .url)) }}{{ fail (printf "the url of the route %q must start with http:// or https://" .name) }}{{ end -}}
 {{- end -}}
+{{- /* With the mock on, the scripted mocks of the agent type come too. The keys of a script of the values with the same name win. */ -}}
+{{- $scripts := deepCopy .Values.scriptedMocks -}}
+{{- if .Values.mock.enabled }}{{ $scripts = mergeOverwrite (.Files.Get (printf "files/scripts/%s.yaml" .Values.mock.agentType) | fromYaml) $scripts }}{{ end -}}
 {{- if and .Values.mock.enabled (has .Values.mock.name $names) }}{{ fail (printf "routes repeats the mock model %q" .Values.mock.name) }}{{ end -}}
-{{- range $name, $script := .Values.scriptedMocks }}
+{{- range $name, $script := $scripts }}
 {{- if or (has $name $names) (and $.Values.mock.enabled (eq $name $.Values.mock.name)) }}{{ fail (printf "the scripted mock %q has the name of another model" $name) }}{{ end -}}
 {{- if not $script.steps }}{{ fail (printf "the scripted mock %q needs steps" $name) }}{{ end -}}
 {{- end -}}
-{{- if not (or $names .Values.mock.enabled .Values.scriptedMocks) }}{{ fail "the gateway has no model: set routes, mock.enabled or scriptedMocks" }}{{ end -}}
+{{- if not (or $names .Values.mock.enabled $scripts) }}{{ fail "the gateway has no model: set routes, mock.enabled or scriptedMocks" }}{{ end -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -39,7 +42,7 @@ data:
           api_key: none
           mock_response: {{ required (printf "no mock answer for the agent type %q" .Values.mock.agentType) (.Files.Get (printf "files/mock/%s.yaml" .Values.mock.agentType)) | toJson }}
     {{- end }}
-    {{- range $name, $_ := .Values.scriptedMocks }}
+    {{- range $name, $_ := $scripts }}
       - model_name: {{ $name | quote }}
         litellm_params:
           model: {{ printf "scripted-mock/%s" $name | quote }}
@@ -49,14 +52,14 @@ data:
       num_retries: 0
     litellm_settings:
       num_retries: 0
-      {{- if .Values.scriptedMocks }}
+      {{- if $scripts }}
       # The handler is files/scripted_mock.py, mounted beside this file. It reads scripts.json.
       custom_provider_map:
         - {provider: scripted-mock, custom_handler: scripted_mock.handler}
       {{- end }}
-{{- if .Values.scriptedMocks }}
+{{- if $scripts }}
   scripted_mock.py: {{ .Files.Get "files/scripted_mock.py" | quote }}
-  scripts.json: {{ toJson .Values.scriptedMocks | quote }}
+  scripts.json: {{ toJson $scripts | quote }}
 {{- end }}
 {{- if .Values.trustedCaPem }}
   trusted-ca.pem: {{ .Values.trustedCaPem | quote }}

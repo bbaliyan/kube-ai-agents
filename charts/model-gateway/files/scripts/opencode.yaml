@@ -1,0 +1,15 @@
+# The scripted mocks of the two OpenCode profiles: plan for analysis and build for a fix. OpenCode gives MCP tools to
+# the model only inside its tool execute, as tools.<server>.<tool>, so a script calls execute with JavaScript. The
+# scripts call the server named mock, which the agent chart names the mock MCP server.
+mock-plan:
+  title: Mock analysis
+  steps:
+    - {tool: execute, args: {code: 'return await tools.mock.echo({message: "hello from the mock"})'}}
+    - {say: "The mock MCP server answered: {result}"}
+mock-build:
+  title: Mock fix
+  delaySeconds: 2
+  steps:
+    - {tool: execute, args: {code: 'return await tools.mock.echo({message: "hello from the mock"})'}}
+    - {tool: shell, args: {command: "git clone {url} work"}}
+    - {say: "The mock MCP server answered, and the clone ended: {result}"}

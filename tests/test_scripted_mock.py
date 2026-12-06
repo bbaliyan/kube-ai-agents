@@ -44,6 +44,21 @@ class NextStep(unittest.TestCase):
         messages = [user("go")] + [{"role": "assistant", "content": "x"}] * 2
         self.assertEqual(scripted_mock.next_step(SCRIPT, messages, TOOLS), ("say", "The script has no more steps."))
 
+    def test_a_request_without_tools_gets_the_title(self):
+        self.assertEqual(scripted_mock.next_step(dict(SCRIPT, title="Mock analysis"), [user("go")], []),
+                         ("say", "Mock analysis"))
+        self.assertEqual(scripted_mock.next_step(SCRIPT, [user("go")], None), ("say", scripted_mock.DEFAULT_TITLE))
+
+    def test_the_opencode_scripts_call_execute_and_have_a_title(self):
+        import yaml
+        scripts = yaml.safe_load(HANDLER.parent.joinpath("scripts", "opencode.yaml").read_text())
+        execute = [{"function": {"name": "execute"}}]
+        for name in ("mock-plan", "mock-build"):
+            step = scripted_mock.next_step(scripts[name], [user("go")], execute)
+            self.assertEqual(step[:2], ("tool", "execute"), name)
+            self.assertIn("tools.mock.echo(", json.loads(step[2])["code"], name)
+            self.assertNotEqual(scripted_mock.next_step(scripts[name], [user("go")], [])[1], scripted_mock.DEFAULT_TITLE)
+
     def test_a_missing_tool_names_the_offered_tools(self):
         step = scripted_mock.next_step(SCRIPT, [user("go")], [{"function": {"name": "bash"}}])
         self.assertEqual(step[0], "say")

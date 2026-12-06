@@ -121,6 +121,14 @@ scriptedMocks:
 - In every string of a step, the tool arguments included, `{url}` is the first http or https URL of the last user message. It takes no shell characters, so a user message cannot add a command to a step. `{result}` is the result of the last tool call, cut to 2000 characters. It is not cleaned, so do not put it into a shell command.
 - A script name has only letters, digits, `.`, `_` and `-`.
 - `delaySeconds` waits before each answer, so a test can send a message or stop a turn while it runs.
+- A request that offers no tool gets the text of `title`, or `Scripted mock`. OpenCode sends such a request to name a new session.
+
+With `mock.enabled`, the gateway also serves the scripted mocks of the agent type, from `charts/model-gateway/files/scripts/<agentType>.yaml`. The keys of a script in `scriptedMocks` with the same name win. For `opencode` there are two, one for each profile:
+
+- `mock-plan` calls `execute` with `return await tools.mock.echo({message: "hello from the mock"})`, then says the answer of the MCP server.
+- `mock-build` does the same, then clones the URL of the message with `git`, waiting 2 seconds before each answer.
+
+OpenCode gives MCP tools to the model only inside its tool `execute`, as `tools.<server>.<tool>`, so the scripts call the MCP server named `mock`. For `opencode`, the mock model `mock` answers a fixed text, for a load test.
 
 The handler is `charts/model-gateway/files/scripted_mock.py`. It uses the custom provider of LiteLLM, so it runs in the gateway and needs no service of its own. It answers calls with and without streaming. Like the mock, it does not test the model: not the choice of tools, not long contexts and not the speed of a real model.
 
@@ -503,7 +511,7 @@ Each directory of `images/` is one image. CI builds each image on x86_64 and on 
 
 | Image | What it is |
 |---|---|
-| `opencode-agent` | The workspace of an OpenCode session: OpenCode, `git`, `rg`, `jq`, `pdftotext`, `glab` and `kubectl`. It runs as user 10001 and serves the OpenCode web UI and API on port 4096. |
+| `opencode-agent` | The workspace of an OpenCode session: OpenCode, `git`, `rg`, `jq`, `pdftotext`, `glab` and `kubectl`. It runs as user 10001 and serves the OpenCode web UI and API on port 4096, or on `OPENCODE_PORT`. |
 | `mock-mcp` | The MCP reference server `server-everything`, for tests. It serves Streamable HTTP on port 3001, at the path `/mcp`. |
 | `session-gate` | The session gate (see [Session gate](#session-gate)). It serves HTTP on port 8080. The build runs its unit tests. |
 
@@ -513,9 +521,11 @@ The entrypoint of `opencode-agent` writes the OpenCode config from these variabl
 |---|---|
 | `OPENCODE_GATEWAY_URL` | Required. The base URL of the OpenAI-compatible model gateway, with `/v1`. |
 | `OPENCODE_MODEL` | Required. The model name that the gateway serves. The model of OpenCode is `gateway/<name>`. |
+| `OPENCODE_MODELS` | Optional. A JSON list of more model names that the gateway serves. The user can pick them in the UI. |
 | `OPENCODE_MCP_SERVERS` | Optional. A JSON list of remote MCP servers: `[{"name": "...", "url": "...", "headers": {...}}]`. |
 | `OPENCODE_SERVER_PASSWORD` | Required. The password of the server. The user name is `opencode`. |
 | `OPENCODE_GATEWAY_API_KEY` | Optional. The key of the gateway, if no egress proxy adds it. |
+| `OPENCODE_PORT` | Optional. The port of the server. The default is 4096. The router of Agent Substrate sends to port 80 of an actor, so an actor sets 80. |
 
 To build an image and run its smoke test, run `make test-image-<name>` on a host with Docker. `make test-images` does it for each image.
 
