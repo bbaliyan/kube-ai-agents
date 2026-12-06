@@ -179,10 +179,12 @@ A connector is a named set of https endpoints with its credential. The egress pr
 Before you install it:
 
 1. Install oauth2-proxy with your OIDC provider. Set its cookie domain to `.<baseHost>`, so one login covers every user host.
-2. If a user with no session must see the sign-in page, add a Middleware that sends a 401 answer there, and name it in `opencode.access.middlewares`.
+2. If a user with no session must see the sign-in page, add a Middleware in the namespace of the agent that sends a 401 answer there, and name it in `opencode.access.middlewares`.
 3. Label the namespace of the agent with `ate.dev/api-access=true`. The session gate reads the state of each actor from ate-api-server.
 4. Pin `opencode.image` and `opencode.sessionGate.image` to the digests of the images of this repository.
 5. For each connector with a credential, make its Secret in the namespace of the agent.
+
+The gate reaches every actor that the router serves, and trusts `ate-target-actor`. Any route that reaches the gate can therefore name any actor. If Traefik allows cross-namespace references (`providers.kubernetesCRD.allowCrossNamespace`), a route in another namespace can point at the gate with its own header and skip the login. Keep the option off, and put the sign-in Middleware in the namespace of the agent. If you must turn it on, control who can make an IngressRoute in any namespace.
 
 OpenCode always asks for a password. `opencode.serverPassword` is not a secret: the route and the idle suspend send it, and only the session gate reaches an actor. The UI of OpenCode uses absolute paths, so each user needs a host, not a path.
 

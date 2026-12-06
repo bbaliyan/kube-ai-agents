@@ -192,7 +192,8 @@ agent:
       # session to the sign-in page.
       middlewares: []
       entryPoints: [websecure]
-      # The Secret of the TLS certificate of the user hosts, in `namespace`. Empty uses the default of Traefik.
+      # The Secret of the TLS certificate of the user hosts, in `namespace`. Each route serves TLS; empty uses the default
+      # certificate of Traefik.
       tlsSecretName: ""
       # The ingress pods that may reach the session gate.
       ingressFrom:

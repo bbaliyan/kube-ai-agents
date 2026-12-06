@@ -83,5 +83,5 @@ agents:
       access:
         forwardAuthUrl: http://oauth2-proxy.auth.svc:4180/oauth2/auth
         # Sends a user with no session to the sign-in page of oauth2-proxy.
-        middlewares: [{name: oauth2-sign-in, namespace: auth}]
+        middlewares: [{name: oauth2-sign-in}]
         tlsSecretName: agents-tls

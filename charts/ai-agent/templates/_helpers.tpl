@@ -3,6 +3,7 @@
 {{- $names := list -}}
 {{- $namespaces := list -}}
 {{- $actors := list -}}
+{{- $hosts := list -}}
 {{- $resolved := list -}}
 {{- $applications := list "substrate" "substrate-credential-policy" "substrate-install" "substrate-workers" -}}
 {{- range .Values.agents -}}
@@ -14,7 +15,15 @@
 {{- if has $agent.namespace $namespaces }}{{ fail (printf "two agents use the namespace %q. Each agent needs its own namespace" $agent.namespace) }}{{ end -}}
 {{- /* An opencode agent has one actor for each user. */ -}}
 {{- $own := list (default "pr-agent" $agent.actorName) -}}
-{{- if eq $agent.type "opencode" }}{{ $own = list }}{{ range dig "opencode" "users" list $agent }}{{ $own = append $own .name }}{{ end }}{{ end -}}
+{{- if eq $agent.type "opencode" }}
+{{- $own = list -}}
+{{- range dig "opencode" "users" list $agent }}
+{{- $own = append $own .name -}}
+{{- $host := printf "%s.%s" .name (dig "opencode" "baseHost" "" $agent) -}}
+{{- if has $host $hosts }}{{ fail (printf "two agents route the host %q. Each user host must be unique" $host) }}{{ end -}}
+{{- $hosts = append $hosts $host -}}
+{{- end -}}
+{{- end -}}
 {{- range $own }}
 {{- $actor := printf "%s/%s" $agent.atespace . -}}
 {{- if has $actor $actors }}{{ fail (printf "two agents use the actor %q. An actor name must be unique in its atespace" $actor) }}{{ end -}}

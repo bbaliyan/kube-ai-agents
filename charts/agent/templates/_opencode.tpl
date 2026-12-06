@@ -54,7 +54,6 @@ and the object store, and the connectors of its user. The egress proxy adds ever
 {{- if $c.mcp }}{{ $urls = append $urls $c.mcp }}{{ $mcp = append $mcp (dict "name" $name "url" $c.mcp) }}{{ end -}}
 {{- range $urls }}
 {{- $endpoint := include "agent.checkedAddress" (dict "address" . "name" (printf "agent.opencode.connectors.%s" $name)) | fromJson -}}
-{{- if ne $endpoint.protocol "https" }}{{ fail (printf "agent.opencode.connectors.%s must use https, so the egress gateway logs each request and adds the credential. Got %q" $name .) }}{{ end -}}
 {{- $hostPort := printf "%s:%d" $endpoint.host (int $endpoint.port) -}}
 {{- if has $endpoint.host $baseHosts }}{{ fail (printf "agent.opencode.connectors.%s uses the host %q of the model gateway, the mock MCP server or the object store" $name $endpoint.host) }}{{ end -}}
 {{- $other := get $owner $hostPort -}}

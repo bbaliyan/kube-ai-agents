@@ -382,8 +382,9 @@ shapes = [v["expression"] for v in policies.get(f"{name}-deployer-middlewares", 
 for m in middlewares:
     spec = m["spec"]
     ok = json.dumps(m["metadata"]["name"]) in shapes[0] and len(spec) == 1
-    ok = ok and (("forwardAuth" in spec and list(spec["forwardAuth"]) == ["address"] and f"startsWith('{spec['forwardAuth']['address'].split('?')[0]}?')" in shapes[0])
-                 or ("headers" in spec and list(spec["headers"]) == ["customRequestHeaders"] and set(spec["headers"]["customRequestHeaders"]) <= {"ate-target-actor", "Authorization"}))
+    ok = ok and (("forwardAuth" in spec and list(spec["forwardAuth"]) == ["address"] and json.dumps(spec["forwardAuth"]["address"]) in shapes[0])
+                 or ("headers" in spec and list(spec["headers"]) == ["customRequestHeaders"] and set(spec["headers"]["customRequestHeaders"]) <= {"ate-target-actor", "Authorization"}
+                     and json.dumps(spec["headers"]["customRequestHeaders"].get("ate-target-actor")) in shapes[0]))
     if not ok:
         problems.append(f"the middleware policy refuses the Middleware {m['metadata']['name']}")
 if kind == "opencode" and len(middlewares) < 2:
@@ -752,14 +753,17 @@ is "the smallest opencode values render" "$?"
 opencode_fails "an opencode agent without the model gateway fails" 'needs agent.modelGateway.enabled' --set agent.modelGateway.enabled=false
 opencode_fails "an opencode agent without users fails" 'agent.opencode.users is empty' --set-json 'agent.opencode.users=[]'
 opencode_fails "an unknown connector fails" 'which is not in agent.opencode.connectors' --set-json 'agent.opencode.users=[{"name":"ann","email":"a@example.test","connectors":["other"]}]'
-opencode_fails "a connector over http fails" 'https' --set-json 'agent.opencode.connectors.git.urls=["http://git.example.test"]'
+opencode_fails "a connector over http fails the schema" "does not match pattern '\^https://'" --set-json 'agent.opencode.connectors.git.urls=["http://git.example.test"]'
 opencode_fails "two connectors on one host fail" 'One host cannot send two credentials' --set-json 'agent.opencode.connectors.wiki={"urls":["https://git.example.test"]}' --set-json 'agent.opencode.users=[{"name":"ann","email":"a@example.test","connectors":["git","wiki"]}]'
 opencode_fails "a user with an email and a group fails" 'oneOf' --set-json 'agent.opencode.users=[{"name":"ann","email":"a@example.test","group":"g"}]'
 opencode_fails "a connector name that is not an identifier fails" 'git-lab' --set-json 'agent.opencode.connectors.git-lab={"urls":["https://x.example.test"]}'
 opencode_fails "an opencode agent without a base host fails" 'agent.opencode.baseHost is required' --set agent.opencode.baseHost=
+refuse "two opencode agents with one user host fail" 'two agents route the host' "agents:
+  - {name: a, type: opencode, opencode: {baseHost: h.example.test, users: [{name: ann, email: a@example.test}]}}
+  - {name: b, type: opencode, opencode: {baseHost: h.example.test, users: [{name: ann, email: a@example.test}]}}"
 refuse "two opencode agents with one user in one atespace fail" 'two agents use the actor' "agents:
-  - {name: a, type: opencode, atespace: s, opencode: {users: [{name: ann, email: a@example.test}]}}
-  - {name: b, type: opencode, atespace: s, opencode: {users: [{name: ann, email: a@example.test}]}}"
+  - {name: a, type: opencode, atespace: s, opencode: {baseHost: a.example.test, users: [{name: ann, email: a@example.test}]}}
+  - {name: b, type: opencode, atespace: s, opencode: {baseHost: b.example.test, users: [{name: ann, email: a@example.test}]}}"
 
 
 # ---- the webhook and the registration -------------------------------------------------------
