@@ -1,0 +1,21 @@
+# The smallest set of values that renders an opencode agent.
+substrate:
+  revision: 34a66cbd02d42616c9deb3abdfebffe6d35ff82e
+project: ai-agent-coder
+agent:
+  name: coder
+  type: opencode
+  atespace: coder
+  namespace: coder
+  model: openai/mock-plan
+  modelGateway:
+    enabled: true
+  opencode:
+    baseHost: agents.example.test
+    users:
+      - {name: ann, email: ann@example.test, connectors: [git]}
+    connectors:
+      git:
+        urls: [https://git.example.test]
+    access:
+      forwardAuthUrl: http://oauth2-proxy.auth.svc:4180/oauth2/auth

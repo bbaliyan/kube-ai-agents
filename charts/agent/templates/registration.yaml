@@ -19,10 +19,16 @@ kind: Application
           "serviceAccount" (dict "name" (printf "%s-registration" $a.name))
           "image" (dict "digest" $a.registration.digest)
           "nodeSelector" .Values.substrate.nodeSelector -}}
+        {{- $bindings := list -}}
         {{- if $a.idleSuspend.enabled -}}
         {{- /* The idle suspend CronJob runs as <name>-idle-suspend, the service account that its Application sets. */ -}}
-        {{- $_ := set $registration "accessBindings" (list (dict "atespace" $a.atespace "role" "editor" "members" (list (printf "user:system:serviceaccount:%s:%s-idle-suspend" $a.namespace $a.name)))) -}}
+        {{- $bindings = append $bindings (dict "atespace" $a.atespace "role" "editor" "members" (list (printf "user:system:serviceaccount:%s:%s-idle-suspend" $a.namespace $a.name))) -}}
         {{- end }}
+        {{- if eq $a.type "opencode" -}}
+        {{- /* The session gate reads the state of each actor. */ -}}
+        {{- $bindings = append $bindings (dict "atespace" $a.atespace "role" "viewer" "members" (list (printf "user:system:serviceaccount:%s:%s-session-gate" $a.namespace $a.name))) -}}
+        {{- end }}
+        {{- if $bindings }}{{ $_ := set $registration "accessBindings" $bindings }}{{ end -}}
         {{- if $a.registration.unregister -}}
         {{- /* Sent only when on: a revision of the registration chart from before the value has a strict schema. */ -}}
         {{- $_ := set $registration "unregister" (dict "enabled" true) -}}

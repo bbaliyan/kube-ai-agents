@@ -19,7 +19,8 @@ substrate:
 agent:
   # The name of the agent. It is the name of its Applications and of its service accounts. The parent sets it.
   name: ""
-  # The only type today.
+  # pr-agent, a reviewer of GitLab merge requests, or opencode, one OpenCode actor for each user. Most values below are
+  # for pr-agent. opencode reads `opencode`, the model values, cpuMillicores, memoryBytes, registration and idleSuspend.
   type: pr-agent
   # The atespace and the namespace of the actor. The parent defaults both to the name of the agent.
   # The namespace holds the Secrets of the actor: gitlab-pr-agent (keys token and WEBHOOK_SECRET) and the key
@@ -151,9 +152,61 @@ agent:
     helmValues: {}
   # Suspends the actor after it has been idle. The registration Job grants the CronJob the editor role in the
   # atespace. It reads Prometheus, which must scrape the control plane (the substrate stack makes the PodMonitors).
+  # For opencode it uses the busy probe through the session gate instead, and needs no prometheusUrl.
   idleSuspend:
     enabled: false
     prometheusUrl: ""
     idleMinutes: 10
     schedule: "*/1 * * * *"
     helmValues: {}
+  # The type opencode. See the README, "OpenCode agents". It needs modelGateway.enabled.
+  opencode:
+    # The opencode-agent image of this repository. Pin the digest. The all-zero digest never pulls.
+    image: ghcr.io/bbaliyan/kube-ai-agents/opencode-agent@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    # The first label of a user host. A user opens the agent at https://<name>.<baseHost>.
+    baseHost: ""
+    # One entry for each user. Each gets one actor, its egress policy and a route:
+    #   name        A DNS label: the name of the actor and the first label of the host.
+    #   email       The email of the user at the OIDC provider. Or, instead:
+    #   group       A group at the OIDC provider. Its members may open the agent.
+    #   connectors  Names of entries of `connectors` that the actor may reach.
+    users: []
+    # Named sets of https endpoints that a user can have, with their credential. Each key is the name of a connector:
+    # letters, digits and _, because OpenCode calls an MCP server by this name. Each value:
+    #   urls        https addresses. The egress policy allows their host and port.
+    #   credential  Optional. {secretName, key, header, prefix}: a Secret in `namespace`. The egress proxy sends it in
+    #               `header` (default Authorization) after `prefix` (default "Bearer "). {user} in secretName is the
+    #               name of the user, for a token of each user. The actor never holds it.
+    #   mcp         Optional. The https address of an MCP server of the connector. The egress policy allows it too.
+    connectors: {}
+    # Optional. The base URL of an object store that every actor may reach, with no credential.
+    objectStoreUrl: ""
+    # OpenCode always asks for a password, and makes a random one when none is set. This value is not a secret: only
+    # the session gate reaches an actor, and the route of a user sends it. Change it only to rotate it.
+    serverPassword: internal-hop-from-the-session-gate
+    # The route of each user: a ForwardAuth to oauth2-proxy, then the session gate.
+    access:
+      # The /oauth2/auth address of oauth2-proxy, for example http://oauth2-proxy.auth.svc:4180/oauth2/auth.
+      forwardAuthUrl: ""
+      # Middlewares that run before the ForwardAuth, as {name, namespace}, such as one that sends a user with no
+      # session to the sign-in page.
+      middlewares: []
+      entryPoints: [websecure]
+      # The Secret of the TLS certificate of the user hosts, in `namespace`. Empty uses the default of Traefik.
+      tlsSecretName: ""
+      # The ingress pods that may reach the session gate.
+      ingressFrom:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+    # The session gate (charts/session-gate). helmValues overrides the values of that chart, for example replicas.
+    sessionGate:
+      image: ghcr.io/bbaliyan/kube-ai-agents/session-gate@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      helmValues: {}
+    # The mock MCP server (charts/mock-mcp), for tests. Each actor reaches it as the MCP server `mock`.
+    mockMcp:
+      enabled: false
+      helmValues: {}

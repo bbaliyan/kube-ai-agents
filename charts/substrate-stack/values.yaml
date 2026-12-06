@@ -31,5 +31,6 @@ substrate:
     memory: 4Gi
     helmValues: {}
 
-# One entry for each agent: name, namespace, atespace and webhook (true when the agent has a webhook shim).
+# One entry for each agent: name, namespace, atespace, webhook (true when the agent has a webhook shim) and sessionGate
+# (true when the agent has a session gate).
 agents: []

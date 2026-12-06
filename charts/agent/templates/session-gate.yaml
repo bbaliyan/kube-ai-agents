@@ -1,0 +1,55 @@
+{{- $a := .Values.agent }}
+{{- if eq $a.type "opencode" }}
+{{- $o := $a.opencode }}
+{{- $gate := printf "%s-session-gate" $a.name }}
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+# The router allow-list of the install names the service account <name>-session-gate.
+{{- include "agent.application" (dict "suffix" "session-gate" "wave" 0 "root" $) | nindent 0 }}
+  source:
+    repoURL: {{ .Values.self.repoURL | quote }}
+    targetRevision: {{ .Values.self.revision | quote }}
+    path: charts/session-gate
+    helm:
+      releaseName: {{ $gate }}
+      valuesObject:
+        {{- $s := .Values.substrate.namespace -}}
+        {{- $baseHost := required "agent.opencode.baseHost is required, the host under which each user gets <name>.<baseHost>" $o.baseHost -}}
+        {{- $users := list -}}
+        {{- range $o.users }}
+        {{- $user := dict "name" .name "host" (printf "%s.%s" .name $baseHost) "actor" (printf "%s/%s" $a.atespace .name) -}}
+        {{- if .email }}{{ $_ := set $user "email" .email }}{{ end -}}
+        {{- if .group }}{{ $_ := set $user "group" .group }}{{ end -}}
+        {{- $users = append $users $user -}}
+        {{- end -}}
+        {{- /* The idle suspend probes the actors through the gate. */ -}}
+        {{- $from := $o.access.ingressFrom -}}
+        {{- if $a.idleSuspend.enabled }}{{ $from = append $from (dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/instance" (printf "%s-idle-suspend" $a.name)))) }}{{ end -}}
+        {{- $given := dict
+          "name" $gate
+          "image" $o.sessionGate.image
+          "router" (printf "atenet-router.%s.svc:443" $s)
+          "api" (printf "api.%s.svc:443" $s)
+          "allowFrom" $from
+          "nodeSelector" .Values.substrate.nodeSelector
+          "routes" (dict
+            "forwardAuthUrl" (required "agent.opencode.access.forwardAuthUrl is required, the /oauth2/auth address of oauth2-proxy" $o.access.forwardAuthUrl)
+            "middlewares" $o.access.middlewares
+            "entryPoints" $o.access.entryPoints
+            "tlsSecretName" $o.access.tlsSecretName
+            "headers" (dict "Authorization" (printf "Basic %s" (printf "opencode:%s" $o.serverPassword | b64enc)))
+            "users" $users) -}}
+        {{- mergeOverwrite (deepCopy $o.sessionGate.helmValues) $given | toYaml | nindent 8 }}
+  destination:
+    {{- include "agent.destination" $a | nindent 4 }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    # The Traefik CRDs come from the platform, which may still be starting.
+    retry:
+      limit: 10
+      backoff:
+        duration: 1m
+        maxDuration: 10m
+{{- end }}

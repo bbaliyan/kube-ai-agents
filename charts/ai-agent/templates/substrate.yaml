@@ -27,6 +27,7 @@ spec:
             namespace: {{ .namespace }}
             atespace: {{ .atespace }}
             webhook: {{ not (empty .webhook) }}
+            sessionGate: {{ eq .type "opencode" }}
             idleSuspend: {{ dig "idleSuspend" "enabled" false . }}
           {{- end }}
   destination:

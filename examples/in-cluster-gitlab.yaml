@@ -41,3 +41,23 @@ agents:
     idleSuspend:
       enabled: true
       prometheusUrl: http://prometheus.example.test:9090
+  # OpenCode for two users, with the mock model and the mock MCP server only, so it needs no model server. Each user
+  # opens https://<name>.agents.example.test after the login of oauth2-proxy. Pin the images in opencode.image and
+  # opencode.sessionGate.image.
+  - name: coder
+    type: opencode
+    model: openai/mock-plan
+    modelGateway:
+      enabled: true
+    idleSuspend:
+      enabled: true
+      idleMinutes: 15
+    opencode:
+      baseHost: agents.example.test
+      users:
+        - {name: ann, email: ann@example.test}
+        - {name: bob, email: bob@example.test}
+      access:
+        forwardAuthUrl: http://oauth2-proxy.auth.svc:4180/oauth2/auth
+      mockMcp:
+        enabled: true

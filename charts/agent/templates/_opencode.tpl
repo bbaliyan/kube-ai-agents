@@ -1,0 +1,88 @@
+{{- /*
+The actors of an opencode agent, one for each user, as JSON. Each actor reaches the model gateway, the mock MCP server
+and the object store, and the connectors of its user. The egress proxy adds every credential, so no actor holds one.
+*/ -}}
+{{- define "agent.opencodeActors" -}}
+{{- $p := .Values.agent -}}
+{{- $o := $p.opencode -}}
+{{- $ns := required "agent.namespace is required" $p.namespace -}}
+{{- $_ := required "agent.atespace is required" $p.atespace -}}
+{{- if not $p.modelGateway.enabled }}{{ fail "agent.type opencode needs agent.modelGateway.enabled: OpenCode calls its models through the gateway" }}{{ end -}}
+{{- if not $o.users }}{{ fail "agent.opencode.users is empty: an opencode agent needs at least one user" }}{{ end -}}
+{{- $gateway := include "agent.gatewayModel" . | fromYaml -}}
+{{- $address := include "agent.endpoint" $gateway.modelEndpoint | fromJson -}}
+{{- $key := $gateway.modelApiKeySecret -}}
+{{- $base := list (dict "protocol" "http" "hostnames" (list $address.host) "ports" (list $address.port)
+  "credential" (dict "header" "Authorization" "prefix" "Bearer " "credentialUri" (printf "ate-secret://k8s.io/default/%s/%s/%s" $ns $key.name $key.key))) -}}
+{{- $baseHosts := list $address.host -}}
+{{- $baseMcp := list -}}
+{{- if $o.mockMcp.enabled }}
+{{- $mock := printf "mock-mcp.%s.svc.cluster.local" $ns -}}
+{{- $base = append $base (dict "protocol" "http" "hostnames" (list $mock) "ports" (list 3001)) -}}
+{{- $baseHosts = append $baseHosts $mock -}}
+{{- $baseMcp = append $baseMcp (dict "name" "mock" "url" (printf "http://%s:3001/mcp" $mock)) -}}
+{{- end -}}
+{{- if $o.objectStoreUrl }}
+{{- $store := include "agent.checkedAddress" (dict "address" $o.objectStoreUrl "name" "agent.opencode.objectStoreUrl") | fromJson -}}
+{{- $base = append $base (dict "protocol" $store.protocol "hostnames" (list $store.host) "ports" (list $store.port)) -}}
+{{- $baseHosts = append $baseHosts $store.host -}}
+{{- end -}}
+{{- $model := trimPrefix "openai/" $p.model -}}
+{{- $bundle := "/run/ate/egress-trust-bundle/trust-bundle.pem" -}}
+{{- /* The router sends to port 80 of an actor. Node reads NODE_EXTRA_CA_CERTS; git, glab, kubectl and curl read the other two. */ -}}
+{{- $env := dict
+  "OPENCODE_PORT" "80"
+  "OPENCODE_GATEWAY_URL" $gateway.modelEndpoint
+  "OPENCODE_GATEWAY_API_KEY" "replaced-by-the-egress-proxy"
+  "OPENCODE_MODEL" $model
+  "OPENCODE_MODELS" (without (include "agent.gatewayServed" . | fromJsonArray) $model | toJson)
+  "OPENCODE_SERVER_PASSWORD" $o.serverPassword
+  "NODE_EXTRA_CA_CERTS" $bundle
+  "SSL_CERT_FILE" $bundle
+  "GIT_SSL_CAINFO" $bundle -}}
+{{- $actors := list -}}
+{{- range $o.users }}
+{{- $user := . -}}
+{{- $rules := $base -}}
+{{- $mcp := $baseMcp -}}
+{{- $owner := dict -}}
+{{- range $user.connectors | default list }}
+{{- $name := . -}}
+{{- $c := get $o.connectors $name -}}
+{{- if not $c }}{{ fail (printf "agent.opencode.users[%s] names the connector %q, which is not in agent.opencode.connectors" $user.name $name) }}{{ end -}}
+{{- $urls := $c.urls | default list -}}
+{{- if $c.mcp }}{{ $urls = append $urls $c.mcp }}{{ $mcp = append $mcp (dict "name" $name "url" $c.mcp) }}{{ end -}}
+{{- range $urls }}
+{{- $endpoint := include "agent.checkedAddress" (dict "address" . "name" (printf "agent.opencode.connectors.%s" $name)) | fromJson -}}
+{{- if ne $endpoint.protocol "https" }}{{ fail (printf "agent.opencode.connectors.%s must use https, so the egress gateway logs each request and adds the credential. Got %q" $name .) }}{{ end -}}
+{{- $hostPort := printf "%s:%d" $endpoint.host (int $endpoint.port) -}}
+{{- if has $endpoint.host $baseHosts }}{{ fail (printf "agent.opencode.connectors.%s uses the host %q of the model gateway, the mock MCP server or the object store" $name $endpoint.host) }}{{ end -}}
+{{- $other := get $owner $hostPort -}}
+{{- if and $other (ne $other $name) }}{{ fail (printf "the connectors %s and %s of agent.opencode.users[%s] share %s. One host cannot send two credentials" $other $name $user.name $hostPort) }}{{ end -}}
+{{- if not $other }}
+{{- $_ := set $owner $hostPort $name -}}
+{{- $rule := dict "protocol" "https" "hostnames" (list $endpoint.host) "ports" (list $endpoint.port) -}}
+{{- with $c.credential }}
+{{- $secret := replace "{user}" $user.name (required (printf "agent.opencode.connectors.%s.credential needs a secretName" $name) .secretName) -}}
+{{- $_ := set $rule "credential" (dict
+  "header" (.header | default "Authorization")
+  "prefix" (ternary .prefix "Bearer " (hasKey . "prefix"))
+  "credentialUri" (printf "ate-secret://k8s.io/default/%s/%s/%s" $ns $secret (required (printf "agent.opencode.connectors.%s.credential needs a key" $name) .key))) -}}
+{{- end -}}
+{{- $rules = append $rules $rule -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $actors = append $actors (dict
+  "name" $user.name
+  "atespace" $p.atespace
+  "image" $o.image
+  "env" (merge (dict "OPENCODE_MCP_SERVERS" (toJson $mcp)) $env)
+  "resources" (dict "cpuMillicores" $p.cpuMillicores "memoryBytes" $p.memoryBytes)
+  "wakeupProbe" (dict "path" "/" "port" 80)
+  "warm" false
+  "egressTrustBundle" true
+  "egress" $rules) -}}
+{{- end -}}
+{{- toJson $actors -}}
+{{- end -}}

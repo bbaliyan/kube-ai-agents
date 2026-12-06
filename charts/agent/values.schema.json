@@ -26,9 +26,10 @@
         },
         "type": {
           "enum": [
-            "pr-agent"
+            "pr-agent",
+            "opencode"
           ],
-          "description": "The only type today."
+          "description": "pr-agent, a reviewer of GitLab merge requests, or opencode, one OpenCode actor for each user."
         },
         "atespace": {
           "type": "string",
@@ -333,6 +334,190 @@
             },
             "helmValues": {
               "type": "object"
+            }
+          }
+        },
+        "opencode": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "image": {
+              "type": "string",
+              "pattern": "@sha256:[0-9a-f]{64}$"
+            },
+            "baseHost": {
+              "type": "string",
+              "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"
+            },
+            "users": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name"
+                ],
+                "oneOf": [
+                  {
+                    "required": [
+                      "email"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "group"
+                    ]
+                  }
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+                    "maxLength": 63
+                  },
+                  "email": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "group": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "connectors": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "connectors": {
+              "type": "object",
+              "propertyNames": {
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+              },
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "urls": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^https://"
+                    }
+                  },
+                  "mcp": {
+                    "type": "string",
+                    "pattern": "^https://"
+                  },
+                  "credential": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "secretName",
+                      "key"
+                    ],
+                    "properties": {
+                      "secretName": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "key": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "header": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "prefix": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "objectStoreUrl": {
+              "type": "string"
+            },
+            "serverPassword": {
+              "type": "string",
+              "minLength": 1
+            },
+            "access": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "forwardAuthUrl": {
+                  "type": "string",
+                  "pattern": "^(https?://[^?#\\s]+)?$"
+                },
+                "middlewares": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "name"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "namespace": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "entryPoints": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]+$"
+                  }
+                },
+                "tlsSecretName": {
+                  "type": "string"
+                },
+                "ingressFrom": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            },
+            "sessionGate": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "image": {
+                  "type": "string",
+                  "pattern": "@sha256:[0-9a-f]{64}$"
+                },
+                "helmValues": {
+                  "type": "object"
+                }
+              }
+            },
+            "mockMcp": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "helmValues": {
+                  "type": "object"
+                }
+              }
             }
           }
         }
