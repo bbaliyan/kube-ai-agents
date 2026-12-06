@@ -10,7 +10,8 @@ image: ghcr.io/berriai/litellm:v1.112.2@sha256:3c608333c550304e7fbfa2bcfc0cb9d6a
 #   apiKeySecret Optional. A Secret in this namespace that holds the key of the server: {name: ..., key: ...}.
 routes: []
 
-# The mock model answers every call at once with files/mock/<agentType>.yaml and calls no model server.
+# The mock model answers every call at once with files/mock/<agentType>.yaml and calls no model server. The gateway
+# also serves the scripted mocks of files/scripts/<agentType>.yaml, if the file exists. agentType: pr-agent or opencode.
 mock:
   enabled: true
   name: mock
@@ -22,7 +23,8 @@ mock:
 #   {say: <text>}               a text that ends the turn
 # In every string of a step, the tool arguments included, {url} is the first http or https URL of the last user message,
 # without shell characters, and {result} the result of the last tool call. {result} is not cleaned, so do not put it into
-# a shell command. delaySeconds waits before each answer, so a test can send a message while a turn runs. Example:
+# a shell command. delaySeconds waits before each answer, so a test can send a message while a turn runs. A request
+# that offers no tool, such as the title request of OpenCode, gets the text of title, or "Scripted mock". Example:
 #   mock-analysis:
 #     delaySeconds: 0
 #     steps:

@@ -8,6 +8,7 @@ set -eu
 
 : "${OPENCODE_GATEWAY_URL:?must be set}"
 : "${OPENCODE_MODEL:?must be set}"
+port="${OPENCODE_PORT:-4096}"
 # OPENCODE_PASSWORD is the newer name of the same setting, so either one is enough.
 [ -n "${OPENCODE_SERVER_PASSWORD:-}${OPENCODE_PASSWORD:-}" ] || {
   echo "opencode-agent: OPENCODE_SERVER_PASSWORD must be set" >&2
@@ -21,6 +22,7 @@ mkdir -p "$config_dir"
 jq -n \
   --arg url "$OPENCODE_GATEWAY_URL" \
   --arg model "$OPENCODE_MODEL" \
+  --argjson models "${OPENCODE_MODELS:-[]}" \
   --argjson mcp "${OPENCODE_MCP_SERVERS:-[]}" '
   def server:
     if (.name | type) == "string" and (.url | type) == "string" then
@@ -37,11 +39,12 @@ jq -n \
         env: ["OPENCODE_GATEWAY_API_KEY"],
         package: "@opencode/ai/providers/openai-compatible",
         settings: {baseURL: $url},
-        models: {($model): {}}
+        models: (if ($models | type) == "array" then [$model] + $models | map({key: ., value: {}}) | from_entries
+                 else error("OPENCODE_MODELS must be a JSON list") end)
       }
     },
     mcp: {servers: (if ($mcp | type) == "array" then $mcp | map(server) | from_entries
                     else error("OPENCODE_MCP_SERVERS must be a JSON list") end)}
   }' >"$config_dir/opencode.json"
 
-exec opencode serve --hostname 0.0.0.0 --port 4096 "$@"
+exec opencode serve --hostname 0.0.0.0 --port "$port" "$@"

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Smoke test of the opencode-agent image ($IMAGE). Needs docker and curl.
 # The tools run, the user is not root, the entrypoint rejects bad input, and
-# the server starts with the config that the entrypoint writes: it answers with
-# the password, and OpenCode lists the gateway model and the MCP server.
+# the server starts on OPENCODE_PORT with the config that the entrypoint writes:
+# it answers with the password, and OpenCode lists the gateway models and the
+# MCP server. The router of Agent Substrate sends to port 80, so the test uses it.
 set -euo pipefail
 
 : "${IMAGE:?set IMAGE}"
@@ -30,10 +31,11 @@ expect_refusal() {
 }
 expect_refusal 'needs a name and a url' -e OPENCODE_SERVER_PASSWORD="$password" -e OPENCODE_MCP_SERVERS='[{"url":"http://x"}]'
 expect_refusal 'must be a JSON list' -e OPENCODE_SERVER_PASSWORD="$password" -e OPENCODE_MCP_SERVERS='{"mock":{"name":"a","url":"http://x"}}'
+expect_refusal 'OPENCODE_MODELS must be a JSON list' -e OPENCODE_SERVER_PASSWORD="$password" -e OPENCODE_MODELS='"mock-build"'
 expect_refusal 'OPENCODE_SERVER_PASSWORD must be set'
 
-container=$(docker run -d -p 127.0.0.1::4096 \
-  -e OPENCODE_GATEWAY_URL=http://127.0.0.1:9/v1 -e OPENCODE_MODEL=mock-opencode \
+container=$(docker run -d -p 127.0.0.1::80 -e OPENCODE_PORT=80 \
+  -e OPENCODE_GATEWAY_URL=http://127.0.0.1:9/v1 -e OPENCODE_MODEL=mock-opencode -e OPENCODE_MODELS='["mock-build"]' \
   -e OPENCODE_SERVER_PASSWORD="$password" -e OPENCODE_MCP_SERVERS="$mcp" "$IMAGE")
 cleanup() {
   local status=$?
@@ -41,7 +43,7 @@ cleanup() {
   docker rm -f "$container" >/dev/null
 }
 trap cleanup EXIT
-port=$(docker port "$container" 4096/tcp | head -1 | cut -d: -f2)
+port=$(docker port "$container" 80/tcp | head -1 | cut -d: -f2)
 
 info="http://127.0.0.1:$port/api/info"
 credentials="opencode:$password"
@@ -55,9 +57,11 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -u "$wrong_credentials" "$info")
 [ "$code" = 401 ] || fail "a wrong password got HTTP $code, not 401"
 
 # Ask the running server, so the test reads the config that it loaded.
-server=(opencode --server http://127.0.0.1:4096)
-docker exec "$container" "${server[@]}" models | grep -qx 'gateway/mock-opencode' \
-  || fail "OpenCode does not list the gateway model"
+server=(opencode --server http://127.0.0.1:80)
+models=$(docker exec "$container" "${server[@]}" models)
+for model in gateway/mock-opencode gateway/mock-build; do
+  grep -qx "$model" <<<"$models" || fail "OpenCode does not list $model: $models"
+done
 mode=$(docker exec "$container" stat -c %a /home/opencode/.config/opencode/opencode.json)
 [ "$mode" = 600 ] || fail "the config has mode $mode, not 600"
 docker exec "$container" "${server[@]}" mcp list 2>&1 | grep -q mock || fail "OpenCode does not list the MCP server"

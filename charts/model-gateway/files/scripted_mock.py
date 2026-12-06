@@ -4,8 +4,8 @@ A mock that only answers text ends each turn at once, so it cannot test an agent
 replays a script instead: each answer is the next step of the script for the model that was asked, a tool call or a
 text. It uses LiteLLM's own extension point for a custom provider (custom_provider_map), so it needs no service of
 its own. The scripts are in scripts.json beside this file. Each script is
-    {"delaySeconds": 0, "steps": [{"tool": "<name>", "args": {...}} | {"say": "<text>"}]}
-The step to play is the number of answers that the model gave since the last user message. In every string of a
+    {"delaySeconds": 0, "title": "<text>", "steps": [{"tool": "<name>", "args": {...}} | {"say": "<text>"}]}
+A request that offers no tool, such as the title request of OpenCode, gets the text of title. The step to play is the number of answers that the model gave since the last user message. In every string of a
 step, the tool arguments included, {url} is the first http or https URL of the last user message, and {result} is the
 result of the last tool call. The URL takes no shell characters, so a user message cannot add a command to a step.
 {result} is not cleaned: a script must not put it into a shell command.
@@ -19,6 +19,7 @@ from pathlib import Path
 
 SCRIPTS_FILE = Path(__file__).with_name("scripts.json")
 RESULT_LIMIT = 2000
+DEFAULT_TITLE = "Scripted mock"
 URL = re.compile(r"https?://[A-Za-z0-9._~:/?#@%+=&-]+")
 
 
@@ -68,6 +69,8 @@ def _tool_name(wanted, tools):
 
 def next_step(script, messages, tools):
     """The answer to play: ("tool", name, arguments as JSON) or ("say", text)."""
+    if not tools:
+        return ("say", script.get("title", DEFAULT_TITLE))
     user_text, after = _turn(messages)
     played = sum(1 for message in after if message.get("role") == "assistant")
     tool_results = [message for message in after if message.get("role") == "tool"]
