@@ -431,6 +431,9 @@
                     "type": "string",
                     "pattern": "^https://"
                   },
+                  "git": {
+                    "type": "boolean"
+                  },
                   "credential": {
                     "type": "object",
                     "additionalProperties": false,

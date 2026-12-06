@@ -21,6 +21,21 @@ docker run --rm --entrypoint sh "$IMAGE" -euc '
   kubectl version --client
   test "$(id -u)" != 0'
 
+# git reads the GIT_CONFIG_* variables that the chart renders. It must send the placeholder header to the
+# configured host only. A listener that reads one request stands in for the git host.
+request=$(docker run --rm --entrypoint sh   -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=http.http://127.0.0.1:8080/.extraHeader -e GIT_CONFIG_VALUE_0='Authorization: placeholder'   "$IMAGE" -euc '
+    nc -l -p 8080 >/tmp/request &
+    git ls-remote http://127.0.0.1:8080/project.git >/dev/null 2>&1 || true
+    wait
+    cat /tmp/request')
+grep -qi '^Authorization: placeholder' <<<"$request" || fail "git did not send the placeholder header: $request"
+other=$(docker run --rm --entrypoint sh   -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=http.http://127.0.0.1:8080/.extraHeader -e GIT_CONFIG_VALUE_0='Authorization: placeholder'   "$IMAGE" -euc '
+    nc -l -p 8081 >/tmp/request &
+    git ls-remote http://127.0.0.1:8081/project.git >/dev/null 2>&1 || true
+    wait
+    cat /tmp/request')
+! grep -qi '^Authorization:' <<<"$other" || fail "git sent the header to a host that is not configured: $other"
+
 # The entrypoint must stop at once with this message. The timeout ends a server that starts instead.
 expect_refusal() {
   local message=$1 output

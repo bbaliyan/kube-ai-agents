@@ -174,9 +174,12 @@ agent:
     # Named sets of https endpoints that a user can have, with their credential. Each key is the name of a connector:
     # letters, digits and _, because OpenCode calls an MCP server by this name. Each value:
     #   urls        https addresses. The egress policy allows their host and port.
+    #   git         Optional, default false. The urls are git remotes over https. The actor sends a placeholder
+    #               Authorization header to them, so that the egress proxy has a header to replace, and the default
+    #               prefix is "Basic ". The Secret key then holds base64(oauth2:<token>). See the README.
     #   credential  Optional. {secretName, key, header, prefix}: a Secret in `namespace`. The egress proxy sends it in
-    #               `header` (default Authorization) after `prefix` (default "Bearer "). {user} in secretName is the
-    #               name of the user, for a token of each user. The actor never holds it.
+    #               `header` (default Authorization) after `prefix` (default "Bearer ", or "Basic " with git). {user} in
+    #               secretName is the name of the user, for a token of each user. The actor never holds it.
     #   mcp         Optional. The https address of an MCP server of the connector. The egress policy allows it too.
     connectors: {}
     # Optional. The base URL of an object store that every actor may reach, with no credential.
