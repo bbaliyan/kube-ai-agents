@@ -400,6 +400,12 @@
               "additionalProperties": {
                 "type": "object",
                 "additionalProperties": false,
+                "not": {
+                  "required": [
+                    "credential",
+                    "credentials"
+                  ]
+                },
                 "properties": {
                   "urls": {
                     "type": "array",
@@ -437,6 +443,36 @@
                       },
                       "prefix": {
                         "type": "string"
+                      }
+                    }
+                  },
+                  "credentials": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 16,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "secretName",
+                        "key"
+                      ],
+                      "properties": {
+                        "secretName": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "header": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "prefix": {
+                          "type": "string"
+                        }
                       }
                     }
                   }

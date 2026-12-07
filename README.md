@@ -178,27 +178,33 @@ A connector is a named set of https endpoints with its credential. The egress pr
 
 #### Git over https
 
-The egress proxy replaces a header only when the request carries it. An API client sends `Authorization`, but `git` does not send one before the server answers 401. So a connector with `git: true` makes the chart set `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>` in the actor. They give git `http.<url>.extraHeader` with the value `Authorization: placeholder` for the host and port of each URL of the connector. The proxy swaps the placeholder for the credential.
+The egress proxy replaces a header only when the request carries it. An API client sends its own header, but `git` does not send an `Authorization` header before the server answers 401. So a connector with `git: true` makes the chart set `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>` in the actor. They give git `http.<url>.extraHeader` with the value `Authorization: placeholder` for the host and port of each URL of the connector. The proxy swaps the placeholder for the credential. The chart sets this config only for a connector that has a credential on the `Authorization` header, and it refuses `git: true` without one.
 
-Git needs its own host entry. GitLab and similar servers take `Basic` for git over https and answer 401 to `Bearer`. They take `Bearer` for the API and answer 401 to `Basic`. The proxy sends `prefix` and the secret as one header, so one host can carry only one form, and the chart refuses two credentials on one host. A service that has two names in the cluster can serve both. Use one name for git and another for the API:
+A server such as GitLab takes `Basic` on `Authorization` for git over https and answers 401 to `Bearer`. It takes `PRIVATE-TOKEN` or `Bearer` for its API. Use `credentials` to send both from one host. `credentials` is a list of 1 to 16 entries. Each entry has the shape of `credential`: `secretName`, `key`, `header` and `prefix`.
 
 ```yaml
 connectors:
-  gitlab-git:
+  gitlab:
     git: true
-    urls: [https://gitlab.coder.svc.cluster.local]
-    credential: {secretName: "gitlab-git-{user}", key: basic}
-  gitlab-api:
-    urls: [https://gitlab.coder.svc]
-    credential: {secretName: "gitlab-{user}", key: token}
+    urls: [https://git.example.test]
+    credentials:
+      - {secretName: "gitlab-git-{user}", key: basic}
+      - {secretName: "gitlab-{user}", key: token, header: PRIVATE-TOKEN, prefix: ""}
 ```
 
-- Each name must resolve from the actor and reach the same service. Make sure the server answers for both names and that its TLS certificate covers both.
+- Use `credentials` or `credential`, not both. A header name must not appear twice in a list, in any letter case. The chart refuses a connector that breaks this.
+- On the `Authorization` header of a git connector the default prefix is `Basic `. For every other case it is `Bearer `. Set `prefix: ""` for a header such as `PRIVATE-TOKEN` that takes the bare token.
+- The Secret of the `Authorization` entry holds `base64(oauth2:<token>)` as its value, with no newline: `printf 'oauth2:%s' "$TOKEN" | base64 -w0`. The proxy sends `Basic ` and that value.
+- The proxy replaces a header only when the actor sends it. The chart sets the placeholder for `Authorization` only. A client of the API must send its own placeholder in `PRIVATE-TOKEN`. `glab` sends a personal access token in `PRIVATE-TOKEN`, so for `glab` set `GITLAB_TOKEN=placeholder` and `GITLAB_HOST` to the connector host in the actor. Do not set `GLAB_IS_OAUTH2`, because it makes `glab` send `Authorization` instead. For `curl`, use `-H 'PRIVATE-TOKEN: placeholder'`.
 - The egress rule and the git config use the host and the port of the URL, and nothing else. A port other than 443 stays in both.
-- The prefix of a git connector is `Basic ` unless you set `credential.prefix`. Other connectors use `Bearer `.
-- The Secret of a git connector holds the key that `credential.key` names, with `base64(oauth2:<token>)` as its value, with no newline: `printf 'oauth2:%s' "$TOKEN" | base64 -w0`. The proxy sends `Basic ` and that value.
-- A git connector needs a `credential`.
-- Give the git connector to a user together with the API connector: `connectors: [gitlab-git, gitlab-api]`.
+- A connector name uses letters, digits and `_`, as in `^[A-Za-z_][A-Za-z0-9_]*$`. A hyphen is not allowed.
+- Connectors use https only. Do not use an http URL: a credential over http travels in clear text, and the schema refuses it.
+
+##### Prerequisites of a connector host
+
+1. The name of the host must resolve in cluster DNS. Agent Substrate answers the DNS of an actor only for names that match an egress rule, through the resolvers of the cluster.
+2. The egress gateway checks the server certificate against public roots only. If the server has a certificate from a private CA, set `egress.trustedCaPem` in the values of the `substrate-install` chart of kube-agent-substrate. In this repository that is `substrate.install.helmValues.egress.trustedCaPem`. The upstream pull request agent-substrate/substrate#4297 (merged 2026-12-04, after v1.0.1) adds the option `--egress-upstream-ca-bundle-configmap`. A later release will carry it and replace this value.
+3. Do not use `tls_passthrough` for a connector host. The proxy cannot read the request, so it cannot inject a credential.
 
 Before you install it:
 

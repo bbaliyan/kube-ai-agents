@@ -63,16 +63,23 @@ and the object store, and the connectors of its user. The egress proxy adds ever
 {{- if not $other }}
 {{- $_ := set $owner $hostPort $name -}}
 {{- $rule := dict "protocol" "https" "hostnames" (list $endpoint.host) "ports" (list $endpoint.port) -}}
-{{- with $c.credential }}
-{{- $secret := replace "{user}" $user.name (required (printf "agent.opencode.connectors.%s.credential needs a secretName" $name) .secretName) -}}
-{{- $_ := set $rule "credential" (dict
-  "header" (.header | default "Authorization")
-  "prefix" (ternary .prefix (ternary "Basic " "Bearer " (default false $c.git)) (hasKey . "prefix"))
-  "credentialUri" (printf "ate-secret://k8s.io/default/%s/%s/%s" $ns $secret (required (printf "agent.opencode.connectors.%s.credential needs a key" $name) .key))) -}}
+{{- $entries := $c.credentials | default (ternary (list $c.credential) list (not (empty $c.credential))) -}}
+{{- $headers := list -}}
+{{- $credentials := list -}}
+{{- range $entries }}
+{{- $header := .header | default "Authorization" -}}
+{{- if has (lower $header) $headers }}{{ fail (printf "agent.opencode.connectors.%s sends the header %q twice" $name $header) }}{{ end -}}
+{{- $headers = append $headers (lower $header) -}}
+{{- $secret := replace "{user}" $user.name (required (printf "agent.opencode.connectors.%s credential needs a secretName" $name) .secretName) -}}
+{{- $credentials = append $credentials (dict
+  "header" $header
+  "prefix" (ternary .prefix (ternary "Basic " "Bearer " (and (default false $c.git) (eq (lower $header) "authorization"))) (hasKey . "prefix"))
+  "credentialUri" (printf "ate-secret://k8s.io/default/%s/%s/%s" $ns $secret (required (printf "agent.opencode.connectors.%s credential needs a key" $name) .key))) -}}
 {{- end -}}
+{{- if $c.credentials }}{{ $_ := set $rule "credentials" $credentials }}{{ else if $credentials }}{{ $_ := set $rule "credential" (first $credentials) }}{{ end -}}
 {{- $rules = append $rules $rule -}}
 {{- /* A git URL is matched by scheme, host and port, so the config takes them from the URL as the egress rule does. */ -}}
-{{- if and $c.git (not $c.credential) }}{{ fail (printf "agent.opencode.connectors.%s has git: true and no credential, so git would send the placeholder header to the server" $name) }}{{ end -}}
+{{- if and $c.git (not (has "authorization" $headers)) }}{{ fail (printf "agent.opencode.connectors.%s has git: true and no credential on the Authorization header, so git would send the placeholder header to the server" $name) }}{{ end -}}
 {{- if and $c.git (has $url ($c.urls | default list)) }}
 {{- $scope := printf "%s://%s" $endpoint.protocol $endpoint.host -}}
 {{- if ne (int $endpoint.port) 443 }}{{ $scope = printf "%s:%d" $scope (int $endpoint.port) }}{{ end -}}
