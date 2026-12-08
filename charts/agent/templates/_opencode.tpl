@@ -40,6 +40,11 @@ and the object store, and the connectors of its user. The egress proxy adds ever
   "NODE_EXTRA_CA_CERTS" $bundle
   "SSL_CERT_FILE" $bundle
   "GIT_SSL_CAINFO" $bundle -}}
+{{- /* Names that could turn off TLS checks, send traffic elsewhere or replace the OpenCode config or password. The
+GIT_CONFIG_ prefix and the proxy names in any case are denied too. */ -}}
+{{- $denied := list "GIT_SSL_NO_VERIFY" "NODE_TLS_REJECT_UNAUTHORIZED" "CURL_CA_BUNDLE" "XDG_CONFIG_HOME"
+  "OPENCODE_PASSWORD" "OPENCODE_CONFIG" "OPENCODE_CONFIG_CONTENT" "OPENCODE_CONFIG_DIR" -}}
+{{- $deniedProxies := list "HTTP_PROXY" "HTTPS_PROXY" "NO_PROXY" "ALL_PROXY" -}}
 {{- $actors := list -}}
 {{- range $o.users }}
 {{- $user := . -}}
@@ -105,6 +110,7 @@ and the object store, and the connectors of its user. The egress proxy adds ever
 {{- $sources = append $sources (dict "name" (printf "agent.opencode.users[%s].env" $user.name) "env" $user.env) -}}
 {{- range $source := $sources }}
 {{- range $key, $value := $source.env }}
+{{- if or (hasPrefix "GIT_CONFIG_" $key) (has $key $denied) (has (upper $key) $deniedProxies) }}{{ fail (printf "%s sets %s, which no actor may set" $source.name $key) }}{{ end -}}
 {{- if hasKey $setBy $key }}{{ fail (printf "%s sets %s, which %s sets too" $source.name $key (get $setBy $key)) }}{{ end -}}
 {{- $_ := set $setBy $key $source.name -}}
 {{- $_ := set $actorEnv $key $value -}}

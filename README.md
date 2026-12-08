@@ -194,6 +194,7 @@ users:
 
 - Do not put a secret in `env`. A credential stays in the egress proxy, so use `credential` or `credentials`.
 - A name can come from one source only. The chart refuses a name that two connectors of a user set, or a connector and the user. It also refuses a name that the chart sets itself.
+- No actor can set `GIT_CONFIG_*`, a proxy variable, or a variable that turns off TLS checks or replaces the OpenCode config or password.
 
 #### Git over https
 
