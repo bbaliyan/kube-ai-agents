@@ -80,6 +80,8 @@ models=$(docker exec "$container" "${server[@]}" models)
 for model in gateway/mock-opencode gateway/mock-build; do
   grep -qx "$model" <<<"$models" || fail "OpenCode does not list $model: $models"
 done
+others=$(grep '/' <<<"$models" | grep -v '^gateway/' || true)
+[ -z "$others" ] || fail "OpenCode lists models outside the gateway: $others"
 mode=$(docker exec "$container" stat -c %a /home/opencode/.config/opencode/opencode.json)
 [ "$mode" = 600 ] || fail "the config has mode $mode, not 600"
 docker exec "$container" "${server[@]}" mcp list 2>&1 | grep -q mock || fail "OpenCode does not list the MCP server"

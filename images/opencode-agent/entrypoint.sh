@@ -33,6 +33,13 @@ jq -n \
     update: "disable",
     share: "disabled",
     model: "gateway/\($model)",
+    # The last matching policy wins, so only the gateway stays. OpenCode also ships a public provider.
+    experimental: {
+      policies: [
+        {action: "provider.use", resource: "*", effect: "deny"},
+        {action: "provider.use", resource: "gateway", effect: "allow"}
+      ]
+    },
     providers: {
       gateway: {
         name: "Model gateway",
