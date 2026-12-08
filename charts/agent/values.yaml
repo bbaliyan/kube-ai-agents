@@ -170,6 +170,7 @@ agent:
     #   email       The email of the user at the OIDC provider. Or, instead:
     #   group       A group at the OIDC provider. Its members may open the agent.
     #   connectors  Names of entries of `connectors` that the actor may reach.
+    #   env         Optional. Env vars of the actor, such as GIT_AUTHOR_NAME. No secrets, see `connectors`.
     users: []
     # Named sets of https endpoints that a user can have, with their credential. Each key is the name of a connector:
     # letters, digits and _, because OpenCode calls an MCP server by this name. Each value:
@@ -185,6 +186,9 @@ agent:
     #               one header. Not together with `credential`. A header name appears once, in any case. The proxy
     #               replaces a header only when the actor sends it.
     #   mcp         Optional. The https address of an MCP server of the connector. The egress policy allows it too.
+    #   env         Optional. Env vars of each actor that uses the connector. They are not secret: put no token here,
+    #               a credential stays in the egress proxy. A name can come from one source only: the chart, one
+    #               connector of the user or the user.
     connectors: {}
     # Optional. The base URL of an object store that every actor may reach, with no credential.
     objectStoreUrl: ""

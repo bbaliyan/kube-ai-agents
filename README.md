@@ -176,6 +176,26 @@ agents:
 
 A connector is a named set of https endpoints with its credential. The egress proxy sends the token of the Secret, so no actor and no snapshot holds it. `{user}` in `secretName` is the name of the user, so a merge request is opened as that user. A connector name is a valid identifier, because OpenCode calls an MCP server by it. A change of a user or a connector is a pull request to the values.
 
+#### Env vars
+
+`connectors.<name>.env` sets env vars in each actor that uses the connector. `users[].env` sets them in the actor of one user. Use it for the author of a commit:
+
+```yaml
+users:
+  - name: ann
+    email: ann@example.test
+    connectors: [gitlab]
+    env:
+      GIT_AUTHOR_NAME: Ann Example
+      GIT_AUTHOR_EMAIL: ann@example.test
+      GIT_COMMITTER_NAME: Ann Example
+      GIT_COMMITTER_EMAIL: ann@example.test
+```
+
+- Do not put a secret in `env`. A credential stays in the egress proxy, so use `credential` or `credentials`.
+- A name can come from one source only. The chart refuses a name that two connectors of a user set, or a connector and the user. It also refuses a name that the chart sets itself.
+- No actor can set `GIT_CONFIG_*`, a proxy variable, or a variable that turns off TLS checks or replaces the OpenCode config or password.
+
 #### Git over https
 
 The egress proxy replaces a header only when the request carries it. An API client sends its own header, but `git` does not send an `Authorization` header before the server answers 401. So a connector with `git: true` makes the chart set `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>` in the actor. They give git `http.<url>.extraHeader` with the value `Authorization: placeholder` for the host and port of each URL of the connector. The proxy swaps the placeholder for the credential. The chart sets this config only for a connector that has a credential on the `Authorization` header, and it refuses `git: true` without one.
@@ -190,12 +210,15 @@ connectors:
     credentials:
       - {secretName: "gitlab-git-{user}", key: basic}
       - {secretName: "gitlab-{user}", key: token, header: PRIVATE-TOKEN, prefix: ""}
+    env:
+      GITLAB_HOST: git.example.test
+      GITLAB_TOKEN: placeholder
 ```
 
 - Use `credentials` or `credential`, not both. A header name must not appear twice in a list, in any letter case. The chart refuses a connector that breaks this.
 - On the `Authorization` header of a git connector the default prefix is `Basic `. For every other case it is `Bearer `. Set `prefix: ""` for a header such as `PRIVATE-TOKEN` that takes the bare token.
 - The Secret of the `Authorization` entry holds `base64(oauth2:<token>)` as its value, with no newline: `printf 'oauth2:%s' "$TOKEN" | base64 -w0`. The proxy sends `Basic ` and that value.
-- The proxy replaces a header only when the actor sends it. The chart sets the placeholder for `Authorization` only. A client of the API must send its own placeholder in `PRIVATE-TOKEN`. `glab` sends a personal access token in `PRIVATE-TOKEN`, so for `glab` set `GITLAB_TOKEN=placeholder` and `GITLAB_HOST` to the connector host in the actor. Do not set `GLAB_IS_OAUTH2`, because it makes `glab` send `Authorization` instead. For `curl`, use `-H 'PRIVATE-TOKEN: placeholder'`.
+- The proxy replaces a header only when the actor sends it. The chart sets the placeholder for `Authorization` only. A client of the API must send its own placeholder in `PRIVATE-TOKEN`. `glab` sends a personal access token in `PRIVATE-TOKEN`, so for `glab` set `GITLAB_TOKEN: placeholder` and `GITLAB_HOST` to the connector host in `env`, as above. Do not set `GLAB_IS_OAUTH2`, because it makes `glab` send `Authorization` instead. For `curl`, use `-H 'PRIVATE-TOKEN: placeholder'`.
 - The egress rule and the git config use the host and the port of the URL, and nothing else. A port other than 443 stays in both.
 - A connector name uses letters, digits and `_`, as in `^[A-Za-z_][A-Za-z0-9_]*$`. A hyphen is not allowed.
 - Connectors use https only. Do not use an http URL: a credential over http travels in clear text, and the schema refuses it.
