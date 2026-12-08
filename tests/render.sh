@@ -803,6 +803,22 @@ is "a prefix that is set wins over the Basic default of a git connector, and a d
 opencode_fails "a git connector with no credential fails" 'no credential on the Authorization header' --set-json 'agent.opencode.connectors.git.git=true'
 opencode_fails "a user with an email and a group fails" 'oneOf' --set-json 'agent.opencode.users=[{"name":"ann","email":"a@example.test","group":"g"}]'
 opencode_fails "a connector name that is not an identifier fails" 'git-lab' --set-json 'agent.opencode.connectors.git-lab={"urls":["https://x.example.test"]}'
+env_connectors='{"gitlab":{"urls":["https://git.example.test"],"env":{"GITLAB_HOST":"git.example.test","GITLAB_TOKEN":"placeholder"}},"wiki":{"urls":["https://wiki.example.test"],"env":{"WIKI_HOST":"wiki.example.test"}}}'
+env_users='[{"name":"ann","email":"a@example.test","connectors":["gitlab","wiki","gitlab"],"env":{"GIT_AUTHOR_NAME":"Ann Example"}},{"name":"bob","email":"b@example.test","connectors":["wiki"]}]'
+out="$(opencode_actors --set-json "agent.opencode.connectors=$env_connectors" --set-json "agent.opencode.users=$env_users" | python3 -c '
+import sys, json
+ann, bob = [a["env"] for a in json.load(sys.stdin)]
+names = ["GITLAB_HOST", "GITLAB_TOKEN", "WIKI_HOST", "GIT_AUTHOR_NAME"]
+assert [ann.get(n) for n in names] == ["git.example.test", "placeholder", "wiki.example.test", "Ann Example"], ann
+assert [bob.get(n) for n in names] == [None, None, "wiki.example.test", None], bob
+assert ann["OPENCODE_PORT"] == "80", ann')"
+is "an actor gets the env of its connectors and of its user, and no other" "$?" "$out"
+opencode_fails "two connectors of a user that set one env name fail" 'connectors.wiki.env sets A, which agent.opencode.connectors.git.env sets too' --set-json 'agent.opencode.connectors.git.env={"A":"1"}' --set-json 'agent.opencode.connectors.wiki={"env":{"A":"1"}}' --set-json 'agent.opencode.users=[{"name":"ann","email":"a@example.test","connectors":["git","wiki"]}]'
+opencode_fails "a user and a connector that set one env name fail" 'users\[ann\].env sets A, which agent.opencode.connectors.git.env sets too' --set-json 'agent.opencode.connectors.git.env={"A":"1"}' --set-json 'agent.opencode.users=[{"name":"ann","email":"a@example.test","connectors":["git"],"env":{"A":"2"}}]'
+opencode_fails "a connector that sets an env name of the chart fails" 'sets OPENCODE_MCP_SERVERS, which the chart sets too' --set-json 'agent.opencode.connectors.git.env={"OPENCODE_MCP_SERVERS":"[]"}'
+opencode_fails "a user that sets an env name of the git config of the chart fails" 'sets GIT_CONFIG_COUNT, which the chart sets too' --set-json 'agent.opencode.connectors.git.git=true' --set-json 'agent.opencode.connectors.git.credential={"secretName":"s","key":"k"}' --set-json 'agent.opencode.users=[{"name":"ann","email":"a@example.test","connectors":["git"],"env":{"GIT_CONFIG_COUNT":"0"}}]'
+opencode_fails "an env value that is not a string fails the schema" 'want string' --set-json 'agent.opencode.connectors.git.env={"A":1}'
+opencode_fails "an env name that is not a variable name fails the schema" 'A-B' --set-json 'agent.opencode.users=[{"name":"ann","email":"a@example.test","env":{"A-B":"1"}}]'
 opencode_fails "an opencode agent without a base host fails" 'agent.opencode.baseHost is required' --set agent.opencode.baseHost=
 refuse "two opencode agents with one user host fail" 'two agents route the host' "agents:
   - {name: a, type: opencode, opencode: {baseHost: h.example.test, users: [{name: ann, email: a@example.test}]}}

@@ -95,11 +95,26 @@ and the object store, and the connectors of its user. The egress proxy adds ever
 {{- $_ := set $gitEnv (printf "GIT_CONFIG_KEY_%d" $i) (printf "http.%s/.extraHeader" $scope) -}}
 {{- $_ := set $gitEnv (printf "GIT_CONFIG_VALUE_%d" $i) "Authorization: placeholder" -}}
 {{- end -}}
+{{- $actorEnv := merge (dict "OPENCODE_MCP_SERVERS" (toJson $mcp)) $gitEnv $env -}}
+{{- $setBy := dict -}}
+{{- range keys $actorEnv }}{{ $_ := set $setBy . "the chart" }}{{ end -}}
+{{- $sources := list -}}
+{{- range uniq ($user.connectors | default list) }}
+{{- $sources = append $sources (dict "name" (printf "agent.opencode.connectors.%s.env" .) "env" (get $o.connectors .).env) -}}
+{{- end -}}
+{{- $sources = append $sources (dict "name" (printf "agent.opencode.users[%s].env" $user.name) "env" $user.env) -}}
+{{- range $source := $sources }}
+{{- range $key, $value := $source.env }}
+{{- if hasKey $setBy $key }}{{ fail (printf "%s sets %s, which %s sets too" $source.name $key (get $setBy $key)) }}{{ end -}}
+{{- $_ := set $setBy $key $source.name -}}
+{{- $_ := set $actorEnv $key $value -}}
+{{- end -}}
+{{- end -}}
 {{- $actors = append $actors (dict
   "name" $user.name
   "atespace" $p.atespace
   "image" $o.image
-  "env" (merge (dict "OPENCODE_MCP_SERVERS" (toJson $mcp)) $gitEnv $env)
+  "env" $actorEnv
   "resources" (dict "cpuMillicores" $p.cpuMillicores "memoryBytes" $p.memoryBytes)
   "wakeupProbe" (dict "path" "/" "port" 80)
   "warm" false

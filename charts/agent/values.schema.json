@@ -383,6 +383,16 @@
                     "type": "string",
                     "minLength": 1
                   },
+                  "env": {
+                    "type": "object",
+                    "description": "Env vars of the actor. No secrets: a credential stays in the egress proxy.",
+                    "propertyNames": {
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                    },
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
                   "connectors": {
                     "type": "array",
                     "items": {
@@ -412,6 +422,16 @@
                     "items": {
                       "type": "string",
                       "pattern": "^https://"
+                    }
+                  },
+                  "env": {
+                    "type": "object",
+                    "description": "Env vars of the actor. No secrets: a credential stays in the egress proxy.",
+                    "propertyNames": {
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                    },
+                    "additionalProperties": {
+                      "type": "string"
                     }
                   },
                   "mcp": {
