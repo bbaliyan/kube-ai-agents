@@ -12,9 +12,9 @@ api: api.ate-system.svc:443
 
 # The requests that a suspended actor does not get: "METHOD /path", matched exactly. The gate answers them with 503.
 # These are the background requests of the OpenCode web UI: the event stream, the health poll, the poll of the
-# automation list, and the config that the UI reads again when the event stream breaks. The last two are the busy probe of substrate-idle-suspend, so
-# the probe never wakes a suspended actor and never opens the wake window of the gate. The UI also reads the session list,
-# but a page load first fetches the page itself, which wakes the actor.
+# automation list, and the config that the UI reads again when the event stream breaks. The last two are the busy
+# probe of substrate-idle-suspend, so the probe never wakes a suspended actor and never opens the wake window of the
+# gate. The UI also reads the session list, but a page load first fetches the page itself, which wakes the actor.
 held:
   - GET /api/event
   - GET /api/info
