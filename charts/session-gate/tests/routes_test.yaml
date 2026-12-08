@@ -55,6 +55,31 @@ tests:
           path: spec.tls
           value: {}
 
+  - it: sends only a page load through the sign-in middlewares
+    documentSelector: {path: metadata.name, value: a-session-gate-ann}
+    set:
+      routes.signInMiddlewares: [{name: to-sign-in}]
+    asserts:
+      - equal:
+          path: spec.routes[0].match
+          value: Host(`ann.agents.example.test`) && HeaderRegexp(`Accept`, `text/html`)
+      - equal:
+          path: spec.routes[0].middlewares
+          value:
+            - {name: sign-in, namespace: auth}
+            - {name: to-sign-in}
+            - {name: a-session-gate-ann-auth}
+            - {name: a-session-gate-ann-target}
+      - equal:
+          path: spec.routes[1].match
+          value: Host(`ann.agents.example.test`)
+      - equal:
+          path: spec.routes[1].middlewares
+          value:
+            - {name: sign-in, namespace: auth}
+            - {name: a-session-gate-ann-auth}
+            - {name: a-session-gate-ann-target}
+
   - it: names the certificate Secret when it is set
     documentSelector: {path: metadata.name, value: a-session-gate-ann}
     set:

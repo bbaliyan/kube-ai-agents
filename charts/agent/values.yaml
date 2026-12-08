@@ -195,9 +195,10 @@ agent:
     access:
       # The /oauth2/auth address of oauth2-proxy, for example http://oauth2-proxy.auth.svc:4180/oauth2/auth.
       forwardAuthUrl: ""
-      # Middlewares that run before the ForwardAuth, as {name, namespace}, such as one that sends a user with no
-      # session to the sign-in page.
+      # Middlewares that run before the ForwardAuth, as {name, namespace}.
       middlewares: []
+      # Middlewares for page loads only, such as one that sends a user with no session to the sign-in page.
+      signInMiddlewares: []
       entryPoints: [websecure]
       # The Secret of the TLS certificate of the user hosts, in `namespace`. Each route serves TLS; empty uses the default
       # certificate of Traefik.

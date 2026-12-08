@@ -209,7 +209,7 @@ connectors:
 Before you install it:
 
 1. Install oauth2-proxy with your OIDC provider. Set its cookie domain to `.<baseHost>`, so one login covers every user host.
-2. If a user with no session must see the sign-in page, add a Middleware in the namespace of the agent that sends a 401 answer there, and name it in `opencode.access.middlewares`.
+2. If a user with no session must see the sign-in page, add a Middleware in the namespace of the agent that sends a 401 answer there. Name it in `opencode.access.signInMiddlewares`. Only page loads use it, so a background request of an old tab cannot break a sign-in.
 3. Label the namespace of the agent with `ate.dev/api-access=true`. The session gate reads the state of each actor from ate-api-server.
 4. Pin `opencode.image` and `opencode.sessionGate.image` to the digests of the images of this repository.
 5. For each connector with a credential, make its Secret in the namespace of the agent.
@@ -266,7 +266,7 @@ An agent of type `opencode` does steps 2 to 5 for you. To install it by hand:
 | `held` | `GET /api/event`, `GET /api/info`, `GET /api/config`, `GET /api/session/active`, `GET /api/session` | The requests that a suspended actor does not get, as `METHOD /path`. The UI reads `/api/config` again when the event stream breaks. The last two are the busy probe of `substrate-idle-suspend`. A tab that goes back to the session list without a reload gets 503 from a suspended actor. Opening a session or sending a message wakes it. |
 | `cacheSeconds` | `5` | How long a suspended state is cached. |
 | `allowFrom` | Traefik in the namespace `traefik` | The only senders that reach the gate. |
-| `routes` | none | One route for each user: `users` (`name`, `host`, `actor`, and `email` or `group`), `forwardAuthUrl`, `middlewares`, `entryPoints`, `tlsSecretName` and `headers`. |
+| `routes` | none | One route for each user: `users` (`name`, `host`, `actor`, and `email` or `group`), `forwardAuthUrl`, `middlewares`, `signInMiddlewares`, `entryPoints`, `tlsSecretName` and `headers`. |
 
 A message wakes the actor in about 1 second. On a worker that has not unpacked the image yet, the resume can take longer than the router waits, and the router answers 503. The UI keeps the text, and the user sends it again.
 
