@@ -46,11 +46,13 @@ func newGate(next http.Handler, ate actorGetter, held []string, ttl time.Duratio
 
 func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	actor := r.Header.Get("ate-target-actor")
-	if actor != "" && g.held[r.Method+" "+r.URL.Path] && g.asleep(r.Context(), actor) {
-		http.Error(w, "the actor is suspended", http.StatusServiceUnavailable)
-		return
-	}
-	if actor != "" && !g.held[r.Method+" "+r.URL.Path] {
+	// Only a request to a sleeping actor wakes it. If requests to a running actor opened the wake
+	// window too, the polls of a busy tab would keep it open, and the reconnect after a suspend would pass.
+	if actor != "" && g.asleep(r.Context(), actor) {
+		if g.held[r.Method+" "+r.URL.Path] {
+			http.Error(w, "the actor is suspended", http.StatusServiceUnavailable)
+			return
+		}
 		g.wake(actor)
 	}
 	g.next.ServeHTTP(w, r)

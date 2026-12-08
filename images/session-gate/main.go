@@ -31,7 +31,7 @@ func main() {
 	api := flag.String("api", "api.ate-system.svc:443", "address of ate-api-server")
 	apiToken := flag.String("api-token", "/var/run/ate-api/token", "service account token for ate-api-server")
 	apiCA := flag.String("api-ca", "/var/run/ate-api/ca.pem", "CA of ate-api-server")
-	held := flag.String("held", "GET /api/event,GET /api/info,GET /api/config,GET /api/session/active,GET /api/session", "comma-separated requests that a suspended actor does not get")
+	held := flag.String("held", "GET /api/event,GET /api/info,GET /api/experimental/automation,GET /api/config,GET /api/session/active,GET /api/session", "comma-separated requests that a suspended actor does not get")
 	ttl := flag.Duration("cache", 5*time.Second, "how long a suspended state is cached")
 	flag.Parse()
 
