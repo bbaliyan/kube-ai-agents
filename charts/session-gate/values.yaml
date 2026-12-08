@@ -42,9 +42,11 @@ routes:
   # The /oauth2/auth address of oauth2-proxy, for example http://oauth2-proxy.auth.svc:4180/oauth2/auth. The ForwardAuth
   # of each user adds allowed_emails or allowed_groups, so oauth2-proxy lets only that user through.
   forwardAuthUrl: ""
-  # Middlewares that run before the ForwardAuth, as {name, namespace}. Use one that sends a user with no session to the
-  # sign-in page of oauth2-proxy: the ForwardAuth only answers 401.
+  # Middlewares that run before the ForwardAuth, as {name, namespace}.
   middlewares: []
+  # Middlewares for page loads only (an Accept header with text/html), after `middlewares`. Use one that sends a user
+  # with no session to the sign-in page: the ForwardAuth only answers 401. Other requests keep the 401.
+  signInMiddlewares: []
   entryPoints: [websecure]
   # The Secret of the TLS certificate of the hosts. Each route serves TLS; empty uses the default certificate of Traefik.
   tlsSecretName: ""

@@ -124,7 +124,7 @@ other. A chart that makes another shape needs a change here, or its sync fails.
 {{- $roleRules := "!has(object.rules) || object.rules.all(r, !has(r.nonResourceURLs) && has(r.apiGroups) && r.apiGroups == [''] && has(r.resources) && ((r.resources == ['services'] && has(r.resourceNames) && r.resourceNames == ['api'] && r.verbs.all(v, v == 'get')) || (r.resources == ['pods'] && r.verbs.all(v, v == 'list')) || (r.resources == ['pods/portforward'] && r.verbs.all(v, v in ['get', 'create']))))" -}}
 {{- /*
 A user route goes through the Middlewares of the consumer, then the ForwardAuth and the target of that user and no
-other, as <namespace>/<name>. The ForwardAuth names that user, and the target names the actor of that user.
+other, as <namespace>/<name>. The route of a page load also has the sign-in Middlewares of the consumer. The ForwardAuth names that user, and the target names the actor of that user.
 */ -}}
 {{- $userRoutes := dict -}}
 {{- $auths := dict -}}
@@ -135,17 +135,22 @@ other, as <namespace>/<name>. The ForwardAuth names that user, and the target na
 {{- $entryPoints = concat $entryPoints $o.access.entryPoints | uniq -}}
 {{- $consumer := list -}}
 {{- range $o.access.middlewares }}{{ $consumer = append $consumer (printf "%s/%s" (.namespace | default $namespace) .name) }}{{ end -}}
+{{- $signIn := list -}}
+{{- range $o.access.signInMiddlewares }}{{ $signIn = append $signIn (printf "%s/%s" (.namespace | default $namespace) .name) }}{{ end -}}
 {{- range $user := $o.users -}}
 {{- $prefix := printf "%s-session-gate-%s" $.Values.agent.name $user.name -}}
 {{- $who := ternary (printf "allowed_emails=%s" (urlquery ($user.email | default ""))) (printf "allowed_groups=%s" (urlquery ($user.group | default ""))) (not (empty $user.email)) -}}
 {{- $_ := set $auths (printf "%s-auth" $prefix) (printf "%s?%s" $o.access.forwardAuthUrl $who) -}}
 {{- $_ := set $targets (printf "%s-target" $prefix) (printf "%s/%s" $.Values.agent.atespace $user.name) -}}
-{{- $_ := set $userRoutes (printf "Host(`%s.%s`)" $user.name $o.baseHost) (concat $consumer (list (printf "%s/%s-auth" $namespace $prefix) (printf "%s/%s-target" $namespace $prefix))) -}}
+{{- $match := printf "Host(`%s.%s`)" $user.name $o.baseHost -}}
+{{- $own := list (printf "%s/%s-auth" $namespace $prefix) (printf "%s/%s-target" $namespace $prefix) -}}
+{{- $_ := set $userRoutes $match (concat $consumer $own) -}}
+{{- if $signIn }}{{ $_ := set $userRoutes (printf "%s && HeaderRegexp(`Accept`, `text/html`)" $match) (concat $consumer $signIn $own) }}{{ end -}}
 {{- end -}}
 {{- end -}}
 {{- $matches := list -}}
 {{- if $host }}{{ $matches = append $matches (printf "(r.match == 'Host(`%s`)' && !has(r.middlewares))" $host) }}{{ end -}}
-{{- if $userRoutes }}{{ $matches = append $matches (printf "(r.match in %s && has(r.middlewares) && r.middlewares.map(m, (has(m.namespace) ? m.namespace : object.metadata.namespace) + '/' + m.name) == %s[r.match])" (toJson $userRoutes) (toJson $userRoutes)) }}{{ end -}}
+{{- if $userRoutes }}{{ $matches = append $matches (printf "(r.match in %s && has(r.middlewares) && r.middlewares.map(m, (has(m.namespace) ? m.namespace : object.metadata.namespace) + '/' + m.name) == %s[r.match])" (toRawJson $userRoutes) (toRawJson $userRoutes)) }}{{ end -}}
 {{- $route := "false" -}}
 {{- if $matches -}}
 {{- $route = printf "object.spec.routes.all(r, (%s) && !has(r.priority) && !has(r.syntax) && !has(r.observability) && has(r.services) && r.services.all(s, (!has(s.kind) || s.kind == 'Service') && (!has(s.namespace) || s.namespace == object.metadata.namespace) && !s.name.contains('@') && !has(s.middlewares) && !has(s.serversTransport)))" (join " || " $matches) -}}

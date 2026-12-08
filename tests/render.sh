@@ -297,6 +297,9 @@ agent.pop("modelEndpoint", None)
 agent["model"] = "openai/m"
 agent["modelGateway"] = {"enabled": True, "trustedCaPem": "x", "routes": [
     {"name": "m", "provider": "openai", "url": "https://llm.example.test/v1", "apiKeySecret": {"name": "llm-key", "key": "token"}}]}
+# A sign-in Middleware too, so the route of a page load meets the route policy.
+coder = next(a for a in values["agents"] if a["type"] == "opencode")
+coder["opencode"]["access"]["signInMiddlewares"] = [{"name": "to-sign-in"}]
 yaml.safe_dump(values, open(sys.argv[2], "w"))
 PY
 render_chain deploy "$work/routed.yaml"

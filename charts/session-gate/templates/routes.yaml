@@ -40,17 +40,25 @@ metadata:
   labels: {{ toYaml $labels | nindent 4 }}
 spec:
   entryPoints: {{ toJson $r.entryPoints }}
+  {{- $host := printf "Host(`%s`)" (required (printf "routes.users[%s] needs a host" .name) .host) }}
+  {{- $matches := list (dict "match" $host "signIn" (list)) }}
+  {{- /* A sign-in redirect sets a cookie. If a background request got one, it would break a sign-in that waits. */}}
+  {{- if $r.signInMiddlewares }}
+  {{- $matches = prepend $matches (dict "match" (printf "%s && HeaderRegexp(`Accept`, `text/html`)" $host) "signIn" $r.signInMiddlewares) }}
+  {{- end }}
   routes:
-    - match: {{ printf "Host(`%s`)" (required (printf "routes.users[%s] needs a host" .name) .host) | quote }}
+    {{- range $matches }}
+    - match: {{ .match | quote }}
       kind: Rule
       middlewares:
-        {{- range $r.middlewares }}
+        {{- range concat ($r.middlewares | default list) .signIn }}
         - {{ toJson . }}
         {{- end }}
         - {name: {{ $user }}-auth}
         - {name: {{ $user }}-target}
       services:
         - {name: {{ $gate }}, port: 8080}
+    {{- end }}
   {{- /* Without a tls block, Traefik serves the route over plain HTTP only. */}}
   tls: {{ ternary (dict "secretName" $r.tlsSecretName) dict (not (empty $r.tlsSecretName)) | toJson }}
 {{- end }}

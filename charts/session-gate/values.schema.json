@@ -25,6 +25,15 @@
             "properties": {"name": {"type": "string", "minLength": 1}, "namespace": {"type": "string"}}
           }
         },
+        "signInMiddlewares": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {"name": {"type": "string", "minLength": 1}, "namespace": {"type": "string"}}
+          }
+        },
         "entryPoints": {"type": "array", "minItems": 1, "items": {"type": "string"}},
         "tlsSecretName": {"type": "string"},
         "headers": {"type": "object", "additionalProperties": {"type": "string"}},

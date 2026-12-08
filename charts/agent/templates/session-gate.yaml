@@ -35,6 +35,7 @@ kind: Application
           "routes" (dict
             "forwardAuthUrl" (required "agent.opencode.access.forwardAuthUrl is required, the /oauth2/auth address of oauth2-proxy" $o.access.forwardAuthUrl)
             "middlewares" $o.access.middlewares
+            "signInMiddlewares" $o.access.signInMiddlewares
             "entryPoints" $o.access.entryPoints
             "tlsSecretName" $o.access.tlsSecretName
             "headers" (dict "Authorization" (printf "Basic %s" (printf "opencode:%s" $o.serverPassword | b64enc)))
