@@ -145,6 +145,25 @@ func TestWakingRequestClearsTheCache(t *testing.T) {
 	}
 }
 
+func TestRequestToARunningActorDoesNotStopTheHolding(t *testing.T) {
+	g := newTestGate(map[string]ateapi.ActorState{"dev/alice": running})
+	g.send("POST", "/api/session/s1/prompt", "dev/alice")
+	g.ate.states["dev/alice"] = suspended
+	if code := g.send("GET", "/api/event", "dev/alice"); code != http.StatusServiceUnavailable {
+		t.Errorf("got %d, want 503 right after the suspend", code)
+	}
+}
+
+func TestRequestWithAFailedLookupStartsAWake(t *testing.T) {
+	g := newTestGate(map[string]ateapi.ActorState{"dev/alice": suspended})
+	g.ate.err = errors.New("api down")
+	g.send("GET", "/", "dev/alice")
+	g.ate.err = nil
+	if code := g.send("GET", "/api/event", "dev/alice"); code != http.StatusOK {
+		t.Errorf("got %d, want 200: the request may have woken the actor", code)
+	}
+}
+
 func TestNothingIsHeldWhileTheActorWakes(t *testing.T) {
 	g := newTestGate(map[string]ateapi.ActorState{"dev/alice": suspended})
 	g.send("POST", "/api/session/s1/prompt", "dev/alice")

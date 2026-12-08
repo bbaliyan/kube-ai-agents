@@ -268,7 +268,7 @@ The mocks do not test the model: not the choice of tools, not a long context and
 
 ## Session gate
 
-The router of Agent Substrate wakes a suspended actor on every request. An open OpenCode tab polls `GET /api/info` every 10 seconds and reconnects its event stream 1 second after it breaks, so it wakes the actor again within seconds of a suspend. `charts/session-gate` fixes this until upstream can tell keepalives from real traffic (agent-substrate/substrate#465).
+The router of Agent Substrate wakes a suspended actor on every request. An open OpenCode tab polls `GET /api/info` every 10 seconds, polls `GET /api/experimental/automation` every 30 seconds and reconnects its event stream 1 second after it breaks, so it wakes the actor again within seconds of a suspend. `charts/session-gate` fixes this until upstream can tell keepalives from real traffic (agent-substrate/substrate#465).
 
 The gate sits between the ingress and atenet-router. For each request, it reads the header `ate-target-actor` (`<atespace>/<actor>`). If the actor is suspended and the request is one of `held`, the gate answers 503 and does not forward it. Every other request goes to the router, so a page load or a message wakes the actor. The UI keeps its input open while the gate answers 503. An unknown actor, or a failed lookup, is forwarded.
 
@@ -286,7 +286,7 @@ An agent of type `opencode` does steps 2 to 5 for you. To install it by hand:
 |---|---|---|
 | `router` | `atenet-router.ate-system.svc:443` | The address of the router. The host is the name on its certificate. |
 | `api` | `api.ate-system.svc:443` | The address of ate-api-server. The host is the audience of the token. |
-| `held` | `GET /api/event`, `GET /api/info`, `GET /api/config`, `GET /api/session/active`, `GET /api/session` | The requests that a suspended actor does not get, as `METHOD /path`. The UI reads `/api/config` again when the event stream breaks. The last two are the busy probe of `substrate-idle-suspend`. A tab that goes back to the session list without a reload gets 503 from a suspended actor. Opening a session or sending a message wakes it. |
+| `held` | `GET /api/event`, `GET /api/info`, `GET /api/experimental/automation`, `GET /api/config`, `GET /api/session/active`, `GET /api/session` | The requests that a suspended actor does not get, as `METHOD /path`. The UI reads `/api/config` again when the event stream breaks. The last two are the busy probe of `substrate-idle-suspend`. A tab that goes back to the session list without a reload gets 503 from a suspended actor. Opening a session or sending a message wakes it. |
 | `cacheSeconds` | `5` | How long a suspended state is cached. |
 | `allowFrom` | Traefik in the namespace `traefik` | The only senders that reach the gate. |
 | `routes` | none | One route for each user: `users` (`name`, `host`, `actor`, and `email` or `group`), `forwardAuthUrl`, `middlewares`, `signInMiddlewares`, `entryPoints`, `tlsSecretName` and `headers`. |

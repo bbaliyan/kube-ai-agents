@@ -46,12 +46,19 @@ func newGate(next http.Handler, ate actorGetter, held []string, ttl time.Duratio
 
 func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	actor := r.Header.Get("ate-target-actor")
-	if actor != "" && g.held[r.Method+" "+r.URL.Path] && g.asleep(r.Context(), actor) {
-		http.Error(w, "the actor is suspended", http.StatusServiceUnavailable)
-		return
-	}
-	if actor != "" && !g.held[r.Method+" "+r.URL.Path] {
-		g.wake(actor)
+	// Only a request to a sleeping actor wakes it. If requests to a running actor opened the wake
+	// window too, the polls of a busy tab would keep it open, and the reconnect after a suspend would pass.
+	if actor != "" {
+		held := g.held[r.Method+" "+r.URL.Path]
+		asleep, err := g.asleep(r.Context(), actor)
+		if asleep && held {
+			http.Error(w, "the actor is suspended", http.StatusServiceUnavailable)
+			return
+		}
+		// With an unknown state, the request may be the one that wakes the actor.
+		if !held && (asleep || err != nil) {
+			g.wake(actor)
+		}
 	}
 	g.next.ServeHTTP(w, r)
 }
@@ -59,40 +66,40 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // asleep reports whether the actor is suspended or on its way there. Only that answer is cached:
 // a cached "running" would let a reconnect through just after a suspend, and that wakes the actor.
 // An error or an unknown actor counts as awake, so the router decides.
-func (g *gate) asleep(ctx context.Context, actor string) bool {
+func (g *gate) asleep(ctx context.Context, actor string) (bool, error) {
 	start := g.now()
 	g.mu.Lock()
 	waking := start.Before(g.woke[actor].Add(wakeWindow))
 	until, cached := g.until[actor]
 	g.mu.Unlock()
 	if waking {
-		return false
+		return false, nil
 	}
 	if cached && start.Before(until) {
-		return true
+		return true, nil
 	}
 	atespace, name, ok := strings.Cut(actor, "/")
 	if !ok {
-		return false
+		return false, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	a, err := g.ate.GetActor(ctx, &ateapi.GetActorRequest{Actor: &ateapi.ObjectRef{Atespace: atespace, Name: name}})
 	if err != nil {
 		slog.Warn("actor state unknown, forwarding", "actor", actor, "err", err)
-		return false
+		return false, err
 	}
 	switch a.GetStatus().GetState() {
 	case ateapi.ActorState_ACTOR_STATE_SUSPENDING, ateapi.ActorState_ACTOR_STATE_SUSPENDED, ateapi.ActorState_ACTOR_STATE_REVERTING:
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		if !g.woke[actor].Before(start) {
-			return false // a request woke the actor during the lookup
+			return false, nil // a request woke the actor during the lookup
 		}
 		g.until[actor] = g.now().Add(g.ttl)
-		return true
+		return true, nil
 	}
-	return false
+	return false, nil
 }
 
 func (g *gate) wake(actor string) {
