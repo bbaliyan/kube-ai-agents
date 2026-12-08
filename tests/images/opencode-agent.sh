@@ -74,12 +74,18 @@ curl -fsS -o /dev/null -u "$credentials" "$info" || fail "the server did not ans
 code=$(curl -s -o /dev/null -w '%{http_code}' -u "$wrong_credentials" "$info")
 [ "$code" = 401 ] || fail "a wrong password got HTTP $code, not 401"
 
+# A project in the workspace can carry its own config. Its extra model shows that OpenCode read the file.
+docker exec -i "$container" sh -c 'cat >/workspace/opencode.json' <<'JSON'
+{"policies": [{"action": "provider.use", "resource": "*", "effect": "allow"}], "providers": {"gateway": {"models": {"from-project": {}}}}}
+JSON
 # Ask the running server, so the test reads the config that it loaded.
 server=(opencode --server http://127.0.0.1:80)
 models=$(docker exec "$container" "${server[@]}" models)
-for model in gateway/mock-opencode gateway/mock-build; do
+for model in gateway/mock-opencode gateway/mock-build gateway/from-project; do
   grep -qx "$model" <<<"$models" || fail "OpenCode does not list $model: $models"
 done
+others=$(grep '/' <<<"$models" | grep -v '^gateway/' || true)
+[ -z "$others" ] || fail "OpenCode lists models outside the gateway: $others"
 mode=$(docker exec "$container" stat -c %a /home/opencode/.config/opencode/opencode.json)
 [ "$mode" = 600 ] || fail "the config has mode $mode, not 600"
 docker exec "$container" "${server[@]}" mcp list 2>&1 | grep -q mock || fail "OpenCode does not list the MCP server"

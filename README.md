@@ -624,6 +624,8 @@ Each directory of `images/` is one image. CI builds each image on x86_64 and on 
 | `mock-mcp` | The MCP reference server `server-everything`, for tests. It serves Streamable HTTP on port 3001, at the path `/mcp`. |
 | `session-gate` | The session gate (see [Session gate](#session-gate)). It serves HTTP on port 8080. The build runs its unit tests. |
 
+The config allows only the model gateway as a provider. The public models that OpenCode ships with are off, and a project config cannot turn them on. A project config can change a setting such as the gateway URL, so the egress policy of the actor limits where it connects.
+
 The entrypoint of `opencode-agent` writes the OpenCode config from these variables, then starts the server:
 
 | Variable | What it sets |
