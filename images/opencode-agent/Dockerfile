@@ -11,7 +11,7 @@
 FROM registry.k8s.io/kubectl:v1.37.3@sha256:82f06779a0dcd86225ffdb96c005418b9716093a39907a5ecf686d7a22e6b788 AS kubectl
 FROM registry.gitlab.com/gitlab-org/cli:v1.135.0@sha256:66dd4726c935ff501ccb8d2b8aa87c88964fd5196e9b96e476c14f58952c9d2e AS glab
 
-FROM ghcr.io/anomalyco/opencode:2.4.5@sha256:43f16071bfdb76c734c30d9b93d56cbfd6702846f821ac28ada5d2dc386ba15a
+FROM ghcr.io/anomalyco/opencode:2.5.1@sha256:74533198ef795e10c1c9ba5379cf3df6c4ca7368574560c5cddfb0d926803f7e
 LABEL org.opencontainers.image.source="https://github.com/bbaliyan/kube-ai-agents" \
       org.opencontainers.image.description="OpenCode with git, ripgrep, jq, pdftotext, glab and kubectl" \
       org.opencontainers.image.licenses="Apache-2.0"
