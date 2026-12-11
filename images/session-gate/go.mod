@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	go.ate.dev/substrate v1.0.1
-	google.golang.org/grpc v1.85.0
+	google.golang.org/grpc v1.85.1
 )
 
 require (
