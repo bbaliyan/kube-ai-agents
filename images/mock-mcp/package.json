@@ -3,6 +3,6 @@
   "private": true,
   "description": "The MCP reference server that the mock-mcp image runs",
   "dependencies": {
-    "@modelcontextprotocol/server-everything": "2.4.1"
+    "@modelcontextprotocol/server-everything": "2.5.0"
   }
 }
