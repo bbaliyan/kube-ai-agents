@@ -1,152 +1,26 @@
 {{- /*
-The account that Argo CD deploys the Applications of this agent with, when application sync impersonation is on. The
-project of the agent names it for every destination. It lives in argocd, where no Application of the agent can make a
-Pod, so nothing that the agent deploys can run as it. The parent of the agent makes it before the Applications (wave -1)
-and Argo CD removes it after them, because their finalizers delete with this account too.
-*/ -}}
-{{- $name := printf "%s-deployer" .Values.agent.name -}}
-{{- $namespace := required "agent.namespace is required" .Values.agent.namespace -}}
-{{- /* The names that the charts substrate-registration and substrate-idle-suspend give their Role and RoleBinding. */ -}}
-{{- $controlPlaneRoles := list -}}
-{{- range list (list "registration" "substrate-registration") (list "idle-suspend" "substrate-idle-suspend") -}}
-{{- $release := printf "%s-%s" $.Values.agent.name (index . 0) -}}
-{{- $chart := index . 1 -}}
-{{- $full := ternary $release (printf "%s-%s" $release $chart) (contains $chart $release) -}}
-{{- $controlPlaneRoles = append $controlPlaneRoles ($full | trunc 40 | trimSuffix "-") -}}
-{{- end -}}
-{{- $manage := list "get" "list" "watch" "create" "update" "patch" "delete" -}}
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: {{ $name }}
-  namespace: argocd
-  annotations:
-    argocd.argoproj.io/sync-wave: "-1"
-automountServiceAccountToken: false
----
-# What the charts of an agent make in its own namespace. No Secrets, no Roles.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: {{ $name }}
-  namespace: {{ $namespace }}
-  annotations:
-    argocd.argoproj.io/sync-wave: "-1"
-rules:
-  - apiGroups: [""]
-    resources: [configmaps, serviceaccounts, services]
-    verbs: {{ toJson $manage }}
-  - apiGroups: [apps]
-    resources: [deployments]
-    verbs: {{ toJson $manage }}
-  - apiGroups: [batch]
-    resources: [cronjobs, jobs]
-    verbs: {{ toJson $manage }}
-  - apiGroups: [networking.k8s.io]
-    resources: [networkpolicies]
-    verbs: {{ toJson $manage }}
-  - apiGroups: [external-secrets.io]
-    resources: [externalsecrets]
-    verbs: {{ toJson $manage }}
-  - apiGroups: [generators.external-secrets.io]
-    resources: [passwords]
-    verbs: {{ toJson $manage }}
-  - apiGroups: [monitoring.coreos.com]
-    resources: [servicemonitors]
-    verbs: {{ toJson $manage }}
-  - apiGroups: [traefik.io]
-    resources: [ingressroutes, middlewares]
-    verbs: {{ toJson $manage }}
----
-# In the namespace of the control plane an agent only makes the two Roles of its Jobs, and their bindings. Kubernetes
-# lets an account grant only what it holds, so it holds the three rules of those Roles and neither bind nor escalate.
-# It reads, changes and deletes only its own Roles. A rule that a chart adds to its Role must be added here too, or
-# the sync fails.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: {{ $name }}
-  namespace: {{ .Values.substrate.namespace }}
-  annotations:
-    argocd.argoproj.io/sync-wave: "-1"
-rules:
-  # Argo CD applies a Role with kubectl auth reconcile, which reads the namespace first.
-  - apiGroups: [""]
-    resources: [namespaces]
-    resourceNames: [{{ .Values.substrate.namespace }}]
-    verbs: [get]
-  - apiGroups: [rbac.authorization.k8s.io]
-    resources: [roles, rolebindings]
-    verbs: [create]
-  - apiGroups: [rbac.authorization.k8s.io]
-    resources: [roles, rolebindings]
-    resourceNames: {{ toJson $controlPlaneRoles }}
-    verbs: [get, update, patch, delete]
-  - apiGroups: [""]
-    resources: [services]
-    resourceNames: [api]
-    verbs: [get]
-  - apiGroups: [""]
-    resources: [pods]
-    verbs: [list]
-  - apiGroups: [""]
-    resources: [pods/portforward]
-    verbs: [get, create]
-{{- range list $namespace .Values.substrate.namespace }}
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: {{ $name }}
-  namespace: {{ . }}
-  annotations:
-    argocd.argoproj.io/sync-wave: "-1"
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: {{ $name }}
-subjects:
-  - kind: ServiceAccount
-    name: {{ $name }}
-    namespace: argocd
-{{- end }}
-{{- $user := printf "system:serviceaccount:argocd:%s" $name }}
-{{- /*
 RBAC cannot say what a Role may hold within the rights of its writer, whom a binding may name, or where a route may
 point, and it cannot say what a Service or a ServiceMonitor may hold. The policies say it, for this account only. Each one allows the shape that the charts of an agent make, and no
 other. A chart that makes another shape needs a change here, or its sync fails.
 */ -}}
+{{- /* The Roles and the bindings that these policies limit are in deployer-rbac.yaml. */ -}}
+{{- $name := include "agent.deployerName" . -}}
+{{- $namespace := required "agent.namespace is required" .Values.agent.namespace -}}
+{{- $controlPlaneRoles := include "agent.controlPlaneRoles" . | fromJsonArray -}}
 {{- /* The routes of an agent: the host of its webhook shim, and the host of each user of an opencode agent. Without them, the account makes no route. */ -}}
-{{- $host := dig "ingressRoute" "host" "" (.Values.agent.webhook | default dict) -}}
-{{- if not (dig "ingressRoute" "enabled" false (.Values.agent.webhook | default dict)) }}{{ $host = "" }}{{ end -}}
-{{- if and $host (not (regexMatch `^[A-Za-z0-9.-]+$` $host)) }}{{ fail (printf "agent.webhook.ingressRoute.host must be a host name, got %q" $host) }}{{ end -}}
-{{- $entryPoints := dig "ingressRoute" "entryPoints" (list "websecure") (.Values.agent.webhook | default dict) -}}
+{{- $webhook := include "agent.webhookRoute" . | fromJson -}}
+{{- $host := $webhook.host -}}
+{{- $entryPoints := $webhook.entryPoints -}}
 {{- $roleRules := "!has(object.rules) || object.rules.all(r, !has(r.nonResourceURLs) && has(r.apiGroups) && r.apiGroups == [''] && has(r.resources) && ((r.resources == ['services'] && has(r.resourceNames) && r.resourceNames == ['api'] && r.verbs.all(v, v == 'get')) || (r.resources == ['pods'] && r.verbs.all(v, v == 'list')) || (r.resources == ['pods/portforward'] && r.verbs.all(v, v in ['get', 'create']))))" -}}
-{{- /*
-A user route goes through the Middlewares of the consumer, then the ForwardAuth and the target of that user and no
-other, as <namespace>/<name>. The route of a page load also has the sign-in Middlewares of the consumer. The ForwardAuth names that user, and the target names the actor of that user.
-*/ -}}
 {{- $userRoutes := dict -}}
 {{- $auths := dict -}}
 {{- $targets := dict -}}
-{{- if not $host }}{{ $entryPoints = list }}{{ end -}}
 {{- if eq .Values.agent.type "opencode" -}}
-{{- $o := .Values.agent.opencode -}}
-{{- $entryPoints = concat $entryPoints $o.access.entryPoints | uniq -}}
-{{- $consumer := list -}}
-{{- range $o.access.middlewares }}{{ $consumer = append $consumer (printf "%s/%s" (.namespace | default $namespace) .name) }}{{ end -}}
-{{- $signIn := list -}}
-{{- range $o.access.signInMiddlewares }}{{ $signIn = append $signIn (printf "%s/%s" (.namespace | default $namespace) .name) }}{{ end -}}
-{{- range $user := $o.users -}}
-{{- $prefix := printf "%s-session-gate-%s" $.Values.agent.name $user.name -}}
-{{- $who := ternary (printf "allowed_emails=%s" (urlquery ($user.email | default ""))) (printf "allowed_groups=%s" (urlquery ($user.group | default ""))) (not (empty $user.email)) -}}
-{{- $_ := set $auths (printf "%s-auth" $prefix) (printf "%s?%s" $o.access.forwardAuthUrl $who) -}}
-{{- $_ := set $targets (printf "%s-target" $prefix) (printf "%s/%s" $.Values.agent.atespace $user.name) -}}
-{{- $match := printf "Host(`%s.%s`)" $user.name $o.baseHost -}}
-{{- $own := list (printf "%s/%s-auth" $namespace $prefix) (printf "%s/%s-target" $namespace $prefix) -}}
-{{- $_ := set $userRoutes $match (concat $consumer $own) -}}
-{{- if $signIn }}{{ $_ := set $userRoutes (printf "%s && HeaderRegexp(`Accept`, `text/html`)" $match) (concat $consumer $signIn $own) }}{{ end -}}
-{{- end -}}
+{{- $opencode := include "agent.opencodeRoutes" . | fromJson -}}
+{{- $entryPoints = concat $entryPoints $opencode.entryPoints | uniq -}}
+{{- $userRoutes = $opencode.userRoutes -}}
+{{- $auths = $opencode.auths -}}
+{{- $targets = $opencode.targets -}}
 {{- end -}}
 {{- $matches := list -}}
 {{- if $host }}{{ $matches = append $matches (printf "(r.match == 'Host(`%s`)' && !has(r.middlewares))" $host) }}{{ end -}}

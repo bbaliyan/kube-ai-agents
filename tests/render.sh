@@ -268,7 +268,7 @@ is "the external-gitlab example names only example hosts" "$?" "$hosts"
 
 # ---- the deployment account of an agent -------------------------------------------------------
 # With application sync impersonation on, this account is all that the Applications of an agent have.
-helm template d "$repo/charts/instance/agent" -f "$repo/tests/values/agent/minimal.yaml" --show-only templates/deployer.yaml >"$work/deployer.yaml"
+helm template d "$repo/charts/instance/agent" -f "$repo/tests/values/agent/minimal.yaml" --show-only templates/access/deployer-rbac.yaml --show-only templates/access/deployer-policies.yaml >"$work/deployer.yaml"
 python3 - "$parent" <<'PY'
 import sys, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
@@ -415,7 +415,7 @@ PY
 is "the deployment account of the $deployed agent covers what its child charts make, and holds no more in the control plane namespace than their Roles need" "$?"
 done
 
-out="$(helm template d "$repo/charts/instance/agent" -f "$repo/tests/values/agent/minimal.yaml" --set agent.webhook=null --show-only templates/deployer.yaml)"
+out="$(helm template d "$repo/charts/instance/agent" -f "$repo/tests/values/agent/minimal.yaml" --set agent.webhook=null --show-only templates/access/deployer-rbac.yaml --show-only templates/access/deployer-policies.yaml)"
 grep -q 'expression: "false"' <<<"$out"
 is "the account of an agent without a webhook route can make no route" "$?" "$out"
 
@@ -466,28 +466,28 @@ agent_fails() { # name, expected text, helm arguments
   [ $? -ne 0 ] && grep -q "$text" <<<"$out" && ! grep -q 'kind: Application' <<<"$out"
   is "$name" "$?" "$out"
 }
-out="$(agent_chart --show-only templates/actor.yaml)"
+out="$(agent_chart --show-only templates/applications/actor.yaml)"
 grep -q 'CONFIG__MODEL: ollama/qwen3-coder:30b' <<<"$out" && grep -q 'OLLAMA__API_BASE: http://model.example.test:11434' <<<"$out" && grep -q 'CONFIG__CUSTOM_MODEL_MAX_TOKENS: "16000"' <<<"$out" \
   && grep -q 'name: pr-agent$' <<<"$out" && grep -q 'atespace: a$' <<<"$out"
 is "the actor has the model, the model address, the context length and the default actor name" "$?" "$out"
-out="$(agent_chart --set agent.actorName=reviewer --show-only templates/actor.yaml)"
+out="$(agent_chart --set agent.actorName=reviewer --show-only templates/applications/actor.yaml)"
 grep -q 'name: reviewer$' <<<"$out" && ! grep -q 'name: pr-agent$' <<<"$out"
 is "agent.actorName sets the name of the actor" "$?" "$out"
-out="$(agent_chart --set agent.model=openai/large --set agent.modelEndpoint=http://Model.example.test:4000/v1 --set agent.modelStreaming=true --show-only templates/actor.yaml)"
+out="$(agent_chart --set agent.model=openai/large --set agent.modelEndpoint=http://Model.example.test:4000/v1 --set agent.modelStreaming=true --show-only templates/applications/actor.yaml)"
 grep -q 'LITELLM__CUSTOM_LLM_PROVIDER: openai$' <<<"$out" && grep -q 'LITELLM__FORCE_STREAMING_CUSTOM_LLM_PROVIDER: openai$' <<<"$out" && grep -A1 'LITELLM__FORCE_STREAMING_API_BASE_SUBSTRINGS' <<<"$out" | grep -qF '["http://model.example.test:4000/v1"]'
 is "agent.modelStreaming sets the provider and the base URL that pr-agent streams for" "$?" "$out"
 
 # ---- the model gateway --------------------------------------------------------------------------
 gw=(--set agent.modelEndpoint= --set agent.modelGateway.enabled=true --set agent.model=openai/small --set-json 'agent.modelGateway.routes=[{"name":"small","provider":"ollama","url":"http://ollama.example.test:11434"}]')
-out="$(agent_chart "${gw[@]}" --show-only templates/actor.yaml)"
+out="$(agent_chart "${gw[@]}" --show-only templates/applications/actor.yaml)"
 grep -q 'OPENAI__API_BASE: http://model-gateway.a.svc.cluster.local:4000/v1' <<<"$out" && grep -q 'ate-secret://k8s.io/default/a/model-gateway/key' <<<"$out" \
   && grep -q 'model-gateway.a.svc.cluster.local' <<<"$out"
 is "with the model gateway, the actor calls the gateway of its namespace with the key of the gateway" "$?" "$out"
-out="$(agent_chart "${gw[@]}" --show-only templates/model-gateway.yaml)"
+out="$(agent_chart "${gw[@]}" --show-only templates/applications/model-gateway.yaml)"
 grep -q 'path: charts/services/model-gateway' <<<"$out" && grep -q 'timeoutSeconds: 290' <<<"$out" && grep -q 'agentType: pr-agent' <<<"$out" \
   && grep -q 'name: a-model-gateway' <<<"$out" && grep -q 'resources-finalizer.argocd.argoproj.io' <<<"$out"
 is "the gateway Application ends a call 10 seconds before pr-agent gives up, and answers the mock for the type of the agent" "$?" "$out"
-! agent_chart --show-only templates/model-gateway.yaml >/dev/null 2>&1
+! agent_chart --show-only templates/applications/model-gateway.yaml >/dev/null 2>&1
 is "without modelGateway.enabled there is no gateway" "$?"
 agent_fails "the gateway and a model endpoint of your own fail" 'leave agent.modelEndpoint and agent.modelApiKeySecret empty' "${gw[@]}" --set agent.modelEndpoint=http://model.example.test:11434
 agent_fails "a model that the gateway does not serve fails" 'serves no model "large"' "${gw[@]}" --set agent.model=openai/large
@@ -496,17 +496,17 @@ agent_fails "an ollama/ model with the gateway fails" 'start with openai/' "${gw
 agent_fails "a gateway timeout as long as the timeout of pr-agent fails" 'below agent.modelTimeoutSeconds' "${gw[@]}" --set agent.modelGateway.timeoutSeconds=300
 agent_fails "a pr-agent timeout of 10 seconds or less leaves the gateway no time and fails" 'at least 1' "${gw[@]}" --set agent.modelTimeoutSeconds=10
 agent_fails "a gateway timeout of 0 fails, and is not read as unset" 'timeoutSeconds' "${gw[@]}" --set agent.modelGateway.timeoutSeconds=0
-out="$(agent_chart "${gw[@]}" --set substrate.namespace=control --set agent.modelGateway.helmValues.key.name=other --show-only templates/model-gateway.yaml)"
+out="$(agent_chart "${gw[@]}" --set substrate.namespace=control --set agent.modelGateway.helmValues.key.name=other --show-only templates/applications/model-gateway.yaml)"
 grep -q 'kubernetes.io/metadata.name: control' <<<"$out" && grep -A2 '^        key:' <<<"$out" | grep -q 'name: model-gateway$'
 is "the gateway lets in the egress gateway of the control plane, and keeps the key name that the agent reads" "$?" "$out"
-out="$(agent_chart --set agent.modelEndpoint= --set agent.modelGateway.enabled=true --set agent.model=openai/mock --show-only templates/model-gateway.yaml)"
+out="$(agent_chart --set agent.modelEndpoint= --set agent.modelGateway.enabled=true --set agent.model=openai/mock --show-only templates/applications/model-gateway.yaml)"
 grep -q 'routes: \[\]' <<<"$out" && grep -q 'enabled: true' <<<"$out"
 is "a test agent with only the mock renders, with no route" "$?" "$out"
-out="$(agent_chart "${gw[@]}" --set agent.model=openai/mock --show-only templates/actor.yaml)"
+out="$(agent_chart "${gw[@]}" --set agent.model=openai/mock --show-only templates/applications/actor.yaml)"
 grep -q 'CONFIG__MODEL: openai/mock' <<<"$out"
 is "the mock model is a model of the gateway" "$?" "$out"
 agent_fails "the mock model fails when the mock is off" 'serves no model "mock"' "${gw[@]}" --set agent.model=openai/mock --set agent.modelGateway.mock.enabled=false
-out="$(agent_chart "${gw[@]}" --show-only templates/deployer.yaml)"
+out="$(agent_chart "${gw[@]}" --show-only templates/access/deployer-rbac.yaml --show-only templates/access/deployer-policies.yaml)"
 grep -q 'model-gateway' <<<"$out"
 is "the deployment account of the agent may write the network policy of the gateway" "$?" "$out"
 
@@ -543,24 +543,24 @@ is "a scripted mock with the name of the mock fails" "$?" "$out"
 out="$(gateway --set-json 'scriptedMocks={"s":{"steps":[{"tool":"echo","say":"x"}]}}' 2>&1)"
 [ $? -ne 0 ]
 is "a step that is both a tool call and a text fails" "$?" "$out"
-! grep -q 'LITELLM__' <<<"$(agent_chart --set agent.model=openai/large --show-only templates/actor.yaml)"
+! grep -q 'LITELLM__' <<<"$(agent_chart --set agent.model=openai/large --show-only templates/applications/actor.yaml)"
 is "without agent.modelStreaming the actor has no streaming setting" "$?"
 agent_fails "streaming with a model that is not openai/ fails" 'agent.modelStreaming needs a model name' --set agent.modelStreaming=true
-out="$(agent_chart --set agent.globalSettingsRepo=pr-agent-settings --set agent.useGroupSettingsFile=true --show-only templates/actor.yaml)"
+out="$(agent_chart --set agent.globalSettingsRepo=pr-agent-settings --set agent.useGroupSettingsFile=true --show-only templates/applications/actor.yaml)"
 grep -q 'CONFIG__GLOBAL_SETTINGS_REPO: pr-agent-settings$' <<<"$out" && grep -qE 'CONFIG__USE_GROUP_SETTINGS_FILE: .?true.?$' <<<"$out"
 is "agent.globalSettingsRepo and agent.useGroupSettingsFile turn on the shared settings" "$?" "$out"
-! grep -qE 'CONFIG__(GLOBAL_SETTINGS_REPO|USE_GROUP_SETTINGS_FILE)' <<<"$(agent_chart --show-only templates/actor.yaml)"
+! grep -qE 'CONFIG__(GLOBAL_SETTINGS_REPO|USE_GROUP_SETTINGS_FILE)' <<<"$(agent_chart --show-only templates/applications/actor.yaml)"
 is "by default the actor has no shared settings" "$?"
 agent_fails "subgroup settings without a settings project fail" 'agent.useGroupSettingsFile needs agent.globalSettingsRepo' --set agent.useGroupSettingsFile=true
 agent_fails "a settings project with a path fails" 'globalSettingsRepo' --set agent.globalSettingsRepo=group/pr-agent-settings
 for name in .. -settings settings. settings.git settings.atom; do
   agent_fails "the settings project name '$name' fails" 'globalSettingsRepo' --set-string "agent.globalSettingsRepo=$name"
 done
-grep -q 'CONFIG__OUTPUT_RUN_DETAILS' <<<"$(agent_chart --show-only templates/actor.yaml)" && ! grep -q 'CONFIG__OUTPUT_RUN_DETAILS' <<<"$(agent_chart --set agent.runDetails=false --show-only templates/actor.yaml)"
+grep -q 'CONFIG__OUTPUT_RUN_DETAILS' <<<"$(agent_chart --show-only templates/applications/actor.yaml)" && ! grep -q 'CONFIG__OUTPUT_RUN_DETAILS' <<<"$(agent_chart --set agent.runDetails=false --show-only templates/applications/actor.yaml)"
 is "agent.runDetails false leaves the run details setting out" "$?"
-! grep -q 'OTEL__IS_ENABLED' <<<"$(agent_chart --show-only templates/actor.yaml)"
+! grep -q 'OTEL__IS_ENABLED' <<<"$(agent_chart --show-only templates/applications/actor.yaml)"
 is "metrics are off when no endpoint is set" "$?"
-python3 - "$(agent_chart --set agent.metricsCollector.enabled=true --set 'agent.fallbackModels={ollama/small:8b,ollama/tiny:3b}' --set 'agent.modelContextLengths.ollama/small:8b=64000' --set 'agent.modelContextLengths.ollama/tiny:3b=8000' --show-only templates/actor.yaml)" <<'PY'
+python3 - "$(agent_chart --set agent.metricsCollector.enabled=true --set 'agent.fallbackModels={ollama/small:8b,ollama/tiny:3b}' --set 'agent.modelContextLengths.ollama/small:8b=64000' --set 'agent.modelContextLengths.ollama/tiny:3b=8000' --show-only templates/applications/actor.yaml)" <<'PY'
 import sys, yaml
 app = yaml.safe_load(sys.argv[1])
 command = app["spec"]["source"]["helm"]["valuesObject"]["actors"][0]["command"]
@@ -570,30 +570,30 @@ assert longest <= 3900, f"the inline command is {longest} characters, and the li
 assert "#" not in "".join(line.lstrip()[:1] for line in command[2].splitlines()), "a comment line is left in the inline command"
 PY
 is "the inline command of the actor with metrics and model lengths is under the 4096 character limit of Agent Substrate, with no comment lines" "$?"
-out="$(agent_chart --set agent.metricsCollector.enabled=true --show-only templates/actor.yaml)"
+out="$(agent_chart --set agent.metricsCollector.enabled=true --show-only templates/applications/actor.yaml)"
 grep -q 'OTEL__OTLP_ENDPOINT: http://pr-agent-metrics.a.svc.cluster.local:4318' <<<"$out" && grep -q 'ate-secret://k8s.io/default/a/pr-agent-metrics/password' <<<"$out" && ! grep -q 'GUNICORN_WORKERS' <<<"$out"
 is "the metrics collector is the OTLP endpoint of the actor, with the generated token sent by the egress proxy" "$?" "$out"
-out="$(agent_chart --set agent.metricsCollector.enabled=true --show-only templates/actor.yaml)"
+out="$(agent_chart --set agent.metricsCollector.enabled=true --show-only templates/applications/actor.yaml)"
 grep -q 'OTEL_RESOURCE_ATTRIBUTES: ate.actor=a/pr-agent' <<<"$out" && grep -q 'pr_agent.commands_in_flight' <<<"$out" && grep -q 'keep_base_url=True' <<<"$out" && grep -q 'runpy.run_module("gunicorn"' <<<"$out"
 is "with metrics the actor command has the in-flight patch, and the env names the actor" "$?" "$out"
-out="$(agent_chart --set agent.metricsCollector.enabled=true --set agent.atespace=ate --set agent.actorName=rev --show-only templates/actor.yaml)"
+out="$(agent_chart --set agent.metricsCollector.enabled=true --set agent.atespace=ate --set agent.actorName=rev --show-only templates/applications/actor.yaml)"
 grep -q 'OTEL_RESOURCE_ATTRIBUTES: ate.actor=ate/rev' <<<"$out"
 is "the actor label follows the atespace and the actor name" "$?" "$out"
-out="$(agent_chart --show-only templates/actor.yaml)"
+out="$(agent_chart --show-only templates/applications/actor.yaml)"
 ! grep -q 'commands_in_flight' <<<"$out" && ! grep -q 'OTEL_RESOURCE_ATTRIBUTES' <<<"$out" && grep -q 'keep_base_url=True' <<<"$out"
 is "without metrics the actor command has no in-flight patch and no resource attribute" "$?" "$out"
 out="$(helm template m "$repo/charts/types/pr-agent/metrics" --show-only templates/configmap.yaml)"
 grep -q 'set(attributes\["ate.actor"\], resource.attributes\["ate.actor"\])' <<<"$out" && grep -q 'set(attributes\["worker"\], resource.attributes\["service.instance.id"\])' <<<"$out" && ! grep -q 'action: delete' <<<"$out" && grep -q 'processors: \[memory_limiter, filter/pr_agent, transform/actor\]' <<<"$out"
 is "the collector copies ate.actor and the worker id to labels, after the pr_agent filter" "$?" "$out"
-out="$(agent_chart --set agent.metricsCollector.enabled=true --set agent.metricsApiKeySecret.name=metrics-token --set agent.metricsApiKeySecret.key=token --show-only templates/metrics.yaml)"
+out="$(agent_chart --set agent.metricsCollector.enabled=true --set agent.metricsApiKeySecret.name=metrics-token --set agent.metricsApiKeySecret.key=token --show-only templates/types/pr-agent/metrics.yaml)"
 grep -q 'generateToken: false' <<<"$out" && grep -q 'name: metrics-token' <<<"$out" && grep -q 'key: token' <<<"$out"
 is "a metrics Secret of your own turns the generated token off" "$?" "$out"
 ! grep -q 'name: a-metrics' <<<"$(agent_chart)"
 is "the metrics Application is off by default" "$?"
-out="$(agent_chart --set agent.metricsCollector.enabled=true --set agent.dashboard.enabled=true --set agent.atespace=ate --set agent.actorName=rev --show-only templates/metrics.yaml)"
+out="$(agent_chart --set agent.metricsCollector.enabled=true --set agent.dashboard.enabled=true --set agent.atespace=ate --set agent.actorName=rev --show-only templates/types/pr-agent/metrics.yaml)"
 grep -q 'actor: ate/rev' <<<"$out" && grep -A4 'dashboard:' <<<"$out" | grep -q 'enabled: true'
 is "the dashboard value reaches the metrics chart with the actor" "$?" "$out"
-out="$(agent_chart --set agent.metricsCollector.enabled=true --show-only templates/metrics.yaml)"
+out="$(agent_chart --set agent.metricsCollector.enabled=true --show-only templates/types/pr-agent/metrics.yaml)"
 grep -A4 'dashboard:' <<<"$out" | grep -q 'enabled: false'
 is "the dashboard is off by default" "$?" "$out"
 grep -q 'substrateNamespace: ate-system' <<<"$out"
@@ -628,14 +628,14 @@ assert d["time"]["from"] == "now-24h" and "ai-agent" in d["tags"] and d["graphTo
 assert all("ate_actor=\"ate/rev\"" in e for e in exprs), exprs
 '
 is "the dashboard ConfigMap holds JSON with the uid, the title, 22 panels (18 and 4 section rows), every number on the time range, the actor in every metrics query, and a namespace in every log query" "$?"
-! grep -q 'PR_REVIEWER__ENABLE_LARGE_PR_CHUNKING' <<<"$(agent_chart --set agent.largeReviews=false --show-only templates/actor.yaml)" && grep -q 'PR_REVIEWER__MAX_NUMBER_OF_CALLS: "5"' <<<"$(agent_chart --set agent.maxReviewCalls=5 --show-only templates/actor.yaml)"
+! grep -q 'PR_REVIEWER__ENABLE_LARGE_PR_CHUNKING' <<<"$(agent_chart --set agent.largeReviews=false --show-only templates/applications/actor.yaml)" && grep -q 'PR_REVIEWER__MAX_NUMBER_OF_CALLS: "5"' <<<"$(agent_chart --set agent.maxReviewCalls=5 --show-only templates/applications/actor.yaml)"
 is "agent.largeReviews and agent.maxReviewCalls set the chunking" "$?"
-grep -q 'CONFIG__AI_TIMEOUT: "300"' <<<"$(agent_chart --set agent.modelTimeoutSeconds=300 --show-only templates/actor.yaml)"
+grep -q 'CONFIG__AI_TIMEOUT: "300"' <<<"$(agent_chart --set agent.modelTimeoutSeconds=300 --show-only templates/applications/actor.yaml)"
 is "agent.modelTimeoutSeconds sets the model timeout" "$?"
-out="$(agent_chart --set agent.model=openai/example-model --set agent.modelEndpoint=https://llm.example.test/v1 --set agent.egressTrustBundle=true --set agent.modelApiKeySecret.name=model-key --set agent.modelApiKeySecret.key=api-key --show-only templates/actor.yaml)"
+out="$(agent_chart --set agent.model=openai/example-model --set agent.modelEndpoint=https://llm.example.test/v1 --set agent.egressTrustBundle=true --set agent.modelApiKeySecret.name=model-key --set agent.modelApiKeySecret.key=api-key --show-only templates/applications/actor.yaml)"
 grep -q 'OPENAI__API_BASE: https://llm.example.test/v1' <<<"$out" && grep -q 'OPENAI__KEY: replaced-by-the-egress-proxy' <<<"$out" && grep -q 'SSL_CERT_FILE' <<<"$out" && grep -q 'egressTrustBundle: true' <<<"$out"
 is "an https model server with a key trusts the egress CA and gets a placeholder key" "$?" "$out"
-out="$(agent_chart --set agent.gitlabExtraUrls=null --show-only templates/actor.yaml 2>&1)"
+out="$(agent_chart --set agent.gitlabExtraUrls=null --show-only templates/applications/actor.yaml 2>&1)"
 grep -q 'kind: Application' <<<"$out"
 is "a null agent.gitlabExtraUrls renders" "$?" "$out"
 agent_fails "an agent with no model endpoint fails" 'agent.modelEndpoint' --set agent.modelEndpoint=
@@ -654,28 +654,28 @@ agent_fails "a metrics endpoint on the model host fails" 'agent.metricsEndpoint 
 agent_fails "a model key Secret with no key fails" 'agent.modelApiKeySecret needs a key' --set agent.modelApiKeySecret.name=model-key
 agent_fails "a model key Secret with no name fails" 'agent.modelApiKeySecret needs a name' --set agent.modelApiKeySecret.key=api-key
 agent_fails "a review call cap that is not a number fails" 'agent.maxReviewCalls' --set agent.maxReviewCalls=abc
-grep -q 'CONFIG__FALLBACK_MODELS: .\["ollama/small:8b","ollama/tiny:3b"\]' <<<"$(agent_chart --set 'agent.fallbackModels={ollama/small:8b,ollama/tiny:3b}' --show-only templates/actor.yaml)" && grep -q 'CONFIG__FALLBACK_MODELS: .\[\]' <<<"$(agent_chart --show-only templates/actor.yaml)"
+grep -q 'CONFIG__FALLBACK_MODELS: .\["ollama/small:8b","ollama/tiny:3b"\]' <<<"$(agent_chart --set 'agent.fallbackModels={ollama/small:8b,ollama/tiny:3b}' --show-only templates/applications/actor.yaml)" && grep -q 'CONFIG__FALLBACK_MODELS: .\[\]' <<<"$(agent_chart --show-only templates/applications/actor.yaml)"
 is "agent.fallbackModels sets the fallback list, empty by default" "$?"
-out="$(agent_chart --set 'agent.fallbackModels={ollama/small:8b}' --show-only templates/actor.yaml)"; plain="$(agent_chart --show-only templates/actor.yaml)"
+out="$(agent_chart --set 'agent.fallbackModels={ollama/small:8b}' --show-only templates/applications/actor.yaml)"; plain="$(agent_chart --show-only templates/applications/actor.yaml)"
 grep -q 'CONFIG__RETRY_SAME_MODEL_ON_TIMEOUT: "false"' <<<"$out" && grep -q 'CONFIG__NUM_RETRIES: "1"' <<<"$out" && ! grep -q 'RETRY_SAME_MODEL_ON_TIMEOUT' <<<"$plain" && grep -q 'CONFIG__AI_TIMEOUT: "300"' <<<"$plain"
 is "with fallbackModels the actor fails over at once, and the timeout defaults to 300 seconds" "$?"
-out="$(agent_chart --set 'agent.fallbackModels={ollama/small:8b}' --set agent.retrySameModelOnTimeout=true --set agent.modelRetries=3 --show-only templates/actor.yaml)"; plain="$(agent_chart --set agent.modelRetries=0 --show-only templates/actor.yaml)"
+out="$(agent_chart --set 'agent.fallbackModels={ollama/small:8b}' --set agent.retrySameModelOnTimeout=true --set agent.modelRetries=3 --show-only templates/applications/actor.yaml)"; plain="$(agent_chart --set agent.modelRetries=0 --show-only templates/applications/actor.yaml)"
 grep -q 'CONFIG__RETRY_SAME_MODEL_ON_TIMEOUT: "true"' <<<"$out" && grep -q 'CONFIG__NUM_RETRIES: "3"' <<<"$out" && grep -q 'CONFIG__NUM_RETRIES: "0"' <<<"$plain"
 is "agent.retrySameModelOnTimeout and agent.modelRetries override the failover defaults" "$?"
-grep -q 'GUNICORN_WORKERS: "4"' <<<"$(agent_chart --set agent.workers=4 --show-only templates/actor.yaml)" && ! grep -q 'GUNICORN_' <<<"$(agent_chart --show-only templates/actor.yaml)"
+grep -q 'GUNICORN_WORKERS: "4"' <<<"$(agent_chart --set agent.workers=4 --show-only templates/applications/actor.yaml)" && ! grep -q 'GUNICORN_' <<<"$(agent_chart --show-only templates/applications/actor.yaml)"
 is "agent.workers overrides the worker processes, and none is set by default so pr-agent counts them from the CPUs" "$?"
-grep -q 'GUNICORN_MAX_WORKERS: "8"' <<<"$(agent_chart --set agent.maxWorkers=8 --show-only templates/actor.yaml)"
+grep -q 'GUNICORN_MAX_WORKERS: "8"' <<<"$(agent_chart --set agent.maxWorkers=8 --show-only templates/applications/actor.yaml)"
 is "agent.maxWorkers sets the ceiling of the automatic worker count" "$?"
 agent_fails "zero workers fail" 'agent.workers' --set agent.workers=0
 agent_fails "a zero ceiling fails" 'agent.maxWorkers' --set agent.maxWorkers=0
 agent_fails "a model retry count above 10 fails" 'agent.modelRetries' --set agent.modelRetries=11
-out="$(agent_chart --set 'agent.fallbackModels={ollama/small:8b}' --set agent.contextLength=16000 --set 'agent.modelContextLengths.ollama/small:8b=64000' --show-only templates/actor.yaml)"
+out="$(agent_chart --set 'agent.fallbackModels={ollama/small:8b}' --set agent.contextLength=16000 --set 'agent.modelContextLengths.ollama/small:8b=64000' --show-only templates/applications/actor.yaml)"
 grep -q 'MAX_TOKENS.update({"ollama/small:8b":64000})' <<<"$out" && grep -A1 'CONFIG__MAX_MODEL_TOKENS' <<<"$out" | grep -q '64000' && grep -A1 'CONFIG__CUSTOM_MODEL_MAX_TOKENS' <<<"$out" | grep -q '16000'
 is "modelContextLengths gives a model its own limit and raises the cap to the largest" "$?" "$out"
-! grep -q 'MAX_TOKENS.update' <<<"$(agent_chart --show-only templates/actor.yaml)"
+! grep -q 'MAX_TOKENS.update' <<<"$(agent_chart --show-only templates/applications/actor.yaml)"
 is "without modelContextLengths the command does not touch the table of pr-agent" "$?"
 agent_fails "a limit for a model that the agent does not use fails" 'agent.modelContextLengths names' --set 'agent.modelContextLengths.ollama/other=1000'
-grep -q 'CONFIG__CUSTOM_MODEL_MAX_TOKENS' <<<"$(agent_chart --set agent.contextLength=1000000 --show-only templates/actor.yaml)" && grep -A1 'CONFIG__CUSTOM_MODEL_MAX_TOKENS' <<<"$(agent_chart --set-json agent.contextLength=1000000 --show-only templates/actor.yaml)" | grep -q '"1000000"'
+grep -q 'CONFIG__CUSTOM_MODEL_MAX_TOKENS' <<<"$(agent_chart --set agent.contextLength=1000000 --show-only templates/applications/actor.yaml)" && grep -A1 'CONFIG__CUSTOM_MODEL_MAX_TOKENS' <<<"$(agent_chart --set-json agent.contextLength=1000000 --show-only templates/applications/actor.yaml)" | grep -q '"1000000"'
 is "a context length of one million stays a whole number" "$?"
 many="$(python3 -c 'import json; print(json.dumps(["ollama/a-model-with-a-long-name-%02d" % i for i in range(100)]))')"
 lengths="$(python3 -c 'import json; print(json.dumps({"ollama/a-model-with-a-long-name-%02d" % i: 1000 for i in range(100)}))')"
@@ -831,20 +831,20 @@ refuse "two opencode agents with one user in one atespace fail" 'two agents use 
 
 
 # ---- the webhook and the registration -------------------------------------------------------
-out="$(agent_chart --set agent.webhook.port=8080 --set 'agent.webhook.allowFrom[0].podSelector.matchLabels.app=sender' --set agent.hopToken=custom-hop --set agent.webhook.hopToken=other --show-only templates/webhook.yaml)"
+out="$(agent_chart --set agent.webhook.port=8080 --set 'agent.webhook.allowFrom[0].podSelector.matchLabels.app=sender' --set agent.hopToken=custom-hop --set agent.webhook.hopToken=other --show-only templates/types/pr-agent/webhook.yaml)"
 grep -q 'hopToken: custom-hop' <<<"$out" && ! grep -q 'hopToken: other' <<<"$out" && grep -q 'name: a-webhook$' <<<"$out" && grep -q 'name: pr-agent$' <<<"$out"
 is "the shim gets its name, the actor and the hop token of the agent, whatever the webhook values say" "$?" "$out"
 ! grep -q 'name: a-webhook' <<<"$(agent_chart)"
 is "an empty agent.webhook renders no shim" "$?"
-out="$(agent_chart --set agent.webhook.port=8080 --set 'agent.webhook.allowFrom[0].podSelector.matchLabels.app=sender' --set agent.webhook.pipeline.enabled=true --set agent.webhook.pipeline.issuer=https://gitlab.example.test --set agent.webhook.pipeline.jwksUri=https://gitlab.example.test/oauth/discovery/keys --set 'agent.webhook.pipeline.namespacePaths={team}' --show-only templates/webhook.yaml)"
+out="$(agent_chart --set agent.webhook.port=8080 --set 'agent.webhook.allowFrom[0].podSelector.matchLabels.app=sender' --set agent.webhook.pipeline.enabled=true --set agent.webhook.pipeline.issuer=https://gitlab.example.test --set agent.webhook.pipeline.jwksUri=https://gitlab.example.test/oauth/discovery/keys --set 'agent.webhook.pipeline.namespacePaths={team}' --show-only templates/types/pr-agent/webhook.yaml)"
 grep -q 'issuer: https://gitlab.example.test' <<<"$out" && grep -q 'jwksUri: https://gitlab.example.test/oauth/discovery/keys' <<<"$out" && grep -q -- '- team' <<<"$out"
 is "the pipeline route values pass through in full, with no defaulting" "$?" "$out"
-! grep -q 'accessBindings' <<<"$(agent_chart --show-only templates/registration.yaml)"
+! grep -q 'accessBindings' <<<"$(agent_chart --show-only templates/applications/registration.yaml)"
 is "the registration has no access binding when idle suspend is off" "$?"
-out="$(agent_chart --show-only templates/registration.yaml)"
+out="$(agent_chart --show-only templates/applications/registration.yaml)"
 ! grep -q 'unregister' <<<"$out"
 is "the registration has no unregister value by default, so an older registration chart still renders" "$?"
-out="$(agent_chart --set agent.registration.unregister=true --show-only templates/registration.yaml)"
+out="$(agent_chart --set agent.registration.unregister=true --show-only templates/applications/registration.yaml)"
 grep -A1 'unregister:' <<<"$out" | grep -q 'enabled: true'
 is "agent.registration.unregister turns on unregister.enabled in the registration chart" "$?" "$out"
 
