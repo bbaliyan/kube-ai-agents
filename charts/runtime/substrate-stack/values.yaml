@@ -14,8 +14,9 @@ substrate:
 # The shared control plane. See runtime in the chart ai-agents.
 runtime:
   namespace: ate-system
-  # The S3 endpoint of the snapshot store. The Secret snapshot-store-keys in the namespace of the control plane
-  # holds its keys (access-key-id and secret-access-key). The consumer makes it.
+  # The snapshot store. S3-compatible (the default) needs the endpoint, and the consumer makes the Secret
+  # snapshot-store-keys (access-key-id and secret-access-key) in the namespace of the control plane.
+  # profile: aws needs a region, takes no endpoint and no Secret, and signs with the IAM role of the node.
   storage:
     endpoint: ""
     bucket: substrate-snapshots

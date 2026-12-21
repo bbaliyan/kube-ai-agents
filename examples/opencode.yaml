@@ -1,0 +1,53 @@
+# One OpenCode instance with one actor for each user, a GitLab connector with a token for each user and the login of
+# oauth2-proxy. The model goes through the model gateway. Every host name is an example.
+# GitLab is https with a private CA, so the egress gateway trusts the ConfigMap agent-trust-roots in the namespace
+# ate-system. Its key roots.pem must hold the public roots and your CA.
+sources:
+  agents:
+    repoURL: https://github.com/bbaliyan/kube-ai-agents
+    revision: "4a1706755dbb9aab05c9c810fe90e5c5543fc4da"
+  substrate:
+    repoURL: https://github.com/bbaliyan/kube-agent-substrate
+    revision: "849c209804075b8f5c108b2d161514a4e12b747a"
+    installImageDigest: sha256:6fda64191c633619c16ce8436ed7601b65115abd4b62fc37b64d3b7452414a58
+runtime:
+  storage:
+    endpoint: http://s3.example.test:9000
+  trust:
+    originRoots:
+      configMap: {name: agent-trust-roots, key: roots.pem}
+
+agents:
+  developer:
+    type: opencode
+    model: openai/example-model
+    modelGateway:
+      enabled: true
+      routes:
+        - {name: example-model, provider: openai, url: "http://model.example.test:11434/v1"}
+    idleSuspend:
+      enabled: true
+      idleMinutes: 15
+    opencode:
+      baseHost: dev.example.test
+      users:
+        - name: alice
+          email: alice@example.test
+          connectors: [gitlab]
+          env:
+            GIT_AUTHOR_NAME: Alice Example
+            GIT_AUTHOR_EMAIL: alice@example.test
+      connectors:
+        gitlab:
+          git: true
+          urls: [https://gitlab.example.test]
+          # git takes Basic on Authorization. The API takes the bare token in PRIVATE-TOKEN.
+          credentials:
+            - {secretName: "gitlab-git-{user}", key: basic}
+            - {secretName: "gitlab-{user}", key: token, header: PRIVATE-TOKEN, prefix: ""}
+          env:
+            GITLAB_HOST: gitlab.example.test
+            GITLAB_TOKEN: placeholder
+      access:
+        forwardAuthUrl: http://oauth2-proxy.developer.svc.cluster.local/oauth2/auth
+        tlsSecretName: agents-tls

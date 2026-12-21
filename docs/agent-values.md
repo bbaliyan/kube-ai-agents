@@ -1,0 +1,142 @@
+# Values of the stack
+
+These are the values of the chart `charts/stack/ai-agents`. The schema is [values.schema.json](../charts/stack/ai-agents/values.schema.json). Start from a file in [examples/](../examples/).
+
+## Rules
+
+- `agents` is a map. The key is the name of the instance. It is also its atespace and, unless you set `namespace`, its namespace.
+- Every object is closed. The chart refuses a field that it does not know, and a field of the other type.
+- Never set a value to `null`. To use a default, omit the field.
+- Helm merges maps from file to file, and a later list replaces the earlier list.
+- Define each instance in one file. A later file can change one of its fields.
+
+## `sources`
+
+All fields are required.
+
+| Field | Value |
+|---|---|
+| `sources.agents.repoURL`, `sources.substrate.repoURL` | The https address of this repository and of Agent Substrate. |
+| `sources.agents.revision`, `sources.substrate.revision` | A full commit hash of 40 characters, as a quoted string. |
+| `sources.substrate.installImageDigest` | The `sha256:` digest of the install image of that commit. |
+
+## `runtime`
+
+| Field | Default | Meaning |
+|---|---|---|
+| `namespace` | `ate-system` | The namespace of the control plane. Only `ate-system` is accepted. |
+| `storage.profile` | `s3-compatible` | `s3-compatible` or `aws`. |
+| `storage.endpoint` | none | Required for `s3-compatible`. Refused for `aws`. |
+| `storage.bucket` | `substrate-snapshots` | The bucket of the snapshots. Required for `aws`. |
+| `storage.region` | `us-east-1` | Required for `aws`. |
+| `nodeSelector` | `{}` | The nodes of the workers, the session gate, the mock MCP server and the registration and idle suspend Jobs. |
+| `selinuxLevel` | `s0:c100,c200` | The SELinux level. It is the same on every node. |
+| `snapshotDetachDelay` | upstream | A duration such as `120h`. |
+| `telemetry.enabled` | upstream | OpenTelemetry of the control plane. |
+| `trust.originRoots.configMap` | none | `name` and `key` of a ConfigMap in `runtime.namespace`. The egress gateway trusts only the roots in it, so it must hold the public roots too. |
+| `workers.replicas`, `workers.cpu`, `workers.memory` | `2`, `"2"`, `4Gi` | The worker pool. A worker must be larger than every actor. |
+| `monitoring.crdStub` | `true` | Make the CRD `PodMonitoring`, for a cluster without the GKE operator. |
+| `monitoring.podMonitorLabels` | `{release: prometheus}` | The labels that Prometheus selects PodMonitors by. |
+
+With `s3-compatible`, make the Secret `snapshot-store-keys` in `runtime.namespace`, with the keys `access-key-id` and `secret-access-key`. With `aws`, make no Secret: the workload uses the IAM role of its node.
+
+## `images`
+
+Each pin has a default in the chart. Set one to use your own image.
+
+| Field | Value |
+|---|---|
+| `prAgent`, `opencodeAgent`, `sessionGate` | An image with a `sha256` digest. |
+| `registration` | The `sha256:` digest of the registration image. Idle suspend uses it too. |
+
+## Every instance
+
+| Field | Default | Meaning |
+|---|---|---|
+| `type` | required | `pr-agent` or `opencode`. |
+| `namespace` | the key | The namespace of the instance. |
+| `model` | required | `ollama/` or `openai/` for pr-agent, `openai/` for opencode. |
+| `cpuMillicores`, `memoryBytes` | `1000`, `2147483648` | The size of each actor. |
+| `modelGateway.enabled` | `false` | Required `true` for opencode. |
+| `modelGateway.routes` | `[]` | Each has `name`, `provider` (`ollama` or `openai`), `url`, and optionally `model` and `apiKeySecret` (`name`, `key`). |
+| `modelGateway.mock.enabled` | `true` | Serve the mock models. |
+| `modelGateway.timeoutSeconds` | `modelTimeoutSeconds` - 10 | The limit of a call to a model server. |
+| `modelGateway.trustedCaPem` | none | A CA of a model server. |
+| `idleSuspend.enabled` | `false` | Suspend idle actors. |
+| `idleSuspend.idleMinutes`, `idleSuspend.schedule` | `10`, `"*/1 * * * *"` | How long to wait and how often to check. |
+| `registration.unregister` | `false` | Unregister the actors when you remove the instance. |
+
+## pr-agent only
+
+| Field | Default | Meaning |
+|---|---|---|
+| `gitlabUrl` | required | The address of GitLab. |
+| `gitlabExtraUrls` | `[]` | More addresses of the same GitLab. |
+| `modelEndpoint` | required without the gateway | The address of the model server. Refused with the gateway. |
+| `modelApiKeySecret` | none | `name` and `key` of a Secret. Refused with the gateway. |
+| `fallbackModels` | `[]` | The same prefix as `model`. |
+| `egressTrustBundle` | `false` | Must be `true` if an address of the actor is https. |
+| `idleSuspend.prometheusUrl` | none | Required when idle suspend is on. |
+| `idleSuspend.busySignal` | `false` | Never suspend while a command runs. It needs metrics. |
+| `contextLength`, `modelContextLengths` | `16000`, `{}` | Context lengths in tokens. |
+| `runDetails`, `largeReviews`, `maxReviewCalls` | `true`, `true`, `20` | What a review shows and how a large merge request is split. |
+| `modelTimeoutSeconds`, `modelStreaming` | `300`, `false` | See the README, "Long answers". |
+| `workers`, `maxWorkers`, `retrySameModelOnTimeout`, `modelRetries` | pr-agent decides | See the README, "Fallback models" and "Many reviews at once". |
+| `metricsCollector.enabled`, `dashboard.enabled` | `false` | The dashboard needs the collector. |
+| `metricsEndpoint`, `metricsApiKeySecret`, `metricsEnvironment` | none, none, `production` | Send metrics to your own endpoint. |
+| `globalSettingsRepo`, `useGroupSettingsFile` | none, `false` | See the README, "Shared settings". |
+| `webhook` | no shim | The GitLab webhook shim. See below. |
+
+`webhook` takes these fields:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `allowFrom` | required | One or more NetworkPolicy senders: `namespaceSelector`, `podSelector`, or `ipBlock` with `cidr` and `except`. |
+| `port` | `8080` | The port of the shim. |
+| `retries`, `perTryTimeoutSeconds`, `timeoutSeconds` | `2`, `60`, `190` | The retry policy. The total must hold every try and 5 seconds of wait between tries. |
+| `accessLog.enabled` | `true` | One log line for each request. |
+| `ingressRoute` | off | `enabled`, `host` (required when on), `entryPoints` (`[websecure]`), `tlsSecretName`. |
+| `pipeline` | off | `enabled`, `issuer`, `jwksUri`, `namespacePaths` (required when on), `audiences` (`[pr-agent]`), `jwksCa` (`name`, `key`, default `ca.crt`). |
+
+## opencode only
+
+`opencode` takes these fields:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `baseHost` | required | The host of a user is `<user>.<baseHost>`. |
+| `users` | required | Each has `name` (20 characters at most), `email` or `group`, and optionally `connectors` and `env`. |
+| `connectors` | `{}` | Each has `urls`, `git`, `credential` or `credentials`, `mcp` and `env`. See the README, "OpenCode agents". |
+| `objectStoreUrl` | none | An object store that the actors can reach. |
+| `mockMcp.enabled` | `false` | Run the mock MCP server. |
+| `access.forwardAuthUrl` | required | The ForwardAuth address of oauth2-proxy. |
+| `access.middlewares`, `access.signInMiddlewares` | `[]` | More Traefik Middlewares. |
+| `access.entryPoints`, `access.tlsSecretName` | `[websecure]`, none | The Traefik route of each user. |
+| `access.ingressFrom` | Traefik in the namespace `traefik` | The senders that reach the session gate. |
+
+A credential has `secretName` and `key`, and optionally `header` (`Authorization`) and `prefix` (`Bearer `, or `Basic ` on `Authorization` for a git connector). `{user}` in `secretName` is the user name. URLs of a connector are https only.
+
+## Generated values
+
+You cannot set these.
+
+| Value | What the chart makes |
+|---|---|
+| Atespace | The key of the instance. |
+| Actor | `pr-agent` for pr-agent. The user name for opencode. |
+| Applications | `<key>` and `<key>-<part>`. |
+| Projects | `ai-agents-stack` and `ai-agent-<key>`. |
+| Accounts | `<key>-deployer`, `<key>-registration`, `<key>-webhook`, `<key>-session-gate`, `<key>-idle-suspend`. |
+| Trust lists | The install owners, the router allow-list and the credential policy. |
+| Internal values | The token between the shim and the actor, and the password between the session gate and the actor. |
+
+## What the chart refuses
+
+The render fails and names the field. Argo CD then changes nothing.
+
+- A key that is not 1 to 20 lowercase letters, digits or `-`, starting with a letter.
+- The key `argocd`, `default`, `substrate`, `ate-system`, `ai-agents`, `ai-agents-stack`, or one that starts with `kube-`.
+- A namespace that two instances share, or `argocd`, `default`, `ate-system` or `kube-*`.
+- Two instances that would make the same Application name or the same host.
+- An actor that is not smaller than a worker.
+- A `helmValues` field, or any other field that the schema does not list.

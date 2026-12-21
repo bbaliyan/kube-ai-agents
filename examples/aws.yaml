@@ -1,0 +1,23 @@
+# The snapshot store on AWS S3. The workload signs requests with the IAM role of its node, so there is no endpoint,
+# no access key and no Secret snapshot-store-keys. Make the bucket and give the role access to it first.
+# sources.agents.revision must be a commit that has the value runtime.storage.profile.
+sources:
+  agents:
+    repoURL: https://github.com/bbaliyan/kube-ai-agents
+    revision: "4a1706755dbb9aab05c9c810fe90e5c5543fc4da"
+  substrate:
+    repoURL: https://github.com/bbaliyan/kube-agent-substrate
+    revision: "849c209804075b8f5c108b2d161514a4e12b747a"
+    installImageDigest: sha256:6fda64191c633619c16ce8436ed7601b65115abd4b62fc37b64d3b7452414a58
+runtime:
+  storage:
+    profile: aws
+    bucket: example-agent-snapshots
+    region: eu-west-1
+
+agents:
+  reviewer:
+    type: pr-agent
+    model: ollama/example-model:30b
+    modelEndpoint: http://model.example.test:11434
+    gitlabUrl: http://gitlab.example.test

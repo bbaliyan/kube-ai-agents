@@ -1,0 +1,62 @@
+# One reviewer with the usual options: https addresses, a model gateway, the webhook with an ingress route and a
+# pipeline route, the dashboard and idle suspend. Every host name is an example.
+# The actor trusts the egress gateway (egressTrustBundle). The egress gateway trusts the ConfigMap
+# agent-trust-roots in the namespace ate-system. Its key roots.pem must hold the public roots and your CA.
+sources:
+  agents:
+    repoURL: https://github.com/bbaliyan/kube-ai-agents
+    revision: "4a1706755dbb9aab05c9c810fe90e5c5543fc4da"
+  substrate:
+    repoURL: https://github.com/bbaliyan/kube-agent-substrate
+    revision: "849c209804075b8f5c108b2d161514a4e12b747a"
+    installImageDigest: sha256:6fda64191c633619c16ce8436ed7601b65115abd4b62fc37b64d3b7452414a58
+runtime:
+  storage:
+    profile: s3-compatible
+    endpoint: https://s3.example.test
+    bucket: agent-snapshots
+  trust:
+    originRoots:
+      configMap: {name: agent-trust-roots, key: roots.pem}
+  # A worker must be larger than the actor that it runs.
+  workers:
+    cpu: "4"
+    memory: 8Gi
+
+agents:
+  reviewer:
+    type: pr-agent
+    cpuMillicores: 2000
+    memoryBytes: 4294967296
+    model: openai/example-model
+    modelGateway:
+      enabled: true
+      routes:
+        - name: example-model
+          provider: openai
+          url: https://model.example.test/v1
+          apiKeySecret: {name: model-key, key: api-key}
+    gitlabUrl: https://gitlab.example.test
+    egressTrustBundle: true
+    webhook:
+      ingressRoute:
+        enabled: true
+        host: reviewer.example.test
+      allowFrom:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: traefik}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
+      pipeline:
+        enabled: true
+        issuer: https://gitlab.example.test
+        jwksUri: https://gitlab.example.test/oauth/discovery/keys
+        namespacePaths: [example-group]
+    metricsCollector:
+      enabled: true
+    dashboard:
+      enabled: true
+    idleSuspend:
+      enabled: true
+      idleMinutes: 2
+      prometheusUrl: http://prometheus.example.test:9090
+      # Never suspend while a command runs. It needs the metrics collector.
+      busySignal: true
