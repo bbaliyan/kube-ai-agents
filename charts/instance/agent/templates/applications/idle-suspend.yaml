@@ -1,5 +1,8 @@
 {{- $a := .Values.agent }}
 {{- if $a.idleSuspend.enabled }}
+{{- if and (eq $a.type "pr-agent") $a.idleSuspend.busySignal (not (or $a.metricsCollector.enabled $a.metricsEndpoint)) }}
+{{- fail (printf "agents.%s.idleSuspend.busySignal needs metricsCollector.enabled or metricsEndpoint" $a.name) }}
+{{- end }}
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 {{- include "agent.application" (dict "suffix" "idle-suspend" "wave" 2 "root" $) | nindent 0 }}
