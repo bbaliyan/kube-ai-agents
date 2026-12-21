@@ -46,11 +46,11 @@ agent:
   # Optional. A Secret in `namespace` that holds the key of the model server: {name: ..., key: ...}. The egress
   # proxy sends it as a bearer token, so the actor never holds it. Leave it empty for a server with no login.
   modelApiKeySecret: {}
-  # Optional. Runs a model gateway (charts/model-gateway, a LiteLLM proxy) in `namespace` and points the agent at it.
+  # Optional. Runs a model gateway (charts/services/model-gateway, a LiteLLM proxy) in `namespace` and points the agent at it.
   # Then leave modelEndpoint and modelApiKeySecret empty: the chart sets both, and makes the key of the gateway. `model`
   # and `fallbackModels` start with openai/, and each name after the prefix is a route or the mock model.
   #   routes        The models on a model server: [{name, provider: ollama|openai, url, model, apiKeySecret}]. See
-  #                 charts/model-gateway/values.yaml.
+  #                 charts/services/model-gateway/values.yaml.
   #   mock          The model `mock` answers every call at once with a fixed answer for the type of the agent, a
   #                 review with no findings for pr-agent, and calls no model. Set model to openai/mock for a test
   #                 agent, or pick it for one review with `/review --config.model=openai/mock`. A .pr_agent.toml
@@ -75,7 +75,7 @@ agent:
   # Optional. A Secret in `namespace` that holds the bearer token of the collector: {name: ..., key: ...}. Leave it
   # empty with metricsCollector.enabled: the chart then makes the Secret `pr-agent-metrics` with a random token.
   metricsApiKeySecret: {}
-  # Runs the collector (charts/pr-agent-metrics) in `namespace`. helmValues overrides the values of that chart.
+  # Runs the collector (charts/types/pr-agent/metrics) in `namespace`. helmValues overrides the values of that chart.
   metricsCollector:
     enabled: false
     helmValues: {}
@@ -137,7 +137,7 @@ agent:
   egressTrustBundle: false
   cpuMillicores: 1000
   memoryBytes: 2147483648
-  # The webhook shim, the chart charts/pr-agent-webhook. Empty means no shim. The keys are values of that chart,
+  # The webhook shim, the chart charts/types/pr-agent/webhook. Empty means no shim. The keys are values of that chart,
   # for example port, allowFrom and ingressRoute. A shim needs allowFrom, the senders that may call it. The consumer
   # passes the pipeline route (webhook.pipeline) in full: issuer, jwksUri and namespacePaths.
   webhook: {}
@@ -215,11 +215,11 @@ agent:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: traefik
-    # The session gate (charts/session-gate). helmValues overrides the values of that chart, for example replicas.
+    # The session gate (charts/services/session-gate). helmValues overrides the values of that chart, for example replicas.
     sessionGate:
       image: ghcr.io/bbaliyan/kube-ai-agents/session-gate@sha256:0000000000000000000000000000000000000000000000000000000000000000
       helmValues: {}
-    # The mock MCP server (charts/mock-mcp), for tests. Each actor reaches it as the MCP server `mock`.
+    # The mock MCP server (charts/services/mock-mcp), for tests. Each actor reaches it as the MCP server `mock`.
     mockMcp:
       enabled: false
       helmValues: {}

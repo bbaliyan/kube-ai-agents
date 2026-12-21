@@ -863,6 +863,126 @@ sys.exit(0 if chart == parent else 1)
 PY
 is "the agent schema of the parent chart is the same as the schema of the agent chart" "$?"
 
+# A Python check: its message, if any, is the detail of the failure.
+py_check() { out="$(python3 - "$@" 2>&1)"; }
+
+# ---- the three stacks: pr-agent only, OpenCode only, and both --------------------------------
+for stack in pr-agent opencode mixed; do
+  render_chain "stack-$stack" "$repo/tests/values/ai-agents/$stack.yaml"
+  is "the $stack stack renders the whole chain" "$?"
+  out="$(fits_project "$work/stack-$stack" 2>&1)"
+  is "what each agent of the $stack stack makes fits its project" "$?" "$out"
+done
+
+# One agent must render the same alone and beside an agent of the other type. Adding or removing the other agent may
+# change only the shared control plane, and never an object that the first agent owns.
+py_check "$work" <<'PY'
+import sys, yaml
+work = sys.argv[1]
+def load(path):
+    return [d for d in yaml.safe_load_all(open(path)) if d]
+def by_key(docs):
+    return {(d["kind"], d["metadata"]["name"]): d for d in docs}
+problems = []
+mixed = by_key(load(work + "/stack-mixed/parent.yaml"))
+for agent, alone_dir, other in (("reviewer", "stack-pr-agent", "coder"), ("coder", "stack-opencode", "reviewer")):
+    alone = by_key(load(f"{work}/{alone_dir}/parent.yaml"))
+    for key in (("Application", agent), ("AppProject", "ai-agent-" + agent)):
+        if mixed[key] != alone[key]:
+            problems.append(f"{key} of {agent} differs when {other} is added")
+    changed = {k for k in alone if k in mixed and alone[k] != mixed[k]}
+    if changed != {("Application", "substrate"), ("AppProject", "ai-agents-stack")}:
+        problems.append(f"adding {other} to {agent} changes {sorted(changed)}")
+    if {k for k in mixed if k not in alone} != {("Application", other), ("AppProject", "ai-agent-" + other)}:
+        problems.append(f"adding {other} makes other objects than its Application and its project")
+    if open(f"{work}/stack-mixed/{agent}.yaml").read() != open(f"{work}/{alone_dir}/{agent}.yaml").read():
+        problems.append(f"the objects of {agent} differ when {other} is added")
+    stack_alone = by_key(load(f"{work}/{alone_dir}/stack.yaml"))
+    stack_mixed = by_key(load(work + "/stack-mixed/stack.yaml"))
+    if set(stack_alone) != set(stack_mixed):
+        problems.append("the shared stack has other objects when a second agent is added")
+sys.exit(chr(10).join(problems) if problems else 0)
+PY
+is "an agent renders the same alone and beside an agent of the other type, and the other agent changes only the shared control plane" "$?" "$out"
+
+# Identities and privileges of each agent in the mixed stack: its own deployment account, its own namespace, its own
+# project, and nothing that names another agent.
+py_check "$work" <<'PY'
+import sys, yaml
+work = sys.argv[1]
+def load(path):
+    return [d for d in yaml.safe_load_all(open(path)) if d]
+parent = load(work + "/stack-mixed/parent.yaml")
+projects = {d["metadata"]["name"]: d["spec"] for d in parent if d["kind"] == "AppProject"}
+namespaces = {"reviewer": "reviewer", "coder": "coder"}
+problems = []
+for agent, namespace in namespaces.items():
+    other = next(a for a in namespaces if a != agent)
+    docs = load(f"{work}/stack-mixed/{agent}.yaml")
+    account = agent + "-deployer"
+    owned = {(d["kind"], d["metadata"]["name"]) for d in docs}
+    if ("ServiceAccount", account) not in owned:
+        problems.append(f"{agent} has no account {account}")
+    for d in docs:
+        kind, name, ns = d["kind"], d["metadata"]["name"], d["metadata"].get("namespace")
+        if kind in ("Role", "RoleBinding") and ns not in (namespace, "ate-system"):
+            problems.append(f"{kind} {name} of {agent} is in {ns}")
+        if kind in ("Role", "RoleBinding", "ServiceAccount", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding") and not name.startswith(account):
+            problems.append(f"{kind} {name} of {agent} does not belong to {account}")
+        if kind == "ValidatingAdmissionPolicy":
+            expression = d["spec"]["matchConditions"][0]["expression"]
+            if expression != f"request.userInfo.username == 'system:serviceaccount:argocd:{account}'":
+                problems.append(f"{name} matches {expression}")
+        if kind == "Application":
+            if d["spec"]["project"] != "ai-agent-" + agent:
+                problems.append(f"{name} is in the project {d['spec']['project']}")
+            if d["spec"]["destination"]["namespace"] != namespace:
+                problems.append(f"{name} deploys to {d['spec']['destination']['namespace']}")
+        if kind == "RoleBinding" and any(s["name"] != account or s["namespace"] != "argocd" for s in d["subjects"]):
+            problems.append(f"{name} binds a subject other than {account}")
+    text = yaml.safe_dump(docs)
+    for forbidden in (other + "-deployer", f"namespace: {namespaces[other]}"):
+        if forbidden in text:
+            problems.append(f"the objects of {agent} name {forbidden}")
+    project = projects["ai-agent-" + agent]
+    if project["destinationServiceAccounts"][0]["defaultServiceAccount"] != "argocd:" + account:
+        problems.append(f"the project of {agent} does not deploy as {account}")
+    if [x["namespace"] for x in project["destinations"]] != [namespace, "ate-system"]:
+        problems.append(f"the project of {agent} reaches {project['destinations']}")
+    # Removal order: the project and the account (-1) outlive every Application, and idle suspend goes first.
+    waves = {d["metadata"]["name"]: int(d["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]) for d in docs if d["kind"] == "Application"}
+    if not (waves.get(agent + "-idle-suspend", 2) > waves[agent + "-registration"] > waves[agent + "-actor"]):
+        problems.append(f"the waves of {agent} are {waves}")
+    for d in docs:
+        if d["kind"] in ("ServiceAccount", "Role", "RoleBinding", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding"):
+            if d["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"] != "-1":
+                problems.append(f"{d['kind']} {d['metadata']['name']} is not at wave -1")
+sys.exit(chr(10).join(problems) if problems else 0)
+PY
+is "each agent of the mixed stack has its own deployment account, project and namespace, and names no other agent" "$?" "$out"
+
+# Every chart on disk is reached through the parent with the values that an Application gives it, and no two charts
+# share a directory name, because the test values of a chart are in tests/values/<directory name>/.
+py_check "$repo" "$work" <<'PY'
+import sys, os, glob, collections, yaml
+repo, work = sys.argv[1:3]
+on_disk = sorted(os.path.dirname(p)[len(repo) + 1:] for p in glob.glob(repo + "/charts/**/Chart.yaml", recursive=True))
+reached = {"charts/stack/ai-agents"}
+for path in glob.glob(work + "/*/*.yaml"):
+    for d in yaml.safe_load_all(open(path)):
+        if isinstance(d, dict) and d.get("kind") == "Application":
+            reached.add(d["spec"]["source"]["path"])
+problems = ["%s is not reached by any rendered Application" % c for c in on_disk if c not in reached]
+names = collections.Counter(os.path.basename(c) for c in on_disk)
+problems += ["the directory name %s is used by more than one chart" % n for n, count in names.items() if count > 1]
+for c in on_disk:
+    parts = c.split("/")
+    if len(parts) < 3 or parts[1] not in ("stack", "runtime", "instance", "services", "types"):
+        problems.append("%s is not in a layout directory: stack, runtime, instance, services or types" % c)
+sys.exit(chr(10).join(problems) if problems else 0)
+PY
+is "every chart on disk is rendered through its parent, has its own directory name and is in a layout directory" "$?" "$out"
+
 # ---- removal: every rendered chain ------------------------------------------------------------
 out="$("${CHECKS:-/usr/share/kube-devenv/checks}/argocd-removal.sh" "${rendered[@]}" 2>&1)"
 is "every Application and AppProject that the charts render has the resources finalizer" "$?" "$out"

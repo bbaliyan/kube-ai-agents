@@ -2,24 +2,76 @@
 
 Helm charts that run AI agents on Agent Substrate with Argo CD.
 
-You point one Argo CD Application at the chart `ai-agent` and list your agents in its values. The chart makes the rest. This repository holds no environment values: the GitLab address, the model, the storage and the names of your Secrets are yours to set.
+You point one Argo CD Application at the chart `charts/stack/ai-agents` and list your agents in its values. The chart makes the rest. This repository holds no environment values: the GitLab address, the model, the storage and the names of your Secrets are yours to set.
 
 Each agent can run a model gateway with a mock model. The mock answers at once and calls no model, so you can test the whole path of an agent on a cluster without a model server. See [Test an agent without a model](#test-an-agent-without-a-model).
 
 ## Charts
 
-| Chart | What it makes |
+The directories of `charts/` name the job of each chart. A chart is in one directory only, and a directory holds the charts that do one job.
+
+| Directory | Job |
 |---|---|
-| `charts/ai-agent` | The parent. An Argo CD project `ai-agents-stack`, one project for each agent, one Application `substrate` and one Application for each agent. |
-| `charts/substrate-stack` | The shared control plane: the credential policy, the install and the workers. |
-| `charts/substrate-credential-policy` | The namespace policy of the credential provider, built from the list of agents. |
-| `charts/agent` | One agent of type `pr-agent` or `opencode`: the actors, their registration, idle suspend, the model gateway, and the webhook shim and metrics collector of pr-agent, or the session gate and mock MCP server of OpenCode. |
-| `charts/substrate-idle-suspend` | A CronJob that suspends idle actors, from Prometheus metrics or from a busy probe that asks the actor. The `agent` chart deploys it for each agent. |
-| `charts/pr-agent-webhook` | The GitLab webhook shim, an Envoy proxy. |
-| `charts/pr-agent-metrics` | An OpenTelemetry collector for the metrics of pr-agent. |
-| `charts/model-gateway` | A LiteLLM proxy that serves one agent its models, a mock model and scripted mock models for tests. |
-| `charts/mock-mcp` | A mock MCP server for tests: the reference server `server-everything`. |
-| `charts/session-gate` | A proxy in front of atenet-router that keeps an open OpenCode tab from waking a suspended actor. |
+| `charts/stack/` | The chart that you point an Application at. |
+| `charts/runtime/` | The control plane that all agents share. |
+| `charts/instance/` | One agent: its Applications and its deployment account. |
+| `charts/services/` | Services that any agent type can use. |
+| `charts/types/<type>/` | Charts that only one agent type uses. |
+
+| Chart | What it renders | Who calls it |
+|---|---|---|
+| `charts/stack/ai-agents` | The parent. The Argo CD project `ai-agents-stack`, one project for each agent, the Application `substrate` and one Application for each agent. | You. One Application of yours points at it. |
+| `charts/runtime/substrate-stack` | The shared control plane as three Applications: the credential policy, the install and the workers. | The Application `substrate` of the parent. |
+| `charts/runtime/credential-policy` | The namespace policy of the credential provider, built from the list of agents. | The Application `substrate-credential-policy` of the stack. |
+| `charts/instance/agent` | One agent of type `pr-agent` or `opencode`. The Applications of its actors, its registration, idle suspend and model gateway, and the Applications of its type. Also its deployment account: the Roles, the bindings and the admission policies. | The Application of the agent, from the parent. |
+| `charts/services/idle-suspend` | A CronJob that suspends idle actors, from Prometheus metrics or from a busy probe that asks the actor. | The Application `<name>-idle-suspend` of the agent. |
+| `charts/services/model-gateway` | A LiteLLM proxy that serves one agent its models, a mock model and scripted mock models for tests. | The Application `<name>-model-gateway` of the agent. |
+| `charts/services/session-gate` | A proxy in front of atenet-router that keeps an open OpenCode tab from waking a suspended actor, and the routes of the users. | The Application `<name>-session-gate` of an OpenCode agent. |
+| `charts/services/mock-mcp` | A mock MCP server for tests: the reference server `server-everything`. | The Application `<name>-mock-mcp` of an OpenCode agent. |
+| `charts/types/pr-agent/webhook` | The GitLab webhook shim, an Envoy proxy. | The Application `<name>-webhook` of an agent with `webhook` set. |
+| `charts/types/pr-agent/metrics` | An OpenTelemetry collector for the metrics of pr-agent, and its dashboard. | The Application `<name>-metrics` of an agent with `metricsCollector.enabled`. |
+
+The directory of a chart is not its name. The `name` in `Chart.yaml`, the release names and the Application names did not change when the charts moved, because the names of objects depend on them. The idle suspend chart, for example, names its Role from its chart name, and the deployment account of an agent is allowed to write that Role. Do not rename a chart for the sake of its directory.
+
+The Application of a consumer that points at the old path must change `path` when it moves its pin of this repository:
+
+| Old path | New path |
+|---|---|
+| `charts/ai-agent` | `charts/stack/ai-agents` |
+| `charts/substrate-stack` | `charts/runtime/substrate-stack` |
+| `charts/substrate-credential-policy` | `charts/runtime/credential-policy` |
+| `charts/agent` | `charts/instance/agent` |
+| `charts/substrate-idle-suspend` | `charts/services/idle-suspend` |
+| `charts/model-gateway` | `charts/services/model-gateway` |
+| `charts/session-gate` | `charts/services/session-gate` |
+| `charts/mock-mcp` | `charts/services/mock-mcp` |
+| `charts/pr-agent-webhook` | `charts/types/pr-agent/webhook` |
+| `charts/pr-agent-metrics` | `charts/types/pr-agent/metrics` |
+
+### Inside the chart `agent`
+
+| Path under `templates/` | What it holds |
+|---|---|
+| `_helpers.tpl` | What every type shares: address checks, the model gateway inputs, the dispatch to the actor builder of the type and the metadata of every Application. |
+| `applications/` | The Applications that every type has: `actor`, `registration`, `idle-suspend` and `model-gateway`. |
+| `types/pr-agent/` | The actor builder `_actors.tpl`, the route input `_routes.tpl` and the Applications `webhook` and `metrics`. |
+| `types/opencode/` | The actor builder `_actors.tpl`, the route input `_routes.tpl` and the Applications `session-gate` and `mock-mcp`. |
+| `access/` | The deployment account of the agent. `deployer-rbac.yaml` holds the account, its Roles and its bindings. `deployer-policies.yaml` holds the admission policies that limit it. No Application is made here. |
+
+The code of the inline patch of pr-agent is `files/pr-agent/actor_patch.py`.
+
+### Add an agent type
+
+1. Add the name of the type to the enum `type` in `charts/instance/agent/values.schema.json` and in `charts/stack/ai-agents/values.schema.json`. A test fails if the two schemas of an agent differ.
+2. Add the name to the list of types in `ai-agent.agents`, in `charts/stack/ai-agents/templates/_helpers.tpl`. This is also where the actor names and the hosts of the type must be checked for duplicates.
+3. Make `charts/instance/agent/templates/types/<type>/_actors.tpl`. It must define `agent.<type>Actors`, which returns the list of actors as JSON.
+4. Add one branch for the type to `agent.actors` in `charts/instance/agent/templates/_helpers.tpl`.
+5. If the type has Applications of its own, make them as `types/<type>/<name>.yaml` and start each with `include "agent.application"`. If the Application needs a chart, make it in `charts/types/<type>/<name>/` and put its test values in `tests/values/<name>/`.
+6. If the type makes routes, make `types/<type>/_routes.tpl` and read it in `access/deployer-policies.yaml`. If an Application of the type makes another kind of object, add its rule to the Role in `access/deployer-rbac.yaml`. A render test fails when the account cannot write what a child makes.
+7. Check the places that switch on the type, and add the type where it differs: `agent.gatewayServed` in `_helpers.tpl`, the access bindings in `applications/registration.yaml`, the probe in `applications/idle-suspend.yaml`, the flags in `charts/stack/ai-agents/templates/substrate.yaml` and the `agentType` values of `charts/services/model-gateway` (the enum in its schema and the files in `files/mock/` and `files/scripts/`).
+8. Add the keys of the type to `values.yaml` and to both schemas.
+9. Add `tests/values/ai-agents/<type>.yaml`, and add the type to `tests/values/ai-agents/mixed.yaml`.
+10. Run `make test-commit`. The check `tests/render.sh` fails if a chart is not reached by an Application, if two charts share a directory name, or if one agent renders differently beside another agent.
 
 The Applications `substrate` and one for each agent use the shared project `ai-agents-stack`. It allows this repository, the Agent Substrate repository, and the namespaces `argocd`, of the control plane and of each agent. Each agent also has its own project, named `ai-agent-<name>`. The project allows the same repositories, the namespace of the agent and of the control plane, and no cluster-scoped kind. Every child Application of the agent uses that project. The parent passes its name to the `agent` chart in the value `project`.
 
@@ -41,7 +93,7 @@ The install lists the registration service account of each agent as an owner of 
 4. For each agent, make its namespace and these Secrets in it: `gitlab-pr-agent` (keys `token` and `WEBHOOK_SECRET`) and, if the model server needs a key, the Secret that `modelApiKeySecret` or a route of `modelGateway` names.
 5. Add one entry to `agents` for each agent. See `examples/in-cluster-gitlab.yaml` and `examples/external-gitlab.yaml`.
 
-An agent entry takes `name` and `type`, and every key of `charts/agent/values.yaml` under `agent`. The only type is `pr-agent`. The `atespace` and the `namespace` default to the name. The actor is named `pr-agent` in its atespace, unless you set `actorName`.
+An agent entry takes `name` and `type`, and every key of `charts/instance/agent/values.yaml` under `agent`. The types are `pr-agent` and `opencode`. The `atespace` and the `namespace` default to the name. The actor is named `pr-agent` in its atespace, unless you set `actorName`.
 
 Names must be unique. The chart fails if two agents share a name, a namespace, or an actor name in one atespace.
 
@@ -123,18 +175,18 @@ scriptedMocks:
 - `delaySeconds` waits before each answer, so a test can send a message or stop a turn while it runs.
 - A request that offers no tool gets the text of `title`, or `Scripted mock`. OpenCode sends such a request to name a new session.
 
-With `mock.enabled`, the gateway also serves the scripted mocks of the agent type, from `charts/model-gateway/files/scripts/<agentType>.yaml`. The keys of a script in `scriptedMocks` with the same name win. For `opencode` there are two, one for each profile:
+With `mock.enabled`, the gateway also serves the scripted mocks of the agent type, from `charts/services/model-gateway/files/scripts/<agentType>.yaml`. The keys of a script in `scriptedMocks` with the same name win. For `opencode` there are two, one for each profile:
 
 - `mock-plan` calls `execute` with `return await tools.mock.echo({message: "hello from the mock"})`, then says the answer of the MCP server.
 - `mock-build` does the same, then clones the URL of the message with `git`, waiting 2 seconds before each answer.
 
 OpenCode gives MCP tools to the model only inside its tool `execute`, as `tools.<server>.<tool>`, so the scripts call the MCP server named `mock`. For `opencode`, the mock model `mock` answers a fixed text, for a load test.
 
-The handler is `charts/model-gateway/files/scripted_mock.py`. It uses the custom provider of LiteLLM, so it runs in the gateway and needs no service of its own. It answers calls with and without streaming. Like the mock, it does not test the model: not the choice of tools, not long contexts and not the speed of a real model.
+The handler is `charts/services/model-gateway/files/scripted_mock.py`. It uses the custom provider of LiteLLM, so it runs in the gateway and needs no service of its own. It answers calls with and without streaming. Like the mock, it does not test the model: not the choice of tools, not long contexts and not the speed of a real model.
 
 ### Mock MCP server
 
-`charts/mock-mcp` runs the image `mock-mcp`, the MCP reference server `server-everything`, in the namespace of an agent. An agent reaches it at `http://mock-mcp.<namespace>.svc:3001/mcp`. It has test tools such as `echo`, so a scripted mock model can call an MCP tool from end to end. Its NetworkPolicy admits only the egress gateway of Agent Substrate, which carries the calls of the actor.
+`charts/services/mock-mcp` runs the image `mock-mcp`, the MCP reference server `server-everything`, in the namespace of an agent. An agent reaches it at `http://mock-mcp.<namespace>.svc:3001/mcp`. It has test tools such as `echo`, so a scripted mock model can call an MCP tool from end to end. Its NetworkPolicy admits only the egress gateway of Agent Substrate, which carries the calls of the actor.
 
 ## OpenCode agents
 
@@ -268,7 +320,7 @@ The mocks do not test the model: not the choice of tools, not a long context and
 
 ## Session gate
 
-The router of Agent Substrate wakes a suspended actor on every request. An open OpenCode tab polls `GET /api/info` every 10 seconds, polls `GET /api/experimental/automation` every 30 seconds and reconnects its event stream 1 second after it breaks, so it wakes the actor again within seconds of a suspend. `charts/session-gate` fixes this until upstream can tell keepalives from real traffic (agent-substrate/substrate#465).
+The router of Agent Substrate wakes a suspended actor on every request. An open OpenCode tab polls `GET /api/info` every 10 seconds, polls `GET /api/experimental/automation` every 30 seconds and reconnects its event stream 1 second after it breaks, so it wakes the actor again within seconds of a suspend. `charts/services/session-gate` fixes this until upstream can tell keepalives from real traffic (agent-substrate/substrate#465).
 
 The gate sits between the ingress and atenet-router. For each request, it reads the header `ate-target-actor` (`<atespace>/<actor>`). If the actor is suspended and the request is one of `held`, the gate answers 503 and does not forward it. Every other request goes to the router, so a page load or a message wakes the actor. The UI keeps its input open while the gate answers 503. An unknown actor, or a failed lookup, is forwarded.
 
@@ -511,7 +563,7 @@ pr-agent runs each command as a task on the event loop of a worker process, with
 
 pr-agent has counters for commands, tokens and model calls, but no gauge for the commands that run now. With metrics on, the actor reports one: the gauge `pr_agent_commands_in_flight` (OpenTelemetry name `pr_agent.commands_in_flight`, unit `{command}`). It is 1 while a command runs, and 0 when it ends. It has the label `ate_actor`, in the form `<atespace>/<actor name>`, from the resource attribute `OTEL_RESOURCE_ATTRIBUTES`. The chart does not use the template name, because that name is a hash of the template, and the env is part of the template.
 
-The code is an inline patch, `charts/agent/files/actor_patch.py`. The chart puts it in the command of the actor, next to the patch that turns on `keep_base_url`, and not in a derived image. A derived image is one more image to build, sign and pin. The patch wraps `PRAgent.handle_request`, adds 1 and pushes the metrics at once, runs the command, and subtracts 1 and pushes again. If the meter or the push fails, it logs a warning and runs the command. It does nothing when `OTEL__IS_ENABLED` is not `true`. The upstream gap is issue 5125 in The-PR-Agent/pr-agent (an in-flight gauge). Delete the patch when it ships.
+The code is an inline patch, `charts/instance/agent/files/pr-agent/actor_patch.py`. The chart puts it in the command of the actor, next to the patch that turns on `keep_base_url`, and not in a derived image. A derived image is one more image to build, sign and pin. The patch wraps `PRAgent.handle_request`, adds 1 and pushes the metrics at once, runs the command, and subtracts 1 and pushes again. If the meter or the push fails, it logs a warning and runs the command. It does nothing when `OTEL__IS_ENABLED` is not `true`. The upstream gap is issue 5125 in The-PR-Agent/pr-agent (an in-flight gauge). Delete the patch when it ships.
 
 Each pr-agent worker process has its own meter, so the actor patch gives each worker its own `service.instance.id`, and the collector chart `pr-agent-metrics` copies it to the label `worker` next to `ate_actor`. The counters and the gauge of an actor are the sum over its workers, and the dashboard and the idle suspend already sum. After a restart of a worker, its old series stays until `metricExpiration`. A suspend in the middle of a command can leave a stale 1. The chart `substrate-idle-suspend` reads the gauge as the signal `busy`, and it stops reading a value as busy after a cap, so `metricExpiration` stays at its default.
 
@@ -631,9 +683,9 @@ Run the checks in the kube-devenv image:
 make test-commit
 ```
 
-- `make charts` lints each chart and validates what it renders.
-- `make test-charts` runs the helm-unittest tests, among them those of `substrate-idle-suspend`.
-- `make test-scripts` runs the unit tests of the patch (`tests/test_actor_patch.py`) and of the scripted mock (`tests/test_scripted_mock.py`), the idle suspend script against stubs of `kubectl-ate` and `curl` (`charts/substrate-idle-suspend/tests/idle_suspend_test.sh`, which needs bash and jq) and `tests/render.sh`. It renders the parent, the stack and each agent for both examples, and it checks the failures.
+- `make charts` finds every `Chart.yaml` under `charts/`, lints each chart and validates what it renders, with the test values in `tests/values/<directory of the chart>/`. A new chart needs no entry in the Makefile.
+- `make test-charts` runs the helm-unittest tests of every chart that has a `tests/*_test.yaml`, among them those of `substrate-idle-suspend`.
+- `make test-scripts` runs the unit tests of the patch (`tests/test_actor_patch.py`) and of the scripted mock (`tests/test_scripted_mock.py`), the idle suspend script against stubs of `kubectl-ate` and `curl` (`charts/services/idle-suspend/tests/idle_suspend_test.sh`, which needs bash and jq) and `tests/render.sh`. It renders the parent, the stack and each agent for both examples and for the stacks in `tests/values/ai-agents/` (pr-agent, OpenCode and both), and it checks the failures, the ownership of each agent and that every chart is reached by an Application.
 
 The charts are not applied to a cluster by these checks. To test an agent on a cluster without a model server, use the mock model: see [Test an agent without a model](#test-an-agent-without-a-model).
 

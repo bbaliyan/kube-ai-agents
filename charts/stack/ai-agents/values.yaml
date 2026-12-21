@@ -36,7 +36,7 @@ substrate:
     memory: 4Gi
     helmValues: {}
 
-# One entry for each agent. The keys are the values of the chart agent (charts/agent/values.yaml, key `agent`),
+# One entry for each agent. The keys are the values of the chart agent (charts/instance/agent/values.yaml, key `agent`),
 # plus name and type. The atespace and the namespace default to the name.
 agents: []
 
