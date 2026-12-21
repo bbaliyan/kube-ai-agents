@@ -1,5 +1,6 @@
 # The snapshot store on AWS S3. The workload signs requests with the IAM role of its node, so there is no endpoint,
 # no access key and no Secret snapshot-store-keys. Make the bucket and give the role access to it first.
+# The nodes must allow IMDSv2 with a hop limit of 2. This example was rendered only. It was not run on AWS.
 # sources.agents.revision must be a commit that has the value runtime.storage.profile.
 sources:
   agents:

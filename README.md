@@ -85,7 +85,7 @@ Argo CD orders the waves only if it assesses the health of a child Application. 
 2. Set `sources` to the commits and the install image digest of your release.
 3. Set `runtime.storage`. See [Snapshot store](#snapshot-store).
 4. Add one entry to `agents` for each instance.
-5. Run `helm template p charts/stack/ai-agents -f <your file>`. If it fails, fix the field that the error names.
+5. Run `python3 tests/test_examples.py <your file>`. Give an overlay file after it. See [Check your values](#check-your-values).
 6. Make the namespace of each instance, with the label `pod-security.kubernetes.io/enforce: restricted`.
 7. For an opencode instance, also add the label `ate.dev/api-access: "true"`.
 8. Make the Secrets of each instance in its namespace.
@@ -99,6 +99,18 @@ Argo CD orders the waves only if it assesses the health of a child Application. 
 | `gitlab-pr-agent`, keys `token` and `WEBHOOK_SECRET` | Each pr-agent instance. |
 | The Secret that `modelApiKeySecret` or a route names | The model server needs a key. |
 | The Secrets that the connectors name | Each opencode instance with connectors. |
+
+### Check your values
+
+A render of the parent chart alone is not enough. Some rules are in the child charts. For example, the chart of an agent refuses an https address with `egressTrustBundle: false`.
+
+1. Check out this repository at `sources.agents.revision`.
+2. Run `python3 tests/test_examples.py <your file> [<your overlay> ...]`. It needs Helm and Python with PyYAML.
+3. If it fails, fix the value that the error names.
+
+The command renders the parent chart and every chart of this repository below it, with the values that Argo CD would pass. It does not use a cluster. It does not render the charts of Agent Substrate. It does not check Secrets, images, custom resource definitions, admission policies or the network.
+
+### Examples
 
 | Example | What it shows |
 |---|---|
@@ -123,9 +135,10 @@ For an S3-compatible store:
 For AWS S3:
 
 1. Give the IAM role of the nodes access to the bucket.
-2. Set `runtime.storage.profile: aws`, `bucket` and `region`. Do not set `endpoint`.
+2. Allow IMDSv2 on the nodes, with a hop limit of 2. A pod needs the second hop to reach the role.
+3. Set `runtime.storage.profile: aws`, `bucket` and `region`. Do not set `endpoint`.
 
-With `aws`, there is no access key and no Secret.
+With `aws`, there is no access key and no Secret. The AWS profile is tested by render only. It was not run on AWS.
 
 ## Test an agent without a model
 
@@ -501,7 +514,7 @@ modelGateway:
 - A route takes `name`, `provider` (`ollama` or `openai`), `url`, and optionally `model` (the model id on the server, by default `name`) and `apiKeySecret`.
 - The Secret of a route is in the namespace of the agent. You make it.
 - The gateway trusts the public roots and `trustedCaPem`. The agent calls the gateway over http, so an https route does not need `egressTrustBundle`.
-- The gateway ends a call to a model server after `modelTimeoutSeconds` minus 10 seconds. The server then stops its work. `modelGateway.timeoutSeconds` sets another limit. It must be below `modelTimeoutSeconds`.
+- The gateway ends a call to a model server after `modelTimeoutSeconds` minus 10 seconds. The server then stops its work. `modelGateway.timeoutSeconds` sets another limit. It must be below `modelTimeoutSeconds`. An OpenCode agent has no `modelTimeoutSeconds` field, so its limit is 290 seconds by default and 299 at most.
 - LiteLLM does not end its call when its client gives up. Without this limit, a retry of pr-agent would wait behind the call that it gave up on.
 - With `modelStreaming`, the limit is the longest gap between two chunks, not the whole call.
 - The gateway retries nothing, because pr-agent retries by itself.
@@ -592,7 +605,7 @@ The chart needs a Prometheus that scrapes `atenet-router`, `atenet-egress`, `ate
 
 ### How long to wait
 
-A pr-agent actor with metrics reports the commands it runs (see "Reporting a running command"). With `idleSuspend.busySignal: true`, the chart reads that as the signal `busy`. While a command runs, the actor is then never suspended, so `idleMinutes` does not have to outlast a review. It only has to outlast what follows the last command: the router events that the comments of the agent cause, which arrive within seconds. `idleMinutes: 2` is enough.
+A pr-agent actor with metrics reports the commands it runs (see "Reporting a running command"). With `idleSuspend.busySignal: true`, the chart reads that as the signal `busy`. The actor sends metrics only with `metricsCollector.enabled: true` or with `metricsEndpoint` set, so set one of them. Without metrics, the signal never reads busy. `prometheusUrl` must reach the Prometheus that holds these metrics. While a command runs, the actor is then never suspended, so `idleMinutes` does not have to outlast a review. It only has to outlast what follows the last command: the router events that the comments of the agent cause, which arrive within seconds. `idleMinutes: 2` is enough.
 
 Measured with one agent and a local 30 billion parameter model:
 
@@ -666,7 +679,7 @@ make test-commit
 
 - `make charts` finds every `Chart.yaml` under `charts/`, lints each chart and validates what it renders, with the test values in `tests/values/<directory of the chart>/`. A new chart needs no entry in the Makefile.
 - `make test-charts` runs the helm-unittest tests of every chart that has a `tests/*_test.yaml`, among them those of `substrate-idle-suspend`.
-- `make test-scripts` runs the unit tests of the patch (`tests/test_actor_patch.py`) and of the scripted mock (`tests/test_scripted_mock.py`), the idle suspend script against stubs of `kubectl-ate` and `curl` (`charts/services/idle-suspend/tests/idle_suspend_test.sh`, which needs bash and jq) and `tests/render.sh`. It renders the parent, the stack and each agent for the two GitLab examples and for the stacks in `tests/values/ai-agents/` (pr-agent, OpenCode and both), and it checks the failures, the ownership of each agent and that every chart is reached by an Application. `tests/test_keyed_schema.py`, `tests/test_contract.py` and `tests/test_storage.py` check the values schema, the contract cases in `tests/contract/` and the storage profiles.
+- `make test-scripts` runs the unit tests of the patch (`tests/test_actor_patch.py`) and of the scripted mock (`tests/test_scripted_mock.py`), the idle suspend script against stubs of `kubectl-ate` and `curl` (`charts/services/idle-suspend/tests/idle_suspend_test.sh`, which needs bash and jq) and `tests/render.sh`. It renders the parent, the stack and each agent for the two GitLab examples and for the stacks in `tests/values/ai-agents/` (pr-agent, OpenCode and both), and it checks the failures, the ownership of each agent and that every chart is reached by an Application. `tests/test_examples.py` renders every file in `examples/` through every chart of this repository below the parent. `tests/test_keyed_schema.py`, `tests/test_contract.py` and `tests/test_storage.py` check the values schema, the contract cases in `tests/contract/` and the storage profiles.
 
 The charts are not applied to a cluster by these checks. To test an agent on a cluster without a model server, use the mock model: see [Test an agent without a model](#test-an-agent-without-a-model).
 

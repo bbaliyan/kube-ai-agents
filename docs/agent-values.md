@@ -38,7 +38,7 @@ All fields are required.
 | `monitoring.crdStub` | `true` | Make the CRD `PodMonitoring`, for a cluster without the GKE operator. |
 | `monitoring.podMonitorLabels` | `{release: prometheus}` | The labels that Prometheus selects PodMonitors by. |
 
-With `s3-compatible`, make the Secret `snapshot-store-keys` in `runtime.namespace`, with the keys `access-key-id` and `secret-access-key`. With `aws`, make no Secret: the workload uses the IAM role of its node.
+With `s3-compatible`, make the Secret `snapshot-store-keys` in `runtime.namespace`, with the keys `access-key-id` and `secret-access-key`. With `aws`, make no Secret: the workload uses the IAM role of its node. The nodes must allow IMDSv2 with a hop limit of 2. The AWS profile was not run on AWS.
 
 ## `images`
 
@@ -60,7 +60,7 @@ Each pin has a default in the chart. Set one to use your own image.
 | `modelGateway.enabled` | `false` | Required `true` for opencode. |
 | `modelGateway.routes` | `[]` | Each has `name`, `provider` (`ollama` or `openai`), `url`, and optionally `model` and `apiKeySecret` (`name`, `key`). |
 | `modelGateway.mock.enabled` | `true` | Serve the mock models. |
-| `modelGateway.timeoutSeconds` | `modelTimeoutSeconds` - 10 | The limit of a call to a model server. |
+| `modelGateway.timeoutSeconds` | `modelTimeoutSeconds` - 10 | The limit of a call to a model server. For opencode, the default is 290 and the maximum is 299. |
 | `modelGateway.trustedCaPem` | none | A CA of a model server. |
 | `idleSuspend.enabled` | `false` | Suspend idle actors. |
 | `idleSuspend.idleMinutes`, `idleSuspend.schedule` | `10`, `"*/1 * * * *"` | How long to wait and how often to check. |
@@ -77,7 +77,7 @@ Each pin has a default in the chart. Set one to use your own image.
 | `fallbackModels` | `[]` | The same prefix as `model`. |
 | `egressTrustBundle` | `false` | Must be `true` if an address of the actor is https. |
 | `idleSuspend.prometheusUrl` | none | Required when idle suspend is on. |
-| `idleSuspend.busySignal` | `false` | Never suspend while a command runs. It needs metrics. |
+| `idleSuspend.busySignal` | `false` | Never suspend while a command runs. It needs `metricsCollector.enabled` or `metricsEndpoint`. |
 | `contextLength`, `modelContextLengths` | `16000`, `{}` | Context lengths in tokens. |
 | `runDetails`, `largeReviews`, `maxReviewCalls` | `true`, `true`, `20` | What a review shows and how a large merge request is split. |
 | `modelTimeoutSeconds`, `modelStreaming` | `300`, `false` | See the README, "Long answers". |
@@ -132,7 +132,13 @@ You cannot set these.
 
 ## What the chart refuses
 
-The render fails and names the field. Argo CD then changes nothing.
+The render fails and names the field. Some rules are in the parent chart and some in the child charts. A render of the parent alone does not find a failure of a child, and Argo CD can then apply the other objects. Before you apply your values, run this command from the root of this repository:
+
+```sh
+python3 tests/test_examples.py <your file> [<your overlay> ...]
+```
+
+The command is offline and has limits. See [Check your values](../README.md#check-your-values).
 
 - A key that is not 1 to 20 lowercase letters, digits or `-`, starting with a letter.
 - The key `argocd`, `default`, `substrate`, `ate-system`, `ai-agents`, `ai-agents-stack`, or one that starts with `kube-`.
