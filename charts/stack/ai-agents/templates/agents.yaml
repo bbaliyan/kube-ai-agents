@@ -16,7 +16,7 @@ spec:
   source:
     repoURL: {{ $.Values.self.repoURL | quote }}
     targetRevision: {{ $.Values.self.revision | quote }}
-    path: charts/agent
+    path: charts/instance/agent
     helm:
       releaseName: {{ .name }}
       valuesObject:

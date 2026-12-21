@@ -9,7 +9,7 @@ kind: Application
   source:
     repoURL: {{ .Values.self.repoURL | quote }}
     targetRevision: {{ .Values.self.revision | quote }}
-    path: charts/session-gate
+    path: charts/services/session-gate
     helm:
       releaseName: {{ $gate }}
       valuesObject:

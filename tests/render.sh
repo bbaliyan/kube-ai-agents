@@ -58,7 +58,7 @@ PY
 # The lines of one Application, from its name to the next document.
 application() { awk -v name="$2" '/^kind:/ {kind = $2} $0 == "  name: " name && kind == "Application" {on = 1} on && /^---/ {exit} on' "$1"; }
 
-ai_agent() { helm template p "$repo/charts/ai-agent" "$@"; }
+ai_agent() { helm template p "$repo/charts/stack/ai-agents" "$@"; }
 # The chain for one fixture: the parent, the substrate stack, the credential policy and each agent.
 # rendered collects the files of every chain that can hold an Application or AppProject.
 rendered=()
@@ -68,13 +68,13 @@ render_chain() { # name, values file
   ai_agent -f "$2" >"$dir/parent.yaml" || return 1
   rendered+=("$dir/parent.yaml")
   app_values "$dir/parent.yaml" substrate "$dir/stack-values.yaml" || return 1
-  helm template stack "$repo/charts/substrate-stack" -f "$dir/stack-values.yaml" >"$dir/stack.yaml" || return 1
+  helm template stack "$repo/charts/runtime/substrate-stack" -f "$dir/stack-values.yaml" >"$dir/stack.yaml" || return 1
   rendered+=("$dir/stack.yaml")
   app_values "$dir/stack.yaml" substrate-credential-policy "$dir/policy-values.yaml" || return 1
-  helm template policy "$repo/charts/substrate-credential-policy" -f "$dir/policy-values.yaml" >"$dir/policy.yaml" || return 1
+  helm template policy "$repo/charts/runtime/credential-policy" -f "$dir/policy-values.yaml" >"$dir/policy.yaml" || return 1
   for agent in $(app_names "$dir/parent.yaml" | grep -vx 'substrate'); do
     app_values "$dir/parent.yaml" "$agent" "$dir/$agent-values.yaml" || return 1
-    helm template "$agent" "$repo/charts/agent" -f "$dir/$agent-values.yaml" >"$dir/$agent.yaml" || return 1
+    helm template "$agent" "$repo/charts/instance/agent" -f "$dir/$agent-values.yaml" >"$dir/$agent.yaml" || return 1
     rendered+=("$dir/$agent.yaml")
   done
 }
@@ -125,21 +125,21 @@ grep -q 'atespace: reviews' "$work/incluster/policy.yaml" && grep -q '  - pr-age
 is "the credential policy allows the namespace of the agent in its atespace" "$?"
 [ "$(install_value "$stack" podMonitoringCrdStub)" = True ] && ! grep -q 'kind: CustomResourceDefinition' "$work/incluster/policy.yaml"
 is "the install makes the PodMonitoring CRD stub, and the credential policy chart does not" "$?"
-out="$(helm template stack "$repo/charts/substrate-stack" -f "$work/incluster/stack-values.yaml" --set substrate.install.helmValues.config.ingressAllowedSPIFFEIDs=spiffe://cluster.local/ns/x/sa/y)"
+out="$(helm template stack "$repo/charts/runtime/substrate-stack" -f "$work/incluster/stack-values.yaml" --set substrate.install.helmValues.config.ingressAllowedSPIFFEIDs=spiffe://cluster.local/ns/x/sa/y)"
 [ "$(install_value <(printf '%s\n' "$out") config.ingressAllowedSPIFFEIDs)" = 'spiffe://cluster.local/ns/pr-agent/sa/pr-agent-webhook,spiffe://cluster.local/ns/coder/sa/coder-session-gate,spiffe://cluster.local/ns/x/sa/y' ]
 is "a consumer allow-list is appended to the shim identities" "$?"
-out="$(helm template stack "$repo/charts/substrate-stack" -f "$work/incluster/stack-values.yaml" --set substrate.install.helmValues.postgres.storage=20Gi)"
+out="$(helm template stack "$repo/charts/runtime/substrate-stack" -f "$work/incluster/stack-values.yaml" --set substrate.install.helmValues.postgres.storage=20Gi)"
 grep -q 'storage: 20Gi' <<<"$out"
 is "a consumer value overrides an install default" "$?"
-out="$(helm template stack "$repo/charts/substrate-stack")"
+out="$(helm template stack "$repo/charts/runtime/substrate-stack")"
 [ "$(install_value <(printf '%s\n' "$out") config.ateapi.authz.bootstrapOwners)" = 'system:serviceaccount:ate-system:ate-client' ] && [ "$(install_value <(printf '%s\n' "$out") config.atenet.egress.credentialProvider)" = '{"enabled":false}' ] && [ -z "$(install_value <(printf '%s\n' "$out") config.ingressAllowedSPIFFEIDs)" ]
 is "with no agent the install has no agent owner, no credential provider and no allow-list" "$?"
 
-helm template stack "$repo/charts/substrate-stack" -f "$work/incluster/stack-values.yaml" --set substrate.workers.replcas=2 >/dev/null 2>&1
+helm template stack "$repo/charts/runtime/substrate-stack" -f "$work/incluster/stack-values.yaml" --set substrate.workers.replcas=2 >/dev/null 2>&1
 is "a misspelled key of the stack fails the schema" "$((1 - $?))"
-helm template metrics "$repo/charts/pr-agent-metrics" --set serviceMonitor.sampelLimit=5 >/dev/null 2>&1
+helm template metrics "$repo/charts/types/pr-agent/metrics" --set serviceMonitor.sampelLimit=5 >/dev/null 2>&1
 is "a misspelled key of the metrics chart fails the schema" "$((1 - $?))"
-helm template policy "$repo/charts/substrate-credential-policy" --set 'agents[0].atespace=a' >/dev/null 2>&1
+helm template policy "$repo/charts/runtime/credential-policy" --set 'agents[0].atespace=a' >/dev/null 2>&1
 is "an agent entry without a namespace fails the policy schema" "$((1 - $?))"
 
 agent="$work/incluster/pr-agent.yaml"
@@ -161,11 +161,11 @@ application "$agent" pr-agent-registration | grep -q 'user:system:serviceaccount
 is "the registration grants the idle suspend account the editor role" "$?"
 application "$agent" pr-agent-idle-suspend | grep -q 'name: pr-agent-idle-suspend$'
 is "idle suspend sets its service account" "$?"
-application "$agent" pr-agent-idle-suspend | grep -q 'repoURL: "https://github.com/bbaliyan/kube-ai-agents"' && application "$agent" pr-agent-idle-suspend | grep -q 'path: charts/substrate-idle-suspend$'   && application "$agent" pr-agent-registration | grep -q 'repoURL: "https://github.com/bbaliyan/kube-agent-substrate"'
+application "$agent" pr-agent-idle-suspend | grep -q 'repoURL: "https://github.com/bbaliyan/kube-ai-agents"' && application "$agent" pr-agent-idle-suspend | grep -q 'path: charts/services/idle-suspend$'   && application "$agent" pr-agent-registration | grep -q 'repoURL: "https://github.com/bbaliyan/kube-agent-substrate"'
 is "idle suspend comes from this repository (self) and the registration from Agent Substrate" "$?"
 [ "$(for suffix in actor webhook metrics registration idle-suspend; do wave_of "$agent" Application "pr-agent-$suffix"; done | tr '\n' ' ')" = '0 0 0 1 2 ' ]
 is "within an agent the actor syncs first, then the registration, then idle suspend" "$?"
-application "$agent" pr-agent-webhook | grep -q 'name: pr-agent-webhook$' && application "$agent" pr-agent-webhook | grep -q 'path: charts/pr-agent-webhook'
+application "$agent" pr-agent-webhook | grep -q 'name: pr-agent-webhook$' && application "$agent" pr-agent-webhook | grep -q 'path: charts/types/pr-agent/webhook'
 is "the webhook shim is named <agent>-webhook" "$?"
 
 # ---- the external-gitlab example: two agents, https and a model key ---------------------------
@@ -232,8 +232,7 @@ for app in parent:
             problems.append("%s uses project %s" % (name, spec["project"]))
         if spec["destination"]["namespace"] not in allowed:
             problems.append("%s deploys to %s" % (name, spec["destination"]["namespace"]))
-        chart = spec["source"]["path"].split("/")[-1]
-        local = repo + "/charts/" + chart
+        local = repo + "/" + spec["source"]["path"]
         if not os.path.isdir(local):
             continue  # a chart of kube-agent-substrate: not in this repository
         values = d + "/child-" + name + ".yaml"
@@ -269,12 +268,12 @@ is "the external-gitlab example names only example hosts" "$?" "$hosts"
 
 # ---- the deployment account of an agent -------------------------------------------------------
 # With application sync impersonation on, this account is all that the Applications of an agent have.
-helm template d "$repo/charts/agent" -f "$repo/tests/values/agent/minimal.yaml" --show-only templates/deployer.yaml >"$work/deployer.yaml"
+helm template d "$repo/charts/instance/agent" -f "$repo/tests/values/agent/minimal.yaml" --show-only templates/deployer.yaml >"$work/deployer.yaml"
 python3 - "$parent" <<'PY'
 import sys, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
 projects = {d["metadata"]["name"]: d["spec"] for d in docs if d["kind"] == "AppProject"}
-agents = [d["metadata"]["name"] for d in docs if d["kind"] == "Application" and d["spec"]["source"]["path"] == "charts/agent"]
+agents = [d["metadata"]["name"] for d in docs if d["kind"] == "Application" and d["spec"]["source"]["path"] == "charts/instance/agent"]
 stack = projects["ai-agents-stack"]
 ok = "destinationServiceAccounts" not in stack and agents
 for name in agents:
@@ -308,13 +307,13 @@ python3 - "$work/deploy" "$repo" "$deployed" <<'PY'
 import json, pathlib, subprocess, sys, yaml
 chain, repo = pathlib.Path(sys.argv[1]), sys.argv[2]
 parent = [d for d in yaml.safe_load_all(open(chain / "parent.yaml")) if d]
-agent = next(d for d in parent if d["kind"] == "Application" and d["spec"]["source"]["path"] == "charts/agent" and d["metadata"]["name"] == sys.argv[3])
+agent = next(d for d in parent if d["kind"] == "Application" and d["spec"]["source"]["path"] == "charts/instance/agent" and d["metadata"]["name"] == sys.argv[3])
 kind = agent["spec"]["source"]["helm"]["valuesObject"]["agent"]["type"]
 name = agent["metadata"]["name"]
 values = chain / "agent-values.yaml"
 values.write_text(yaml.safe_dump(agent["spec"]["source"]["helm"]["valuesObject"]))
 render = lambda *a: [d for d in yaml.safe_load_all(subprocess.run(["helm", "template", *a], check=True, capture_output=True, text=True).stdout) if d]
-tree = render(name, f"{repo}/charts/agent", "-f", str(values))
+tree = render(name, f"{repo}/charts/instance/agent", "-f", str(values))
 roles = {d["metadata"]["namespace"]: d["rules"] for d in tree if d["kind"] == "Role" and d["metadata"]["name"] == name + "-deployer"}
 agent_ns = agent["spec"]["source"]["helm"]["valuesObject"]["agent"]["namespace"]
 plane = "ate-system"
@@ -416,7 +415,7 @@ PY
 is "the deployment account of the $deployed agent covers what its child charts make, and holds no more in the control plane namespace than their Roles need" "$?"
 done
 
-out="$(helm template d "$repo/charts/agent" -f "$repo/tests/values/agent/minimal.yaml" --set agent.webhook=null --show-only templates/deployer.yaml)"
+out="$(helm template d "$repo/charts/instance/agent" -f "$repo/tests/values/agent/minimal.yaml" --set agent.webhook=null --show-only templates/deployer.yaml)"
 grep -q 'expression: "false"' <<<"$out"
 is "the account of an agent without a webhook route can make no route" "$?" "$out"
 
@@ -459,7 +458,7 @@ refuse "an agent name that is not a DNS label fails" 'name' "agents:
 
 # ---- the checks of the agent chart ------------------------------------------------------
 base=(--set project=a --set agent.name=a --set agent.atespace=a --set agent.namespace=a --set agent.gitlabUrl=http://gitlab.example.test --set agent.modelEndpoint=http://model.example.test:11434)
-agent_chart() { helm template a "$repo/charts/agent" "${base[@]}" "$@"; }
+agent_chart() { helm template a "$repo/charts/instance/agent" "${base[@]}" "$@"; }
 agent_fails() { # name, expected text, helm arguments
   local name="$1" text="$2" out
   shift 2
@@ -485,7 +484,7 @@ grep -q 'OPENAI__API_BASE: http://model-gateway.a.svc.cluster.local:4000/v1' <<<
   && grep -q 'model-gateway.a.svc.cluster.local' <<<"$out"
 is "with the model gateway, the actor calls the gateway of its namespace with the key of the gateway" "$?" "$out"
 out="$(agent_chart "${gw[@]}" --show-only templates/model-gateway.yaml)"
-grep -q 'path: charts/model-gateway' <<<"$out" && grep -q 'timeoutSeconds: 290' <<<"$out" && grep -q 'agentType: pr-agent' <<<"$out" \
+grep -q 'path: charts/services/model-gateway' <<<"$out" && grep -q 'timeoutSeconds: 290' <<<"$out" && grep -q 'agentType: pr-agent' <<<"$out" \
   && grep -q 'name: a-model-gateway' <<<"$out" && grep -q 'resources-finalizer.argocd.argoproj.io' <<<"$out"
 is "the gateway Application ends a call 10 seconds before pr-agent gives up, and answers the mock for the type of the agent" "$?" "$out"
 ! agent_chart --show-only templates/model-gateway.yaml >/dev/null 2>&1
@@ -511,7 +510,7 @@ out="$(agent_chart "${gw[@]}" --show-only templates/deployer.yaml)"
 grep -q 'model-gateway' <<<"$out"
 is "the deployment account of the agent may write the network policy of the gateway" "$?" "$out"
 
-gateway() { helm template g "$repo/charts/model-gateway" "$@"; }
+gateway() { helm template g "$repo/charts/services/model-gateway" "$@"; }
 out="$(gateway -f "$repo/tests/values/model-gateway/routes.yaml")"
 grep -q 'model: "ollama/small"' <<<"$out" && grep -q 'model: "openai/vendor/large"' <<<"$out" && grep -q 'api_key: "os.environ/ROUTE_KEY_1"' <<<"$out" \
   && grep -A4 'name: ROUTE_KEY_1' <<<"$out" | grep -q 'name: llm-key' && grep -q 'timeout: 290' <<<"$out" && grep -q 'num_retries: 0' <<<"$out"
@@ -583,7 +582,7 @@ is "the actor label follows the atespace and the actor name" "$?" "$out"
 out="$(agent_chart --show-only templates/actor.yaml)"
 ! grep -q 'commands_in_flight' <<<"$out" && ! grep -q 'OTEL_RESOURCE_ATTRIBUTES' <<<"$out" && grep -q 'keep_base_url=True' <<<"$out"
 is "without metrics the actor command has no in-flight patch and no resource attribute" "$?" "$out"
-out="$(helm template m "$repo/charts/pr-agent-metrics" --show-only templates/configmap.yaml)"
+out="$(helm template m "$repo/charts/types/pr-agent/metrics" --show-only templates/configmap.yaml)"
 grep -q 'set(attributes\["ate.actor"\], resource.attributes\["ate.actor"\])' <<<"$out" && grep -q 'set(attributes\["worker"\], resource.attributes\["service.instance.id"\])' <<<"$out" && ! grep -q 'action: delete' <<<"$out" && grep -q 'processors: \[memory_limiter, filter/pr_agent, transform/actor\]' <<<"$out"
 is "the collector copies ate.actor and the worker id to labels, after the pr_agent filter" "$?" "$out"
 out="$(agent_chart --set agent.metricsCollector.enabled=true --set agent.metricsApiKeySecret.name=metrics-token --set agent.metricsApiKeySecret.key=token --show-only templates/metrics.yaml)"
@@ -600,9 +599,9 @@ is "the dashboard is off by default" "$?" "$out"
 grep -q 'substrateNamespace: ate-system' <<<"$out"
 is "the dashboard reads the logs of the workers in the namespace of Substrate" "$?" "$out"
 agent_fails "the dashboard without the collector fails" 'agent.dashboard.enabled needs agent.metricsCollector.enabled' --set agent.dashboard.enabled=true
-! helm template m "$repo/charts/pr-agent-metrics" | grep -q 'grafana_dashboard'
+! helm template m "$repo/charts/types/pr-agent/metrics" | grep -q 'grafana_dashboard'
 is "the metrics chart makes no dashboard ConfigMap by default" "$?"
-helm template reviewer-metrics "$repo/charts/pr-agent-metrics" --set dashboard.enabled=true --set dashboard.name=reviewer --set dashboard.actor=ate/rev --show-only templates/dashboard.yaml \
+helm template reviewer-metrics "$repo/charts/types/pr-agent/metrics" --set dashboard.enabled=true --set dashboard.name=reviewer --set dashboard.actor=ate/rev --show-only templates/dashboard.yaml \
   | python3 -c '
 import json, re, sys, yaml
 cm = yaml.safe_load(sys.stdin)
@@ -747,11 +746,11 @@ is "each user gets one actor with the egress CA, the base egress and its own con
 opencode_fails() { # name, expected text, helm arguments
   local name=$1 text=$2 out
   shift 2
-  out="$(helm template coder "$repo/charts/agent" -f "$repo/tests/values/agent/opencode.yaml" "$@" 2>&1)"
+  out="$(helm template coder "$repo/charts/instance/agent" -f "$repo/tests/values/agent/opencode.yaml" "$@" 2>&1)"
   [ $? -ne 0 ] && grep -q "$text" <<<"$out" && ! grep -q 'kind: Application' <<<"$out"
   is "$name" "$?" "$out"
 }
-helm template coder "$repo/charts/agent" -f "$repo/tests/values/agent/opencode.yaml" >/dev/null
+helm template coder "$repo/charts/instance/agent" -f "$repo/tests/values/agent/opencode.yaml" >/dev/null
 is "the smallest opencode values render" "$?"
 opencode_fails "an opencode agent without the model gateway fails" 'needs agent.modelGateway.enabled' --set agent.modelGateway.enabled=false
 opencode_fails "an opencode agent without users fails" 'agent.opencode.users is empty' --set-json 'agent.opencode.users=[]'
@@ -760,7 +759,7 @@ opencode_fails "a connector over http fails the schema" "does not match pattern 
 opencode_fails "two connectors on one host fail" 'One host cannot send two credentials' --set-json 'agent.opencode.connectors.wiki={"urls":["https://git.example.test"]}' --set-json 'agent.opencode.users=[{"name":"ann","email":"a@example.test","connectors":["git","wiki"]}]'
 # The actors of an opencode agent, from the opencode fixture and extra values, as JSON.
 opencode_actors() { # helm arguments
-  helm template coder "$repo/charts/agent" -f "$repo/tests/values/agent/opencode.yaml" "$@" | python3 -c '
+  helm template coder "$repo/charts/instance/agent" -f "$repo/tests/values/agent/opencode.yaml" "$@" | python3 -c '
 import sys, json, yaml
 for d in yaml.safe_load_all(sys.stdin):
     if d and d["kind"] == "Application" and d["metadata"]["name"] == "coder-actor":
@@ -850,7 +849,7 @@ grep -A1 'unregister:' <<<"$out" | grep -q 'enabled: true'
 is "agent.registration.unregister turns on unregister.enabled in the registration chart" "$?" "$out"
 
 # ---- the shim chart takes the name that the parent gives it ----------------------------------
-out="$(helm template s "$repo/charts/pr-agent-webhook" --set name=a-webhook --set actor.name=pr-agent --set 'allowFrom[0].ipBlock.cidr=192.0.2.0/24')"
+out="$(helm template s "$repo/charts/types/pr-agent/webhook" --set name=a-webhook --set actor.name=pr-agent --set 'allowFrom[0].ipBlock.cidr=192.0.2.0/24')"
 grep -q 'kind: ServiceAccount' <<<"$out" && grep -q '^  name: a-webhook$' <<<"$out" && ! grep -q '^  name: pr-agent-webhook$' <<<"$out"
 is "the shim chart names its service account from the name value, not from the actor" "$?" "$out"
 
@@ -858,8 +857,8 @@ echo
 python3 - "$repo" <<'PY'
 import json, sys
 root = sys.argv[1]
-chart = json.load(open(f"{root}/charts/agent/values.schema.json"))["properties"]["agent"]
-parent = json.load(open(f"{root}/charts/ai-agent/values.schema.json"))["definitions"]["agent"]
+chart = json.load(open(f"{root}/charts/instance/agent/values.schema.json"))["properties"]["agent"]
+parent = json.load(open(f"{root}/charts/stack/ai-agents/values.schema.json"))["definitions"]["agent"]
 sys.exit(0 if chart == parent else 1)
 PY
 is "the agent schema of the parent chart is the same as the schema of the agent chart" "$?"

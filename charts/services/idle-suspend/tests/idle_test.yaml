@@ -4,7 +4,7 @@ templates:
   - templates/configmap.yaml
   - templates/rbac.yaml
 values:
-  - ../../../tests/values/substrate-idle-suspend/bearer-token.yaml
+  - ../../../../tests/values/idle-suspend/bearer-token.yaml
 tests:
   - it: never lets two runs overlap and never retries a failed run
     template: templates/cronjob.yaml
@@ -80,7 +80,7 @@ tests:
   - it: lists the actors and the idle settings in the ConfigMap
     template: templates/configmap.yaml
     values:
-      - ../../../tests/values/substrate-idle-suspend/two-actors-sync.yaml
+      - ../../../../tests/values/idle-suspend/two-actors-sync.yaml
     asserts:
       - equal:
           path: data.actors

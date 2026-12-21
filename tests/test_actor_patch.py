@@ -1,4 +1,4 @@
-"""Unit tests for charts/agent/files/actor_patch.py, run against stub pr_agent modules.
+"""Unit tests for charts/instance/agent/files/actor_patch.py, run against stub pr_agent modules.
 
 Run: python3 -m unittest discover -s tests
 """
@@ -9,7 +9,7 @@ import types
 import unittest
 from pathlib import Path
 
-PATCH = Path(__file__).resolve().parent.parent / "charts" / "agent" / "files" / "actor_patch.py"
+PATCH = Path(__file__).resolve().parent.parent / "charts" / "instance" / "agent" / "files" / "actor_patch.py"
 
 
 class Gauge:

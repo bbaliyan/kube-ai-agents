@@ -7,7 +7,7 @@ kind: Application
   source:
     repoURL: {{ .Values.self.repoURL | quote }}
     targetRevision: {{ .Values.self.revision | quote }}
-    path: charts/pr-agent-webhook
+    path: charts/types/pr-agent/webhook
     helm:
       releaseName: {{ $a.name }}-webhook
       valuesObject:

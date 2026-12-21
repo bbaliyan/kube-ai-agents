@@ -6,7 +6,7 @@ kind: Application
   source:
     repoURL: {{ .Values.self.repoURL | quote }}
     targetRevision: {{ .Values.self.revision | quote }}
-    path: charts/mock-mcp
+    path: charts/services/mock-mcp
     helm:
       releaseName: {{ $a.name }}-mock-mcp
       valuesObject:
