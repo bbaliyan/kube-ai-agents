@@ -29,7 +29,7 @@ spec:
   headers:
     customRequestHeaders:
       {{- range $name, $value := $r.headers }}
-      {{ $name }}: {{ $value | quote }}
+      {{ $name | quote }}: {{ $value | quote }}
       {{- end }}
       ate-target-actor: {{ required (printf "routes.users[%s] needs an actor, <atespace>/<name>" .name) .actor | quote }}
 ---

@@ -1,36 +1,35 @@
-# The chart ai-agent renders one release of this chart and fills these values.
+# The chart ai-agents renders one release of this chart and passes every value, with its defaults. The maps that
+# the consumer may fill are empty here, so nothing merges into them.
 
 self:
   repoURL: https://github.com/bbaliyan/kube-ai-agents
   revision: main
 
+# The charts and the install image of Agent Substrate.
 substrate:
-  # The charts and the install image come from kube-agent-substrate. Pin a commit.
   repoURL: https://github.com/bbaliyan/kube-agent-substrate
   revision: ""
   installImageDigest: ""
+
+# The shared control plane. See runtime in the chart ai-agents.
+runtime:
   namespace: ate-system
-  bucket: substrate-snapshots
-  # The S3 endpoint of the snapshot store. The consumer sets it. The Secret snapshot-store-keys in the namespace
-  # of the control plane holds its keys (access-key-id and secret-access-key). The consumer makes it.
-  s3Endpoint: ""
-  # Any fixed level works. Keep it the same on every node.
-  selinuxLevel: "s0:c100,c200"
+  # The snapshot store. S3-compatible (the default) needs the endpoint, and the consumer makes the Secret
+  # snapshot-store-keys (access-key-id and secret-access-key) in the namespace of the control plane.
+  # profile: aws needs a region, takes no endpoint and no Secret, and signs with the IAM role of the node.
+  storage:
+    endpoint: ""
+    bucket: substrate-snapshots
   nodeSelector: {}
-  # Makes the stub of the GKE PodMonitoring CRD. A cluster without the GKE operator needs it.
-  podMonitoringCrdStub: true
-  # The label that Prometheus selects PodMonitors by.
-  podMonitorLabels:
-    release: prometheus
-  install:
-    helmValues: {}
-  # The gVisor worker pool. A worker must be larger than the actor it runs.
+  selinuxLevel: "s0:c100,c200"
   workers:
     replicas: 2
     cpu: "2"
     memory: 4Gi
-    helmValues: {}
+  monitoring:
+    crdStub: true
+    podMonitorLabels: {}
 
-# One entry for each agent: name, namespace, atespace, webhook (true when the agent has a webhook shim) and sessionGate
-# (true when the agent has a session gate).
+# One entry for each agent: name, namespace, atespace, webhook (true when the agent has a webhook shim), sessionGate
+# (true when the agent has a session gate) and idleSuspend.
 agents: []

@@ -5,7 +5,7 @@ other. A chart that makes another shape needs a change here, or its sync fails.
 */ -}}
 {{- /* The Roles and the bindings that these policies limit are in deployer-rbac.yaml. */ -}}
 {{- $name := include "agent.deployerName" . -}}
-{{- $namespace := required "agent.namespace is required" .Values.agent.namespace -}}
+{{- $namespace := .Values.agent.namespace -}}
 {{- $controlPlaneRoles := include "agent.controlPlaneRoles" . | fromJsonArray -}}
 {{- /* The routes of an agent: the host of its webhook shim, and the host of each user of an opencode agent. Without them, the account makes no route. */ -}}
 {{- $webhook := include "agent.webhookRoute" . | fromJson -}}

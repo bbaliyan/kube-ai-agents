@@ -2,7 +2,7 @@
 
 Helm charts that run AI agents on Agent Substrate with Argo CD.
 
-You point one Argo CD Application at the chart `charts/stack/ai-agents` and list your agents in its values. The chart makes the rest. This repository holds no environment values: the GitLab address, the model, the storage and the names of your Secrets are yours to set.
+You point one Argo CD Application at the chart `charts/stack/ai-agents` and list your agents in its values. The chart makes the rest. [docs/agent-values.md](docs/agent-values.md) lists every value, and [docs/release-notes.md](docs/release-notes.md) lists what changed. This repository holds no environment values: the GitLab address, the model, the storage and the names of your Secrets are yours to set.
 
 Each agent can run a model gateway with a mock model. The mock answers at once and calls no model, so you can test the whole path of an agent on a cluster without a model server. See [Test an agent without a model](#test-an-agent-without-a-model).
 
@@ -33,21 +33,6 @@ The directories of `charts/` name the job of each chart. A chart is in one direc
 
 The directory of a chart is not its name. The `name` in `Chart.yaml`, the release names and the Application names did not change when the charts moved, because the names of objects depend on them. The idle suspend chart, for example, names its Role from its chart name, and the deployment account of an agent is allowed to write that Role. Do not rename a chart for the sake of its directory.
 
-The Application of a consumer that points at the old path must change `path` when it moves its pin of this repository:
-
-| Old path | New path |
-|---|---|
-| `charts/ai-agent` | `charts/stack/ai-agents` |
-| `charts/substrate-stack` | `charts/runtime/substrate-stack` |
-| `charts/substrate-credential-policy` | `charts/runtime/credential-policy` |
-| `charts/agent` | `charts/instance/agent` |
-| `charts/substrate-idle-suspend` | `charts/services/idle-suspend` |
-| `charts/model-gateway` | `charts/services/model-gateway` |
-| `charts/session-gate` | `charts/services/session-gate` |
-| `charts/mock-mcp` | `charts/services/mock-mcp` |
-| `charts/pr-agent-webhook` | `charts/types/pr-agent/webhook` |
-| `charts/pr-agent-metrics` | `charts/types/pr-agent/metrics` |
-
 ### Inside the chart `agent`
 
 | Path under `templates/` | What it holds |
@@ -62,14 +47,14 @@ The code of the inline patch of pr-agent is `files/pr-agent/actor_patch.py`.
 
 ### Add an agent type
 
-1. Add the name of the type to the enum `type` in `charts/instance/agent/values.schema.json` and in `charts/stack/ai-agents/values.schema.json`. A test fails if the two schemas of an agent differ.
-2. Add the name to the list of types in `ai-agent.agents`, in `charts/stack/ai-agents/templates/_helpers.tpl`. This is also where the actor names and the hosts of the type must be checked for duplicates.
+1. Add the type to the closed shapes in `charts/stack/ai-agents/values.schema.json`: its `$defs` entry and the branch of `$defs.agent`.
+2. Add its defaults to `ai-agent.stack` in `charts/stack/ai-agents/templates/_helpers.tpl`. Check its Application names and hosts there for duplicates.
 3. Make `charts/instance/agent/templates/types/<type>/_actors.tpl`. It must define `agent.<type>Actors`, which returns the list of actors as JSON.
 4. Add one branch for the type to `agent.actors` in `charts/instance/agent/templates/_helpers.tpl`.
 5. If the type has Applications of its own, make them as `types/<type>/<name>.yaml` and start each with `include "agent.application"`. If the Application needs a chart, make it in `charts/types/<type>/<name>/` and put its test values in `tests/values/<name>/`.
 6. If the type makes routes, make `types/<type>/_routes.tpl` and read it in `access/deployer-policies.yaml`. If an Application of the type makes another kind of object, add its rule to the Role in `access/deployer-rbac.yaml`. A render test fails when the account cannot write what a child makes.
 7. Check the places that switch on the type, and add the type where it differs: `agent.gatewayServed` in `_helpers.tpl`, the access bindings in `applications/registration.yaml`, the probe in `applications/idle-suspend.yaml`, the flags in `charts/stack/ai-agents/templates/substrate.yaml` and the `agentType` values of `charts/services/model-gateway` (the enum in its schema and the files in `files/mock/` and `files/scripts/`).
-8. Add the keys of the type to `values.yaml` and to both schemas.
+8. Add the fields of the type to [docs/agent-values.md](docs/agent-values.md) and an example to `examples/`.
 9. Add `tests/values/ai-agents/<type>.yaml`, and add the type to `tests/values/ai-agents/mixed.yaml`.
 10. Extend the four explicit cases in `tests/render.sh`. Adding a fixture alone does not run these checks.
     - Add the deployment to the `deployed` loop for RBAC and admission checks.
@@ -90,17 +75,70 @@ Argo CD does not assess the health of a child Application unless the platform ha
 
 The install lists the registration service account of each agent as an owner of the control plane. The router allow-list holds the shim of each agent that has a webhook. The chart builds both lists from `agents`, so you do not write them.
 
-## Use it
+## Install
 
-1. Pin `substrate.revision` and `substrate.installImageDigest` to a commit of Agent Substrate and to the image that was built from it.
-2. Set `substrate.s3Endpoint` to your S3 store.
-3. Make the Secret `snapshot-store-keys` in the namespace `ate-system`. It holds the keys `access-key-id` and `secret-access-key` of the store.
-4. For each agent, make its namespace and these Secrets in it: `gitlab-pr-agent` (keys `token` and `WEBHOOK_SECRET`) and, if the model server needs a key, the Secret that `modelApiKeySecret` or a route of `modelGateway` names.
-5. Add one entry to `agents` for each agent. See `examples/in-cluster-gitlab.yaml` and `examples/external-gitlab.yaml`.
+This is a clean install. Start on a cluster that has no earlier release of these charts. The cluster needs Argo CD, Traefik, External Secrets and, for metrics and idle suspend, Prometheus.
 
-An agent entry takes `name` and `type`, and every key of `charts/instance/agent/values.yaml` under `agent`. The types are `pr-agent` and `opencode`. The `atespace` and the `namespace` default to the name. The actor is named `pr-agent` in its atespace, unless you set `actorName`.
+Argo CD orders the waves only if it assesses the health of a child Application. Verify that your platform has a health rule for the Application kind.
 
-Names must be unique. The chart fails if two agents share a name, a namespace, or an actor name in one atespace.
+1. Copy the example in [examples/](examples/) that is closest to your stack.
+2. Set `sources` to the commits and the install image digest of your release.
+3. Set `runtime.storage`. See [Snapshot store](#snapshot-store).
+4. Add one entry to `agents` for each instance.
+5. Run `python3 tests/test_examples.py <your file>`. Give an overlay file after it. See [Check your values](#check-your-values).
+6. Make the namespace of each instance, with the label `pod-security.kubernetes.io/enforce: restricted`.
+7. For an opencode instance, also add the label `ate.dev/api-access: "true"`.
+8. Make the Secrets of each instance in its namespace.
+9. Make the namespace `ate-system`.
+10. If you use an S3-compatible store, make the Secret `snapshot-store-keys` in it.
+11. If you set `runtime.trust.originRoots.configMap`, make that ConfigMap in it.
+12. Point one Argo CD Application at `charts/stack/ai-agents` with your values.
+
+| Secret | When |
+|---|---|
+| `gitlab-pr-agent`, keys `token` and `WEBHOOK_SECRET` | Each pr-agent instance. |
+| The Secret that `modelApiKeySecret` or a route names | The model server needs a key. |
+| The Secrets that the connectors name | Each opencode instance with connectors. |
+
+### Check your values
+
+A render of the parent chart alone is not enough. Some rules are in the child charts. For example, the chart of an agent refuses an https address with `egressTrustBundle: false`.
+
+1. Check out this repository at `sources.agents.revision`.
+2. Run `python3 tests/test_examples.py <your file> [<your overlay> ...]`. It needs Helm and Python with PyYAML.
+3. If it fails, fix the value that the error names.
+
+The command renders the parent chart and every chart of this repository below it, with the values that Argo CD would pass. It does not use a cluster. It does not render the charts of Agent Substrate. It does not check Secrets, images, custom resource definitions, admission policies or the network.
+
+### Examples
+
+| Example | What it shows |
+|---|---|
+| `minimal.yaml` | One reviewer. |
+| `reviewer.yaml` | https with actor trust, the gateway, the webhook, the dashboard and idle suspend. |
+| `opencode.yaml` | OpenCode with users, a connector and idle suspend. |
+| `mixed.yaml` | Both types in one stack. |
+| `overlays/second-reviewer.yaml` | One more reviewer on top of `mixed.yaml`. |
+| `empty.yaml` | The control plane with no instance. |
+| `aws.yaml` | The snapshot store on AWS. |
+| `in-cluster-gitlab.yaml`, `external-gitlab.yaml` | Complete stacks for an in-cluster and an external GitLab. |
+
+## Snapshot store
+
+Create one bucket for the stack. The actor and registration charts both use `s3://<bucket>/actors`. The snapshot location contributes to the template name.
+
+For an S3-compatible store:
+
+1. Set `runtime.storage.endpoint`, and `bucket` if it is not `substrate-snapshots`.
+2. Make the Secret `snapshot-store-keys` in `ate-system`, with the keys `access-key-id` and `secret-access-key`.
+
+For AWS S3:
+
+1. Give the IAM role of the nodes access to the bucket.
+2. Allow IMDSv2 on the nodes, with a hop limit of 2. A pod needs the second hop to reach the role.
+3. Set `runtime.storage.profile: aws`, `bucket` and `region`. Do not set `endpoint`.
+
+With `aws`, there is no access key and no Secret. The AWS profile is tested by render only. It was not run on AWS.
 
 ## Test an agent without a model
 
@@ -129,7 +167,7 @@ The gateway needs External Secrets in the cluster: it makes its key with a `Pass
 
 ### Turn it on
 
-A test agent that has only the mock:
+The YAML below shows fields of one entry of `agents`. A test agent that has only the mock:
 
 ```yaml
 model: openai/mock
@@ -163,7 +201,7 @@ The gateway, its routes and its limits are in [Model gateway](#model-gateway).
 
 ### Scripted mock models
 
-The mock ends each turn with one fixed answer, so it cannot test an agent that calls tools, such as OpenCode. A scripted mock model replays a script instead. Each answer is the next step: a call of a tool that the agent offers, or a text that ends the turn. The step is the number of answers since the last user message, so each new message starts the script again. Set them in `scriptedMocks` of the model-gateway chart:
+The mock ends each turn with one fixed answer, so it cannot test an agent that calls tools, such as OpenCode. A scripted mock model replays a script instead. Each answer is the next step: a call of a tool that the agent offers, or a text that ends the turn. The step is the number of answers since the last user message, so each new message starts the script again. The stack serves only the built-in scripts. To write your own, install the model-gateway chart by hand and set `scriptedMocks`:
 
 ```yaml
 scriptedMocks:
@@ -204,32 +242,7 @@ For each entry of `opencode.users`, the chart renders:
 
 For the agent, it renders the session gate, the model gateway, the mock MCP server and idle suspend in busy-probe mode. Only the identity of the session gate goes on the router allow-list, so nothing else reaches an actor.
 
-```yaml
-agents:
-  - name: coder
-    type: opencode
-    model: openai/example-model
-    modelGateway:
-      enabled: true
-      routes:
-        - {name: example-model, provider: openai, url: https://model.example.test/v1}
-    idleSuspend:
-      enabled: true
-      idleMinutes: 15
-    opencode:
-      image: ghcr.io/bbaliyan/kube-ai-agents/opencode-agent@sha256:<digest>
-      baseHost: agents.example.test
-      users:
-        - {name: ann, email: ann@example.test, connectors: [gitlab]}
-      connectors:
-        gitlab:
-          urls: [https://gitlab.example.test]
-          credential: {secretName: "gitlab-{user}", key: token}
-      access:
-        forwardAuthUrl: http://oauth2-proxy.auth.svc:4180/oauth2/auth
-      sessionGate:
-        image: ghcr.io/bbaliyan/kube-ai-agents/session-gate@sha256:<digest>
-```
+See [examples/opencode.yaml](examples/opencode.yaml). The fields are in [docs/agent-values.md](docs/agent-values.md#opencode-only).
 
 A connector is a named set of https endpoints with its credential. The egress proxy sends the token of the Secret, so no actor and no snapshot holds it. `{user}` in `secretName` is the name of the user, so a merge request is opened as that user. A connector name is a valid identifier, because OpenCode calls an MCP server by it. A change of a user or a connector is a pull request to the values.
 
@@ -283,7 +296,7 @@ connectors:
 ##### Prerequisites of a connector host
 
 1. The name of the host must resolve in cluster DNS. Agent Substrate answers the DNS of an actor only for names that match an egress rule, through the resolvers of the cluster.
-2. The egress gateway checks the server certificate against public roots only. If the server has a certificate from a private CA, set `egress.trustedCaPem` in the values of the `substrate-install` chart of kube-agent-substrate. In this repository that is `substrate.install.helmValues.egress.trustedCaPem`. The upstream pull request agent-substrate/substrate#4297 (merged 2026-12-04, after v1.0.1) adds the option `--egress-upstream-ca-bundle-configmap`. A later release will carry it and replace this value.
+2. The egress gateway checks the server certificate against public roots only. If the server has a certificate from a private CA, set `runtime.trust.originRoots.configMap`. The ConfigMap is in `ate-system` and holds the public roots and your CA.
 3. Do not use `tls_passthrough` for a connector host. The proxy cannot read the request, so it cannot inject a credential.
 
 Before you install it:
@@ -291,12 +304,13 @@ Before you install it:
 1. Install oauth2-proxy with your OIDC provider. Set its cookie domain to `.<baseHost>`, so one login covers every user host.
 2. If a user with no session must see the sign-in page, add a Middleware in the namespace of the agent that sends a 401 answer there. Name it in `opencode.access.signInMiddlewares`. Only page loads use it, so a background request of an old tab cannot break a sign-in.
 3. Label the namespace of the agent with `ate.dev/api-access=true`. The session gate reads the state of each actor from ate-api-server.
-4. Pin `opencode.image` and `opencode.sessionGate.image` to the digests of the images of this repository.
-5. For each connector with a credential, make its Secret in the namespace of the agent.
+4. For each connector with a credential, make its Secret in the namespace of the agent.
+
+The chart pins the OpenCode and session gate images. Set `images.opencodeAgent` and `images.sessionGate` to use your own.
 
 The gate reaches every actor that the router serves, and trusts `ate-target-actor`. Any route that reaches the gate can therefore name any actor. If Traefik allows cross-namespace references (`providers.kubernetesCRD.allowCrossNamespace`), a route in another namespace can point at the gate with its own header and skip the login. Keep the option off, and put the sign-in Middleware in the namespace of the agent. If you must turn it on, control who can make an IngressRoute in any namespace.
 
-OpenCode always asks for a password. `opencode.serverPassword` is not a secret: the route and the idle suspend send it, and only the session gate reaches an actor. The UI of OpenCode uses absolute paths, so each user needs a host, not a path.
+OpenCode always asks for a password. The chart generates it. It is not a secret: the route and the idle suspend send it, and only the session gate reaches an actor. The UI of OpenCode uses absolute paths, so each user needs a host, not a path.
 
 What it cannot do: a user or a connector cannot be added from the chat, and a suspended agent shows no sleeping page. An actor runs in gVisor with no Docker inside, so a test that needs containers cannot run in a session.
 
@@ -352,7 +366,7 @@ A message wakes the actor in about 1 second. On a worker that has not unpacked t
 
 ## Webhook and pipeline route
 
-The chart `agent` does not fill the pipeline route of the shim. Pass `webhook.pipeline` in full: `enabled`, `issuer`, `jwksUri` and `namespacePaths`.
+Set `webhook` on a pr-agent instance to run the shim. `webhook.ingressRoute` adds a Traefik route for a GitLab outside the cluster. `webhook.pipeline` adds the route `/pipeline`, where a CI job asks for a review with a GitLab ID token. Its path is fixed. See [docs/agent-values.md](docs/agent-values.md#pr-agent-only).
 
 ## Who can call the shim
 
@@ -400,26 +414,6 @@ The shim writes one JSON line to stdout for each request, but not for the probes
 For an agent named `reviewer`, the Applications are `reviewer`, `reviewer-actor`, `reviewer-registration`, `reviewer-idle-suspend`, `reviewer-webhook`, `reviewer-metrics` and `reviewer-model-gateway`. The service accounts are `reviewer-registration`, `reviewer-idle-suspend` and `reviewer-webhook`.
 
 The metrics collector and the model gateway use fixed resource names in their namespace, so each agent needs its own namespace.
-
-## Removing the stack
-
-Every Application and project of the stack has the resources finalizer. When you delete the root Application with cascade, Argo CD deletes the Applications and what they made. The finalizer of a project keeps it until no Application uses it. Do not put your root Application in the project `ai-agents-stack`: the root and the project would wait for each other.
-
-The cascade stops the running actors, because it deletes the worker pool. It does not delete the control plane. The namespace `ate-system` is marked `Prune=false,Delete=false`, and the install Job creates the control plane outside Argo CD.
-
-To remove the control plane too, do these steps.
-
-> **Warning:** these steps delete the database of the control plane. You cannot undo this.
-
-1. Remove every agent from `agents` and let Argo CD sync.
-2. Delete the root Application with `argocd app delete <root> --cascade` or in the Argo CD UI. If the root has no finalizer, `kubectl delete` leaves its Applications behind.
-3. Wait until the Applications of the stack are gone.
-4. Delete the namespace with `kubectl delete namespace ate-system`.
-5. Delete the namespace `podcertificate-controller-system`.
-6. List the cluster-scoped objects with `kubectl get crd,clusterrole,clusterrolebinding,clustertrustbundle -o name`.
-7. Delete the CustomResourceDefinitions whose name ends in `.ate.dev`. If the stack made the stub `podmonitorings.monitoring.googleapis.com` (a cluster without the GKE operator), delete it too. Argo CD does not track a CustomResourceDefinition, so a cascade keeps it.
-8. Delete the ClusterRoles and bindings `ate-api-server`, `ate-controller`, `atelet` and `podcert-ate-dev-signer`.
-9. Delete the ClusterTrustBundles whose name contains `ate.dev`.
 
 ## Deployment accounts
 
@@ -469,13 +463,9 @@ What stays open. This list holds what we found. It is not a proof that nothing e
 - A ServiceMonitor can keep the labels that its target sends (`honorLabels`) or rewrite them (`metricRelabelings`). An agent can then send series that look like those of another application. Prometheus also follows a redirect of its target to another HTTP address.
 - The account makes ConfigMaps. A component that reads labelled ConfigMaps of every namespace, such as a Grafana sidecar, reads these too. Limit it to the namespaces that you trust.
 
-## Removing an agent
-
-Remove its entry from `agents`. Argo CD prunes the Applications of the agent (wave 1) before its project (wave -1), so the finalizers and the unregister hook still find the namespace permitted. Each Application of the agent has the resources finalizer, so Argo CD deletes the Applications and what they made. It does not delete the namespace of the agent (the consumer owns it). By default it does not unregister the actor, its templates or the atespace in Agent Substrate: they are rows in the control plane database, which a finalizer cannot reach. Set `agent.registration.unregister: true` to unregister them. The registration chart then runs an Argo CD PreDelete hook Job when its Application is deleted. The hook deletes the actor, its templates and the atespace if no other agent uses it. It needs a revision of `substrate.revision` that has `unregister.enabled`. If the hook fails or hangs, the sync of the parent waits for the Application to go, so the whole stack waits too. Delete the hook Job, or remove the finalizer of the Application, to go on. If you skip the finalizer, or leave the value off, delete them by hand with `kubectl ate delete actor`, `actor-template` and `atespace`.
-
 ## Fallback models
 
-Set `fallbackModels` on an agent to a list of model names. If a call to `model` fails or runs past `modelTimeoutSeconds`, pr-agent tries the next one in the list. The models share one model server, so each must start with the same prefix as `model`. A fallback model on another server is not supported. With `fallbackModels` set, the actor does not retry the failed model: a call that runs past `modelTimeoutSeconds` (default 300) goes to the next model at once, and a refused connection is retried once. Without `fallbackModels`, pr-agent retries the same model. Each agent can override this with `retrySameModelOnTimeout` (true or false), `modelRetries` (0 to 10) and `modelTimeoutSeconds`.
+Set `fallbackModels` on an agent to a list of model names. If a call to `model` fails or runs past `modelTimeoutSeconds`, pr-agent tries the next one in the list. The models share one model server, so each must start with the same prefix as `model`. A fallback model on another server is not supported. With `fallbackModels` set, the actor does not retry the failed model: a call that runs past `modelTimeoutSeconds` (default 300) goes to the next model at once, and a refused connection is retried once. Without `fallbackModels`, pr-agent retries the same model. Each instance can override this with `retrySameModelOnTimeout` (true or false), `modelRetries` (0 to 10) and `modelTimeoutSeconds`.
 
 ```yaml
 model: ollama/qwen3-coder:30b
@@ -496,7 +486,7 @@ modelContextLengths:
 
 Set `modelGateway.enabled` on an agent to run a LiteLLM proxy in the namespace of the agent. The agent then calls the gateway, and the gateway calls the model servers. The gateway also serves the model `mock`. See [Test an agent without a model](#test-an-agent-without-a-model). To leave the mock out, set `modelGateway.mock.enabled` to `false`.
 
-The chart sets `modelEndpoint` and `modelApiKeySecret` of the agent, so leave both empty. It makes the key of the gateway once, inside the cluster, in the Secret `model-gateway`. `model` and each of `fallbackModels` start with `openai/`. The name after the prefix must be a route or `mock`. A name that the gateway does not serve fails the render.
+The chart sets `modelEndpoint` and `modelApiKeySecret` of the agent, so omit both. It makes the key of the gateway once, inside the cluster, in the Secret `model-gateway`. `model` and each of `fallbackModels` start with `openai/`. The name after the prefix must be a route or `mock`. A name that the gateway does not serve fails the render.
 
 ```yaml
 model: openai/qwen3-coder:30b
@@ -524,11 +514,10 @@ modelGateway:
 - A route takes `name`, `provider` (`ollama` or `openai`), `url`, and optionally `model` (the model id on the server, by default `name`) and `apiKeySecret`.
 - The Secret of a route is in the namespace of the agent. You make it.
 - The gateway trusts the public roots and `trustedCaPem`. The agent calls the gateway over http, so an https route does not need `egressTrustBundle`.
-- The gateway ends a call to a model server after `modelTimeoutSeconds` minus 10 seconds. The server then stops its work. `modelGateway.timeoutSeconds` sets another limit. It must be below `modelTimeoutSeconds`.
+- The gateway ends a call to a model server after `modelTimeoutSeconds` minus 10 seconds. The server then stops its work. `modelGateway.timeoutSeconds` sets another limit. It must be below `modelTimeoutSeconds`. An OpenCode agent has no `modelTimeoutSeconds` field, so its limit is 290 seconds by default and 299 at most.
 - LiteLLM does not end its call when its client gives up. Without this limit, a retry of pr-agent would wait behind the call that it gave up on.
 - With `modelStreaming`, the limit is the longest gap between two chunks, not the whole call.
 - The gateway retries nothing, because pr-agent retries by itself.
-- `modelGateway.helmValues` sets other values of the chart, for example `nodeSelector` or `resources`. It cannot change the routes, the mock, the limit, the CA, the key or the senders.
 - The gateway uses about 1 GiB of memory, and each agent with the gateway runs its own.
 
 ## Shared settings
@@ -562,7 +551,7 @@ A proxy on the way to the model can close a connection that carries no data. A c
 
 ## Many reviews at once
 
-pr-agent runs each command as a task on the event loop of a worker process, with no queue and no limit. A worker also does some blocking GitLab calls on that loop, so one busy worker answers new webhook calls slowly, and GitLab gives up on a call after 10 seconds. To handle more reviews at once, run more worker processes. pr-agent counts them from the CPUs of the actor, so size the actor with `cpuMillicores` and `memoryBytes` and leave `workers` unset: a 2 CPU actor gets 2 workers and a 4 CPU actor gets 4 (measured in the gVisor sandbox), up to 4. Set `maxWorkers` to raise that ceiling, or `workers` to force a number. Start with about 1 CPU and 1 GiB for each worker, and make the worker pool of Agent Substrate (`substrate.workers.cpu` and `memory`) about twice the size of the actor. The metrics carry the id of the worker, so the workers do not overwrite each other (see "Reporting a running command").
+pr-agent runs each command as a task on the event loop of a worker process, with no queue and no limit. A worker also does some blocking GitLab calls on that loop, so one busy worker answers new webhook calls slowly, and GitLab gives up on a call after 10 seconds. To handle more reviews at once, run more worker processes. pr-agent counts them from the CPUs of the actor, so size the actor with `cpuMillicores` and `memoryBytes` and leave `workers` unset: a 2 CPU actor gets 2 workers and a 4 CPU actor gets 4 (measured in the gVisor sandbox), up to 4. Set `maxWorkers` to raise that ceiling, or `workers` to force a number. Start with about 1 CPU and 1 GiB for each worker, and make the workers (`runtime.workers.cpu` and `memory`) about twice the size of the actor. The metrics carry the id of the worker, so the workers do not overwrite each other (see "Reporting a running command").
 
 ## Reporting a running command
 
@@ -592,29 +581,31 @@ Below them are four sections:
 - Details: a table of the models that answered, with their role (main or fallback) and their commands, and the tokens read and written by the model.
 - Logs: the webhook requests by status, and one line for each request (see "Webhook access log"). Then what pr-agent writes, the actor resume, suspend and checkpoint events of Substrate, and the decisions of the idle suspend job.
 
-The logs come from Loki. Grafana needs a Loki data source, and the log collector must give each line the labels `namespace`, `pod` and `container`. The webhook and idle suspend panels read the namespace of the agent. The pr-agent and actor panels read the namespace of the Substrate install, `substrate.namespace`. The workers are shared, so those two panels show every actor of the install.
+The logs come from Loki. Grafana needs a Loki data source, and the log collector must give each line the labels `namespace`, `pod` and `container`. The webhook and idle suspend panels read the namespace of the agent. The pr-agent and actor panels read the namespace of the control plane. The workers are shared, so those two panels show every actor of the install.
 
 The counters need care. After a restart of the collector, a counter comes back as a new series with its old value. So each query first merges the series that differ only in scrape labels, such as `pod`. A bar compares the counter with its value one step before. If the series was not there then, the bar compares with its latest value of the 30 days before. A counter that is lower than before started again, for example after a restart of a worker, and counts its new value. A number reads the growth in the time range with `increase()`. If a series is not there at the start of the range, the number also adds the step from its latest known value to its lowest value in the range. Three cases can still be wrong. A series that was away for more than 30 days counts its whole value again. A series that is away at the start of the range and restarts inside it can read high or low. The latest value is read once a minute, so a command in the last minute before a series goes away can count twice.
 
 The model and the outcome come from the actor patch (see "Reporting a running command"). pr-agent keeps both in its run details and does not report them as metrics. The patch adds the counters `pr_agent_commands_finished_total` (labels `outcome` and `pr_agent_command`, the first word of the request, as pr-agent counts it) and `pr_agent_commands_by_model_total` (labels `model` and `fallback`).
 
-To turn it on, set `agent.dashboard.enabled: true`. It needs `agent.metricsCollector.enabled: true`. The chart `pr-agent-metrics` makes a ConfigMap with the label `grafana_dashboard: "1"`, and the Grafana sidecar loads it.
+To turn it on, set `dashboard.enabled: true`. It needs `metricsCollector.enabled: true`. The collector admits scrapes only from Prometheus in the namespace `prometheus`, and its ServiceMonitor has the label `release: prometheus`. The stack does not change either. The chart `pr-agent-metrics` makes a ConfigMap with the label `grafana_dashboard: "1"`, and the Grafana sidecar loads it.
 
 ## Suspend idle actors
 
-Substrate v1.0.1 never suspends an idle actor. The chart `substrate-idle-suspend` runs a CronJob that does it for the actors you list. The `agent` chart deploys it for each agent that sets `agent.idleSuspend.enabled`, with the actor of that agent. The CronJob uses the registration image, which is built in the repository kube-agent-substrate (`images/substrate-registration`) and pulled by digest. You can delete the chart when upstream ships its own idle policy.
+Agent Substrate does not suspend an idle actor by itself. The chart `substrate-idle-suspend` runs a CronJob that does it. Set `idleSuspend.enabled` on an instance, and the stack deploys it for the actors of that instance. The CronJob uses the registration image (`images.registration`). You can delete the chart when upstream ships its own idle policy.
+
+A pr-agent instance reads Prometheus, so it needs `idleSuspend.prometheusUrl`. An opencode instance asks its session gate, so it takes no address.
 
 Warnings:
 
 - An actor that answers at once and keeps working in the background can look idle. Set `idleMinutes` longer than its longest background task.
 - A resume, a request or a command that is younger than one scrape interval is not in the data yet, so every signal reads idle just after a resume. The run therefore leaves an actor whose record changed less than `resumeGraceMinutes` ago. Keep it above the scrape interval.
-- Upstream v1.0.1 documents no drain of a running request on suspend. A suspend at that moment can cut the request.
+- Upstream documents no drain of a running request on suspend. A suspend at that moment can cut the request.
 
 The chart needs a Prometheus that scrapes `atenet-router`, `atenet-egress`, `ate-api-server` and `atelet`. With the Prometheus Operator, the PodMonitors come from the `substrate-workers` chart (see PodMonitors). The PodMonitors are in the control plane namespace, so the `podMonitorNamespaceSelector` of the Prometheus must include it. Upstream makes a scrape object only on GKE.
 
 ### How long to wait
 
-A pr-agent actor reports the commands it runs (see "Reporting a running command"), and the chart reads that as the signal `busy`. While a command runs, the actor is never suspended, so `idleMinutes` does not have to outlast a review. It only has to outlast what follows the last command: the router events that the comments of the agent cause, which arrive within seconds. `idleMinutes: 2` is enough.
+A pr-agent actor with metrics reports the commands it runs (see "Reporting a running command"). With `idleSuspend.busySignal: true`, the chart reads that as the signal `busy`. The actor sends metrics only with `metricsCollector.enabled: true` or with `metricsEndpoint` set, so set one of them. Without metrics, the signal never reads busy. `prometheusUrl` must reach the Prometheus that holds these metrics. While a command runs, the actor is then never suspended, so `idleMinutes` does not have to outlast a review. It only has to outlast what follows the last command: the router events that the comments of the agent cause, which arrive within seconds. `idleMinutes: 2` is enough.
 
 Measured with one agent and a local 30 billion parameter model:
 
@@ -626,11 +617,9 @@ Measured with one agent and a local 30 billion parameter model:
 
 The suspend takes about 3 minutes, not 2, because the router counts the last comment events of the agent for a short time after the last command. Your model and merge requests will differ. The busy time is the time that the actor stays awake, so measure it with the gauge `pr_agent_commands_in_flight` before you lower `idleMinutes`.
 
-Through the `agent` chart you set `agent.idleSuspend.prometheusUrl`, `idleMinutes` and `schedule`, and anything else of the chart in `agent.idleSuspend.helmValues`. The `agent` chart also gives the service account of the CronJob the `editor` role in the atespace of the actor, through the registration. The principal is `user:system:serviceaccount:<release namespace>:<agent>-idle-suspend`. Do not make this account a bootstrap owner.
+On an instance you set `idleSuspend.idleMinutes` (default 10), `schedule` (default every minute), `prometheusUrl` and `busySignal`. The stack gives the CronJob the `editor` role in the atespace of the instance. It does not set the other values of the chart, such as a bearer token, a private CA or other queries.
 
-The defaults differ on purpose. The chart `substrate-idle-suspend` alone suspends after 30 minutes and runs every 5 minutes. The `agent` chart sets `idleMinutes: 10` and a schedule of every minute, because it knows the actor reports `busy`. The default Prometheus address of `substrate-idle-suspend` is only an example. Set `prometheus.url` for your cluster, and set `pr-agent-metrics` `allowScrapeFrom` to the namespace where your Prometheus runs.
-
-If Prometheus needs a bearer token, set `prometheus.bearerTokenSecret.name`. If it uses a private CA, set `prometheus.caSecret.name`.
+The sections below describe the chart `substrate-idle-suspend` when you install it by hand. Alone, it suspends after 30 minutes and runs every 5 minutes. Set `prometheus.url` for your cluster. If Prometheus needs a bearer token, set `prometheus.bearerTokenSecret.name`. If it uses a private CA, set `prometheus.caSecret.name`.
 
 ### Busy probe
 
@@ -678,7 +667,7 @@ Each actor of `substrate-actor` has its own template, so a template signal is an
 
 ## PodMonitors
 
-When an agent turns on idle suspend, the `substrate-stack` chart turns on `observability` of the `substrate-workers` chart of Agent Substrate. That chart makes the PodMonitors of the control plane, once for all agents, and each series carries the label `app` of its pod. Set the label that Prometheus selects them by in `substrate.podMonitorLabels`. Do not set `observability.enabled: false` in `substrate.workers.helmValues`: without the PodMonitors the idle suspend cannot read its signals, so it suspends nothing.
+When an instance turns on idle suspend, the chart `substrate-stack` turns on `observability` of the `substrate-workers` chart of Agent Substrate. That chart makes the PodMonitors of the control plane, once for all instances, and each series carries the label `app` of its pod. Set the label that Prometheus selects them by in `runtime.monitoring.podMonitorLabels`.
 
 ## Tests
 
@@ -690,7 +679,7 @@ make test-commit
 
 - `make charts` finds every `Chart.yaml` under `charts/`, lints each chart and validates what it renders, with the test values in `tests/values/<directory of the chart>/`. A new chart needs no entry in the Makefile.
 - `make test-charts` runs the helm-unittest tests of every chart that has a `tests/*_test.yaml`, among them those of `substrate-idle-suspend`.
-- `make test-scripts` runs the unit tests of the patch (`tests/test_actor_patch.py`) and of the scripted mock (`tests/test_scripted_mock.py`), the idle suspend script against stubs of `kubectl-ate` and `curl` (`charts/services/idle-suspend/tests/idle_suspend_test.sh`, which needs bash and jq) and `tests/render.sh`. It renders the parent, the stack and each agent for both examples and for the stacks in `tests/values/ai-agents/` (pr-agent, OpenCode and both), and it checks the failures, the ownership of each agent and that every chart is reached by an Application.
+- `make test-scripts` runs the unit tests of the patch (`tests/test_actor_patch.py`) and of the scripted mock (`tests/test_scripted_mock.py`), the idle suspend script against stubs of `kubectl-ate` and `curl` (`charts/services/idle-suspend/tests/idle_suspend_test.sh`, which needs bash and jq) and `tests/render.sh`. It renders the parent, the stack and each agent for the two GitLab examples and for the stacks in `tests/values/ai-agents/` (pr-agent, OpenCode and both), and it checks the failures, the ownership of each agent and that every chart is reached by an Application. `tests/test_examples.py` renders every file in `examples/` through every chart of this repository below the parent. `tests/test_keyed_schema.py`, `tests/test_contract.py` and `tests/test_storage.py` check the values schema, the contract cases in `tests/contract/` and the storage profiles.
 
 The charts are not applied to a cluster by these checks. To test an agent on a cluster without a model server, use the mock model: see [Test an agent without a model](#test-an-agent-without-a-model).
 
@@ -719,6 +708,51 @@ The entrypoint of `opencode-agent` writes the OpenCode config from these variabl
 | `OPENCODE_PORT` | Optional. The port of the server. The default is 4096. The router of Agent Substrate sends to port 80 of an actor, so an actor sets 80. |
 
 To build an image and run its smoke test, run `make test-image-<name>` on a host with Docker. `make test-images` does it for each image.
+
+## Remove an instance
+
+> **Warning:** with `registration.unregister: true`, this deletes the actors and their state. You cannot undo this.
+
+1. Delete the entry from the file that defines it. An empty map or `null` in a later file removes nothing.
+2. Let Argo CD sync.
+
+Argo CD deletes the Applications of the instance before its project. It does not delete the namespace or your Secrets.
+
+By default, the actors, their templates and the atespace stay registered in Agent Substrate. With `registration.unregister: true`, a hook deletes them first. Set it and sync before you delete the entry. It needs a `sources.substrate.revision` whose registration chart has `unregister.enabled`.
+
+If the hook fails or hangs, the sync of the whole stack waits. Delete the hook Job, or remove the finalizer of the Application, to go on. Then delete the actor, the templates and the atespace with `kubectl ate delete`.
+
+## Remove an OpenCode user
+
+Removing a user from `opencode.users` removes the route and the actor definition. It does not delete the registered actor, its state, its Secrets or its tokens.
+
+> **Warning:** deleting an actor deletes its state. You cannot undo this.
+
+1. Ask the user to push the work that must stay.
+2. Delete the user from `opencode.users`, and let Argo CD sync.
+3. Delete the actor `<instance>/<user>` with `kubectl ate delete actor`.
+4. Delete the Secrets of the user.
+5. Revoke the tokens of the user at the service that issued them.
+
+## Remove the stack
+
+Every Application and project of the stack has the resources finalizer. When you delete the root Application with cascade, Argo CD deletes the Applications and what they made. Do not put your root Application in the project `ai-agents-stack`: the root and the project would wait for each other.
+
+The cascade stops the running actors, because it deletes the worker pool. It does not delete the control plane. The namespace `ate-system` is marked `Prune=false,Delete=false`, and the install Job creates the control plane outside Argo CD.
+
+To remove the control plane too, do these steps.
+
+> **Warning:** these steps delete the database of the control plane. You cannot undo this.
+
+1. Delete every entry of `agents`, and let Argo CD sync.
+2. Delete the root Application with `argocd app delete <root> --cascade` or in the Argo CD UI. If the root has no finalizer, `kubectl delete` leaves its Applications behind.
+3. Wait until the Applications of the stack are gone.
+4. Delete the namespace with `kubectl delete namespace ate-system`.
+5. Delete the namespace `podcertificate-controller-system`.
+6. List the cluster-scoped objects with `kubectl get crd,clusterrole,clusterrolebinding,clustertrustbundle -o name`.
+7. Delete the CustomResourceDefinitions whose name ends in `.ate.dev`. If the stack made the stub `podmonitorings.monitoring.googleapis.com`, delete it too.
+8. Delete the ClusterRoles and bindings `ate-api-server`, `ate-controller`, `atelet` and `podcert-ate-dev-signer`.
+9. Delete the ClusterTrustBundles whose name contains `ate.dev`.
 
 ## Limits
 

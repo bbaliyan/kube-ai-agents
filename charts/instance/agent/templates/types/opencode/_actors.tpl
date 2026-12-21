@@ -5,10 +5,7 @@ and the object store, and the connectors of its user. The egress proxy adds ever
 {{- define "agent.opencodeActors" -}}
 {{- $p := .Values.agent -}}
 {{- $o := $p.opencode -}}
-{{- $ns := required "agent.namespace is required" $p.namespace -}}
-{{- $_ := required "agent.atespace is required" $p.atespace -}}
-{{- if not $p.modelGateway.enabled }}{{ fail "agent.type opencode needs agent.modelGateway.enabled: OpenCode calls its models through the gateway" }}{{ end -}}
-{{- if not $o.users }}{{ fail "agent.opencode.users is empty: an opencode agent needs at least one user" }}{{ end -}}
+{{- $ns := $p.namespace -}}
 {{- $gateway := include "agent.gatewayModel" . | fromYaml -}}
 {{- $address := include "agent.endpoint" $gateway.modelEndpoint | fromJson -}}
 {{- $key := $gateway.modelApiKeySecret -}}
@@ -23,7 +20,7 @@ and the object store, and the connectors of its user. The egress proxy adds ever
 {{- $baseMcp = append $baseMcp (dict "name" "mock" "url" (printf "http://%s:3001/mcp" $mock)) -}}
 {{- end -}}
 {{- if $o.objectStoreUrl }}
-{{- $store := include "agent.checkedAddress" (dict "address" $o.objectStoreUrl "name" "agent.opencode.objectStoreUrl") | fromJson -}}
+{{- $store := include "agent.checkedAddress" (dict "address" $o.objectStoreUrl "name" (printf "agents.%s.opencode.objectStoreUrl" $p.name)) | fromJson -}}
 {{- $base = append $base (dict "protocol" $store.protocol "hostnames" (list $store.host) "ports" (list $store.port)) -}}
 {{- $baseHosts = append $baseHosts $store.host -}}
 {{- end -}}
@@ -36,7 +33,7 @@ and the object store, and the connectors of its user. The egress proxy adds ever
   "OPENCODE_GATEWAY_API_KEY" "replaced-by-the-egress-proxy"
   "OPENCODE_MODEL" $model
   "OPENCODE_MODELS" (without (include "agent.gatewayServed" . | fromJsonArray) $model | toJson)
-  "OPENCODE_SERVER_PASSWORD" $o.serverPassword
+  "OPENCODE_SERVER_PASSWORD" (include "agent.serverPassword" .)
   "NODE_EXTRA_CA_CERTS" $bundle
   "SSL_CERT_FILE" $bundle
   "GIT_SSL_CAINFO" $bundle -}}
@@ -46,25 +43,23 @@ GIT_CONFIG_ prefix and the proxy names in any case are denied too. */ -}}
   "OPENCODE_PASSWORD" "OPENCODE_CONFIG" "OPENCODE_CONFIG_CONTENT" "OPENCODE_CONFIG_DIR" -}}
 {{- $deniedProxies := list "HTTP_PROXY" "HTTPS_PROXY" "NO_PROXY" "ALL_PROXY" -}}
 {{- $actors := list -}}
-{{- range $o.users }}
-{{- $user := . -}}
+{{- range $u, $user := $o.users }}
 {{- $rules := $base -}}
 {{- $mcp := $baseMcp -}}
 {{- $owner := dict -}}
 {{- $gitScopes := list -}}
-{{- range $user.connectors | default list }}
-{{- $name := . -}}
+{{- range $n, $name := $user.connectors | default list }}
 {{- $c := get $o.connectors $name -}}
-{{- if not $c }}{{ fail (printf "agent.opencode.users[%s] names the connector %q, which is not in agent.opencode.connectors" $user.name $name) }}{{ end -}}
+{{- if not $c }}{{ fail (printf "agents.%s.opencode.users[%d].connectors[%d] %q is not in agents.%s.opencode.connectors" $p.name $u $n $name $p.name) }}{{ end -}}
 {{- $urls := $c.urls | default list -}}
 {{- if $c.mcp }}{{ $urls = append $urls $c.mcp }}{{ $mcp = append $mcp (dict "name" $name "url" $c.mcp) }}{{ end -}}
 {{- range $urls }}
 {{- $url := . -}}
-{{- $endpoint := include "agent.checkedAddress" (dict "address" . "name" (printf "agent.opencode.connectors.%s" $name)) | fromJson -}}
+{{- $endpoint := include "agent.checkedAddress" (dict "address" . "name" (printf "agents.%s.opencode.connectors.%s" $p.name $name)) | fromJson -}}
 {{- $hostPort := printf "%s:%d" $endpoint.host (int $endpoint.port) -}}
-{{- if has $endpoint.host $baseHosts }}{{ fail (printf "agent.opencode.connectors.%s uses the host %q of the model gateway, the mock MCP server or the object store" $name $endpoint.host) }}{{ end -}}
+{{- if has $endpoint.host $baseHosts }}{{ fail (printf "agents.%s.opencode.connectors.%s uses the host %q of the model gateway, the mock MCP server or the object store" $p.name $name $endpoint.host) }}{{ end -}}
 {{- $other := get $owner $hostPort -}}
-{{- if and $other (ne $other $name) }}{{ fail (printf "the connectors %s and %s of agent.opencode.users[%s] share %s. One host cannot send two credentials" $other $name $user.name $hostPort) }}{{ end -}}
+{{- if and $other (ne $other $name) }}{{ fail (printf "agents.%s.opencode.users[%d].connectors: %s and %s share %s. One host cannot send two credentials" $p.name $u $other $name $hostPort) }}{{ end -}}
 {{- if not $other }}
 {{- $_ := set $owner $hostPort $name -}}
 {{- $rule := dict "protocol" "https" "hostnames" (list $endpoint.host) "ports" (list $endpoint.port) -}}
@@ -73,18 +68,18 @@ GIT_CONFIG_ prefix and the proxy names in any case are denied too. */ -}}
 {{- $credentials := list -}}
 {{- range $entries }}
 {{- $header := .header | default "Authorization" -}}
-{{- if has (lower $header) $headers }}{{ fail (printf "agent.opencode.connectors.%s sends the header %q twice" $name $header) }}{{ end -}}
+{{- if has (lower $header) $headers }}{{ fail (printf "agents.%s.opencode.connectors.%s sends the header %q twice" $p.name $name $header) }}{{ end -}}
 {{- $headers = append $headers (lower $header) -}}
-{{- $secret := replace "{user}" $user.name (required (printf "agent.opencode.connectors.%s credential needs a secretName" $name) .secretName) -}}
+{{- $secret := replace "{user}" $user.name .secretName -}}
 {{- $credentials = append $credentials (dict
   "header" $header
   "prefix" (ternary .prefix (ternary "Basic " "Bearer " (and (default false $c.git) (eq (lower $header) "authorization"))) (hasKey . "prefix"))
-  "credentialUri" (printf "ate-secret://k8s.io/default/%s/%s/%s" $ns $secret (required (printf "agent.opencode.connectors.%s credential needs a key" $name) .key))) -}}
+  "credentialUri" (printf "ate-secret://k8s.io/default/%s/%s/%s" $ns $secret .key)) -}}
 {{- end -}}
 {{- if $c.credentials }}{{ $_ := set $rule "credentials" $credentials }}{{ else if $credentials }}{{ $_ := set $rule "credential" (first $credentials) }}{{ end -}}
 {{- $rules = append $rules $rule -}}
 {{- /* A git URL is matched by scheme, host and port, so the config takes them from the URL as the egress rule does. */ -}}
-{{- if and $c.git (not (has "authorization" $headers)) }}{{ fail (printf "agent.opencode.connectors.%s has git: true and no credential on the Authorization header, so git would send the placeholder header to the server" $name) }}{{ end -}}
+{{- if and $c.git (not (has "authorization" $headers)) }}{{ fail (printf "agents.%s.opencode.connectors.%s.git needs a credential on the Authorization header, or git would send the placeholder header to the server" $p.name $name) }}{{ end -}}
 {{- if and $c.git (has $url ($c.urls | default list)) }}
 {{- $scope := printf "%s://%s" $endpoint.protocol $endpoint.host -}}
 {{- if ne (int $endpoint.port) 443 }}{{ $scope = printf "%s:%d" $scope (int $endpoint.port) }}{{ end -}}
@@ -105,9 +100,9 @@ GIT_CONFIG_ prefix and the proxy names in any case are denied too. */ -}}
 {{- range keys $actorEnv }}{{ $_ := set $setBy . "the chart" }}{{ end -}}
 {{- $sources := list -}}
 {{- range uniq ($user.connectors | default list) }}
-{{- $sources = append $sources (dict "name" (printf "agent.opencode.connectors.%s.env" .) "env" (get $o.connectors .).env) -}}
+{{- $sources = append $sources (dict "name" (printf "agents.%s.opencode.connectors.%s.env" $p.name .) "env" (get $o.connectors .).env) -}}
 {{- end -}}
-{{- $sources = append $sources (dict "name" (printf "agent.opencode.users[%s].env" $user.name) "env" $user.env) -}}
+{{- $sources = append $sources (dict "name" (printf "agents.%s.opencode.users[%d].env" $p.name $u) "env" $user.env) -}}
 {{- range $source := $sources }}
 {{- range $key, $value := $source.env }}
 {{- if or (hasPrefix "GIT_CONFIG_" $key) (has $key $denied) (has (upper $key) $deniedProxies) }}{{ fail (printf "%s sets %s, which no actor may set" $source.name $key) }}{{ end -}}
@@ -119,7 +114,7 @@ GIT_CONFIG_ prefix and the proxy names in any case are denied too. */ -}}
 {{- $actors = append $actors (dict
   "name" $user.name
   "atespace" $p.atespace
-  "image" $o.image
+  "image" $.Values.images.opencodeAgent
   "env" $actorEnv
   "resources" (dict "cpuMillicores" $p.cpuMillicores "memoryBytes" $p.memoryBytes)
   "wakeupProbe" (dict "path" "/" "port" 80)

@@ -1,0 +1,15 @@
+agents:
+  reviewer:
+    memoryBytes: 6442450944
+  reviewer-infra:
+    type: pr-agent
+    model: openai/example-model:30b
+    modelGateway:
+      enabled: true
+      routes:
+        - {name: "example-model:30b", provider: ollama, url: "http://model.example.test:11434"}
+    gitlabUrl: http://gitlab.gitlab.svc.cluster.local
+    webhook:
+      allowFrom:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: gitlab}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: gitlab}}

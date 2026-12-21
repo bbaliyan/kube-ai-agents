@@ -1,21 +1,66 @@
-# The smallest set of values that renders an opencode agent.
-substrate:
-  revision: 0a94a483a750d3d69f079b58ebb82f52fee462a0
-project: ai-agent-coder
+# The smallest resolved input of an opencode instance, as the chart ai-agents passes it. tests/render.sh checks it.
 agent:
-  name: coder
-  type: opencode
   atespace: coder
-  namespace: coder
+  cpuMillicores: 1000
+  idleSuspend:
+    enabled: false
+    idleMinutes: 10
+    schedule: '*/1 * * * *'
+  memoryBytes: 2147483648
   model: openai/mock-plan
   modelGateway:
     enabled: true
+    mock:
+      enabled: true
+    routes: []
+    timeoutSeconds: 290
+    trustedCaPem: ''
+  modelTimeoutSeconds: 300
+  name: coder
+  namespace: coder
   opencode:
+    access:
+      entryPoints:
+      - websecure
+      forwardAuthUrl: http://oauth2-proxy.auth.svc:4180/oauth2/auth
+      ingressFrom:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: traefik
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/name: traefik
+      middlewares: []
+      signInMiddlewares: []
+      tlsSecretName: ''
     baseHost: agents.example.test
-    users:
-      - {name: ann, email: ann@example.test, connectors: [git]}
     connectors:
       git:
-        urls: [https://git.example.test]
-    access:
-      forwardAuthUrl: http://oauth2-proxy.auth.svc:4180/oauth2/auth
+        urls:
+        - https://git.example.test
+    mockMcp:
+      enabled: false
+    objectStoreUrl: ''
+    users:
+    - connectors:
+      - git
+      email: ann@example.test
+      name: ann
+  registration:
+    unregister: false
+  type: opencode
+images:
+  opencodeAgent: ghcr.io/bbaliyan/kube-ai-agents/opencode-agent:main-c12f74e@sha256:a9766222eb7d06640732ff9dcb2060be64823ad8b23070e0d926591b3def856f
+  prAgent: pragent/pr-agent:0.51.0-gitlab_webhook@sha256:b86902d057a6729cb45fe6f1a04370e3d000439d801aac7a7c9bcae5acd9ee1e
+  registration: sha256:1dd73ddaaacc8fd8f6e88cd6efb64b31dae8e907759522a2885396f884abeee9
+  sessionGate: ghcr.io/bbaliyan/kube-ai-agents/session-gate:main-c12f74e@sha256:dff45f88e8dd07be98f1b0268828546e5539986920335d01628eb0c445a2c9b9
+project: ai-agent-coder
+self:
+  repoURL: https://github.com/bbaliyan/kube-ai-agents
+  revision: 57bff6351cdb5236df976982daf832f2df102561
+substrate:
+  bucket: substrate-snapshots
+  namespace: ate-system
+  nodeSelector: {}
+  repoURL: https://github.com/bbaliyan/kube-agent-substrate
+  revision: 0377f70be510e2e5c0600410d4f40d1421e441ec

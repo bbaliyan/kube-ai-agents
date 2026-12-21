@@ -20,10 +20,10 @@ tests:
           value: ate-system
       - matchRegex:
           path: data["namespace-policy.yaml"]
-          pattern: "atespace: reviews\n  allowedNamespaces:\n  - pr-agent\n"
+          pattern: "atespace: \"reviews\"\n  allowedNamespaces:\n  - \"pr-agent\"\n"
       - matchRegex:
           path: data["namespace-policy.yaml"]
-          pattern: "atespace: triage\n  allowedNamespaces:\n  - triage-agent\n"
+          pattern: "atespace: \"triage\"\n  allowedNamespaces:\n  - \"triage-agent\"\n"
 
   - it: lists the namespaces of two agents that share an atespace under one entry
     template: templates/credential-policy.yaml
@@ -34,5 +34,5 @@ tests:
     asserts:
       - matchRegex:
           path: data["namespace-policy.yaml"]
-          pattern: "atespace: reviews\n  allowedNamespaces:\n  - a-agent\n  - b-agent\n"
+          pattern: "atespace: \"reviews\"\n  allowedNamespaces:\n  - \"a-agent\"\n  - \"b-agent\"\n"
 

@@ -82,9 +82,9 @@ spec:
             name: {{ $name }}
         - name: secret
           secret:
-            secretName: {{ .Values.secret.name }}
+            secretName: {{ .Values.secret.name | quote }}
             items:
-              - key: {{ .Values.secret.key }}
+              - key: {{ .Values.secret.key | quote }}
                 path: WEBHOOK_SECRET
         # The pod identity certificate gives the router the SPIFFE ID of the service account.
         - name: router-client
@@ -105,9 +105,9 @@ spec:
         {{- if $jwksCa }}
         - name: jwks-ca
           configMap:
-            name: {{ .Values.pipeline.jwksCa.name }}
+            name: {{ .Values.pipeline.jwksCa.name | quote }}
             items:
-              - key: {{ .Values.pipeline.jwksCa.key }}
+              - key: {{ .Values.pipeline.jwksCa.key | quote }}
                 path: ca.pem
         {{- end }}
 ---

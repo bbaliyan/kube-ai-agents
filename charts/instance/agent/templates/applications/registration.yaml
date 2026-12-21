@@ -12,13 +12,11 @@ kind: Application
     helm:
       releaseName: {{ $a.name }}-registration
       valuesObject:
-        {{- $registration := dict
-          "snapshotStorageLocation" (printf "objectstore://%s" .Values.substrate.bucket)
-          "actors" (include "agent.actors" . | fromJsonArray)
+        {{- $registration := merge (include "agent.actorValues" . | fromJson) (dict
           "substrate" (dict "namespace" .Values.substrate.namespace)
           "serviceAccount" (dict "name" (printf "%s-registration" $a.name))
-          "image" (dict "digest" $a.registration.digest)
-          "nodeSelector" .Values.substrate.nodeSelector -}}
+          "image" (dict "digest" .Values.images.registration)
+          "nodeSelector" .Values.substrate.nodeSelector) -}}
         {{- $bindings := list -}}
         {{- if $a.idleSuspend.enabled -}}
         {{- /* The idle suspend CronJob runs as <name>-idle-suspend, the service account that its Application sets. */ -}}
@@ -33,7 +31,7 @@ kind: Application
         {{- /* Sent only when on: a revision of the registration chart from before the value has a strict schema. */ -}}
         {{- $_ := set $registration "unregister" (dict "enabled" true) -}}
         {{- end }}
-        {{- mergeOverwrite $registration $a.registration.helmValues | toYaml | nindent 8 }}
+        {{- toYaml $registration | nindent 8 }}
   destination:
     {{- include "agent.destination" $a | nindent 4 }}
   syncPolicy:

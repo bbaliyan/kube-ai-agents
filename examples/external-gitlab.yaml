@@ -1,22 +1,28 @@
 # Two agents. GitLab and the model server use https, so the egress gateway CA must be trusted.
 # The model server needs a key, which the egress proxy sends from a Secret. Every host name is an example.
 # GitLab has a certificate from a private CA. The egress proxy must trust that CA to inspect the calls of the actor,
-# so the CA goes to the install as egress.trustedCaPem. Put your own PEM there.
-substrate:
-  s3Endpoint: https://s3.example.test
-  bucket: agent-snapshots
+# so the CA is in a ConfigMap that the install mounts.
+# Make the ConfigMap agent-trust-roots in the namespace ate-system. Put the public roots and your CA in its key roots.pem.
+sources:
+  agents:
+    repoURL: https://github.com/bbaliyan/kube-ai-agents
+    revision: "57bff6351cdb5236df976982daf832f2df102561"
+  substrate:
+    repoURL: https://github.com/bbaliyan/kube-agent-substrate
+    revision: "0377f70be510e2e5c0600410d4f40d1421e441ec"
+    installImageDigest: sha256:b30132d0a37a197df3a9bb71de348ad7f479b00b00c6e271c5cf02526bd6e757
+runtime:
+  storage:
+    endpoint: https://s3.example.test
+    bucket: agent-snapshots
   nodeSelector:
     example.test/node-group: agents
-  install:
-    helmValues:
-      egress:
-        trustedCaPem: |
-          -----BEGIN CERTIFICATE-----
-          EXAMPLE-ONLY-REPLACE-WITH-THE-PEM-OF-YOUR-PRIVATE-CA
-          -----END CERTIFICATE-----
+  trust:
+    originRoots:
+      configMap: {name: agent-trust-roots, key: roots.pem}
 
 agents:
-  - name: reviewer
+  reviewer:
     type: pr-agent
     model: openai/example-model
     modelEndpoint: https://model.example.test/v1
@@ -37,7 +43,7 @@ agents:
               app: ingress-controller
   # This agent calls the model server through a model gateway in its namespace. The gateway also serves the model
   # mock, for tests: comment `/review --config.model=openai/mock`.
-  - name: reviewer-docs
+  reviewer-docs:
     type: pr-agent
     namespace: reviewer-docs-agent
     model: openai/example-model
@@ -55,7 +61,7 @@ agents:
   # OpenCode for a team, with a real model. A user reaches GitLab with a token of their own, the Secret gitlab-<user>,
   # so a merge request is opened as that user. The members of the group oncall share one agent that reads the logs with
   # a read-only token. The egress proxy adds each token, so no actor holds one.
-  - name: coder
+  coder:
     type: opencode
     model: openai/example-model
     modelGateway:
@@ -87,5 +93,5 @@ agents:
       access:
         forwardAuthUrl: http://oauth2-proxy.auth.svc:4180/oauth2/auth
         # Sends a user with no session to the sign-in page of oauth2-proxy.
-        middlewares: [{name: oauth2-sign-in}]
+        signInMiddlewares: [{name: oauth2-sign-in}]
         tlsSecretName: agents-tls

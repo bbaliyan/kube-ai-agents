@@ -12,7 +12,7 @@ kind: Application
       valuesObject:
         {{- /* The actors reach it at mock-mcp, through the egress gateway of the control plane. */ -}}
         {{- $egress := dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" .Values.substrate.namespace)) "podSelector" (dict "matchLabels" (dict "app" "atenet-egress")) -}}
-        {{- mergeOverwrite (deepCopy $a.opencode.mockMcp.helmValues) (dict "name" "mock-mcp" "allowFrom" (list $egress) "nodeSelector" .Values.substrate.nodeSelector) | toYaml | nindent 8 }}
+        {{- toYaml (dict "name" "mock-mcp" "allowFrom" (list $egress) "nodeSelector" .Values.substrate.nodeSelector) | nindent 8 }}
   destination:
     {{- include "agent.destination" $a | nindent 4 }}
   syncPolicy:

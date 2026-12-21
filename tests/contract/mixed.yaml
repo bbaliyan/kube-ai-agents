@@ -1,0 +1,115 @@
+sources:
+  agents:
+    repoURL: https://github.com/bbaliyan/kube-ai-agents
+    revision: "a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5"
+  substrate:
+    repoURL: https://github.com/bbaliyan/kube-agent-substrate
+    revision: "f6e5d4c3b2f6e5d4c3b2f6e5d4c3b2f6e5d4c3b2"
+    installImageDigest: sha256:3333333333333333333333333333333333333333333333333333333333333333
+runtime:
+  namespace: ate-system
+  storage:
+    endpoint: http://s3.example.test:9000
+    bucket: agent-snapshots
+  nodeSelector:
+    example.test/node-group: general
+  selinuxLevel: "s0:c100,c200"
+  snapshotDetachDelay: 120h
+  telemetry:
+    enabled: false
+  trust:
+    originRoots:
+      configMap: {name: agent-trust-roots, key: roots.pem}
+  workers:
+    replicas: 2
+    cpu: "4"
+    memory: 8Gi
+  monitoring:
+    podMonitorLabels:
+      release: prometheus
+images:
+  opencodeAgent: ghcr.io/bbaliyan/kube-ai-agents/opencode-agent@sha256:4444444444444444444444444444444444444444444444444444444444444444
+  sessionGate: ghcr.io/bbaliyan/kube-ai-agents/session-gate@sha256:5555555555555555555555555555555555555555555555555555555555555555
+agents:
+  reviewer:
+    type: pr-agent
+    cpuMillicores: 2000
+    memoryBytes: 4294967296
+    model: openai/example-model:30b
+    modelGateway:
+      enabled: true
+      routes:
+        - {name: "example-model:30b", provider: ollama, url: "http://model.example.test:11434"}
+    gitlabUrl: http://gitlab.gitlab.svc.cluster.local
+    gitlabExtraUrls: [https://gitlab.example.test]
+    egressTrustBundle: true
+    webhook:
+      port: 8080
+      allowFrom:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: gitlab}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: gitlab}}
+      pipeline:
+        enabled: true
+        issuer: https://gitlab.example.test
+        jwksUri: https://gitlab.example.test/oauth/discovery/keys
+        namespacePaths: [example-group]
+        jwksCa: {name: gitlab-ca, key: ca.crt}
+    metricsCollector:
+      enabled: true
+    idleSuspend:
+      enabled: true
+      idleMinutes: 2
+      prometheusUrl: http://prometheus.example.test:9090
+      busySignal: true
+  reviewer-docs:
+    type: pr-agent
+    namespace: docs-reviewer
+    model: openai/example-model:30b
+    modelGateway:
+      enabled: true
+      routes:
+        - name: example-model:30b
+          provider: openai
+          url: https://model.example.test/v1
+          apiKeySecret: {name: model-key, key: api-key}
+    gitlabUrl: https://gitlab.example.test
+    egressTrustBundle: true
+    webhook:
+      allowFrom:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress}}
+          podSelector: {matchLabels: {app: ingress-controller}}
+  developer:
+    type: opencode
+    cpuMillicores: 1000
+    memoryBytes: 1073741824
+    model: openai/example-model:30b
+    modelGateway:
+      enabled: true
+      routes:
+        - {name: "example-model:30b", provider: openai, url: "http://model.example.test:11434/v1"}
+    idleSuspend:
+      enabled: true
+      idleMinutes: 5
+    opencode:
+      baseHost: dev.example.test
+      objectStoreUrl: http://s3.example.test:9000
+      users:
+        - {name: alice, email: alice@example.test, connectors: [gitlab]}
+        - {name: oncall, group: oncall, connectors: [logs]}
+      connectors:
+        gitlab:
+          urls: [https://gitlab.example.test]
+          git: true
+          credentials:
+            - {secretName: "gitlab-git-{user}", key: basic}
+            - {secretName: "gitlab-{user}", key: token, header: PRIVATE-TOKEN, prefix: ""}
+        logs:
+          urls: [https://logs.example.test]
+          credential: {secretName: logs-read-only, key: token}
+      mockMcp:
+        enabled: true
+      access:
+        forwardAuthUrl: http://oauth2-proxy.developer.svc.cluster.local/oauth2/auth
+        signInMiddlewares:
+          - {name: oauth2-sign-in}
+        tlsSecretName: agents-tls

@@ -1,716 +1,447 @@
 {
-  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
+  "required": ["sources", "runtime", "agents"],
   "additionalProperties": false,
-  "required": [
-    "self",
-    "substrate",
-    "agents"
-  ],
-  "definitions": {
-    "dnsLabel": {
-      "type": "string",
-      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
-      "maxLength": 40
-    },
-    "repo": {
+  "properties": {
+    "sources": {"$ref": "#/$defs/sources"},
+    "runtime": {"$ref": "#/$defs/runtime"},
+    "images": {"$ref": "#/$defs/images"},
+    "agents": {
       "type": "object",
-      "required": [
-        "repoURL",
-        "revision"
-      ],
       "properties": {
-        "repoURL": {
-          "type": "string",
-          "pattern": "^https://"
-        },
-        "revision": {
-          "type": "string",
-          "minLength": 1
+        "argocd": false,
+        "default": false,
+        "substrate": false,
+        "ate-system": false,
+        "ai-agents": false,
+        "ai-agents-stack": false
+      },
+      "patternProperties": {"^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$": {"$ref": "#/$defs/agent"}, "^kube-": false},
+      "additionalProperties": false
+    }
+  },
+  "$defs": {
+    "text": {"type": "string", "minLength": 1},
+    "dnsLabel": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63},
+    "stringMap": {"type": "object", "additionalProperties": {"type": "string"}},
+    "httpUrl": {"type": "string", "pattern": "^https?://[^/\\s]+"},
+    "httpsUrl": {"type": "string", "pattern": "^https://[^/\\s]+"},
+    "repoUrl": {"type": "string", "pattern": "^https://"},
+    "revision": {"type": "string", "pattern": "^[0-9a-f]{40}$", "description": "A full commit hash, as a quoted string."},
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "image": {"type": "string", "pattern": "@sha256:[0-9a-f]{64}$"},
+    "hostName": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"},
+    "secretRef": {
+      "type": "object",
+      "required": ["name", "key"],
+      "properties": {"name": {"$ref": "#/$defs/text"}, "key": {"$ref": "#/$defs/text"}},
+      "unevaluatedProperties": false
+    },
+    "labelSelector": {
+      "type": "object",
+      "properties": {
+        "matchLabels": {"$ref": "#/$defs/stringMap", "minProperties": 1},
+        "matchExpressions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["key", "operator"],
+            "properties": {
+              "key": {"$ref": "#/$defs/text"},
+              "operator": {"enum": ["In", "NotIn", "Exists", "DoesNotExist"]},
+              "values": {"type": "array", "items": {"type": "string"}}
+            },
+            "unevaluatedProperties": false
+          },
+          "minItems": 1
         }
-      }
+      },
+      "unevaluatedProperties": false,
+      "description": "Not empty: an empty selector selects everything.",
+      "minProperties": 1
+    },
+    "peer": {
+      "type": "object",
+      "properties": {
+        "namespaceSelector": {"$ref": "#/$defs/labelSelector"},
+        "podSelector": {"$ref": "#/$defs/labelSelector"},
+        "ipBlock": {
+          "type": "object",
+          "required": ["cidr"],
+          "properties": {
+            "cidr": {"type": "string", "minLength": 1, "not": {"pattern": "/0+$"}},
+            "except": {"type": "array", "items": {"type": "string"}}
+          },
+          "unevaluatedProperties": false
+        }
+      },
+      "unevaluatedProperties": false,
+      "minProperties": 1,
+      "dependentSchemas": {"ipBlock": {"not": {"anyOf": [{"required": ["podSelector"]}, {"required": ["namespaceSelector"]}]}}}
+    },
+    "middleware": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {"name": {"$ref": "#/$defs/text"}, "namespace": {"type": "string"}},
+      "unevaluatedProperties": false
+    },
+    "env": {
+      "type": "object",
+      "description": "Env vars of the actor. No secrets: a credential stays in the egress proxy.",
+      "properties": {
+        "GIT_SSL_NO_VERIFY": false,
+        "NODE_TLS_REJECT_UNAUTHORIZED": false,
+        "CURL_CA_BUNDLE": false,
+        "XDG_CONFIG_HOME": false,
+        "OPENCODE_PASSWORD": false,
+        "OPENCODE_CONFIG": false,
+        "OPENCODE_CONFIG_CONTENT": false,
+        "OPENCODE_CONFIG_DIR": false
+      },
+      "patternProperties": {
+        "^[A-Za-z_][A-Za-z0-9_]*$": {"type": "string"},
+        "^GIT_CONFIG_": false,
+        "^([Hh][Tt][Tt][Pp]_[Pp][Rr][Oo][Xx][Yy]|[Hh][Tt][Tt][Pp][Ss]_[Pp][Rr][Oo][Xx][Yy]|[Nn][Oo]_[Pp][Rr][Oo][Xx][Yy]|[Aa][Ll][Ll]_[Pp][Rr][Oo][Xx][Yy])$": false
+      },
+      "additionalProperties": false
+    },
+    "route": {
+      "type": "object",
+      "required": ["name", "provider", "url"],
+      "properties": {
+        "name": {"$ref": "#/$defs/text"},
+        "provider": {"enum": ["ollama", "openai"]},
+        "url": {"$ref": "#/$defs/httpUrl"},
+        "model": {"type": "string"},
+        "apiKeySecret": {"$ref": "#/$defs/secretRef"}
+      },
+      "unevaluatedProperties": false
+    },
+    "modelGateway": {
+      "type": "object",
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "routes": {"type": "array", "items": {"$ref": "#/$defs/route"}},
+        "mock": {"type": "object", "properties": {"enabled": {"type": "boolean"}}, "unevaluatedProperties": false},
+        "timeoutSeconds": {"type": "integer", "minimum": 1},
+        "trustedCaPem": {"type": "string"}
+      },
+      "unevaluatedProperties": false
+    },
+    "registration": {"type": "object", "properties": {"unregister": {"type": "boolean"}}, "unevaluatedProperties": false},
+    "prAgentIdleSuspend": {
+      "type": "object",
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "idleMinutes": {"type": "integer", "minimum": 1},
+        "schedule": {"$ref": "#/$defs/text"},
+        "prometheusUrl": {"$ref": "#/$defs/httpUrl"},
+        "busySignal": {"type": "boolean"}
+      },
+      "unevaluatedProperties": false,
+      "if": {"required": ["enabled"], "properties": {"enabled": {"const": true}}},
+      "then": {"required": ["prometheusUrl"]}
+    },
+    "opencodeIdleSuspend": {
+      "type": "object",
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "idleMinutes": {"type": "integer", "minimum": 1},
+        "schedule": {"$ref": "#/$defs/text"}
+      },
+      "unevaluatedProperties": false
+    },
+    "pipeline": {
+      "type": "object",
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "issuer": {
+          "type": "string",
+          "pattern": "^https?://[^\\s\"/]+(/[^\\s\"]*[^\\s\"/])?$",
+          "description": "The external URL of GitLab, with no trailing slash."
+        },
+        "jwksUri": {"type": "string", "pattern": "^https?://[a-z0-9.-]+(:[0-9]+)?/[^\\s\"]*$"},
+        "audiences": {"type": "array", "items": {"type": "string", "pattern": "^[^\\s\"]+$"}, "minItems": 1},
+        "namespacePaths": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[A-Za-z0-9_.][A-Za-z0-9_.-]*(/[A-Za-z0-9_.][A-Za-z0-9_.-]*)*$"},
+          "minItems": 1
+        },
+        "jwksCa": {
+          "type": "object",
+          "required": ["name"],
+          "properties": {"name": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"}, "key": {"$ref": "#/$defs/text"}},
+          "unevaluatedProperties": false
+        }
+      },
+      "unevaluatedProperties": false,
+      "if": {"required": ["enabled"], "properties": {"enabled": {"const": true}}},
+      "then": {"required": ["issuer", "jwksUri", "namespacePaths"]}
+    },
+    "webhook": {
+      "type": "object",
+      "required": ["allowFrom"],
+      "properties": {
+        "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "allowFrom": {"type": "array", "items": {"$ref": "#/$defs/peer"}, "minItems": 1},
+        "retries": {"type": "integer", "minimum": 0, "maximum": 5},
+        "perTryTimeoutSeconds": {"type": "integer", "minimum": 1},
+        "timeoutSeconds": {"type": "integer", "minimum": 1},
+        "accessLog": {"type": "object", "properties": {"enabled": {"type": "boolean"}}, "unevaluatedProperties": false},
+        "ingressRoute": {
+          "type": "object",
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "host": {"$ref": "#/$defs/hostName"},
+            "entryPoints": {"type": "array", "items": {"$ref": "#/$defs/text"}, "minItems": 1},
+            "tlsSecretName": {"type": "string"}
+          },
+          "unevaluatedProperties": false,
+          "if": {"required": ["enabled"], "properties": {"enabled": {"const": true}}},
+          "then": {"required": ["host"]}
+        },
+        "pipeline": {"$ref": "#/$defs/pipeline"}
+      },
+      "unevaluatedProperties": false
+    },
+    "credential": {
+      "type": "object",
+      "required": ["secretName", "key"],
+      "properties": {
+        "secretName": {"$ref": "#/$defs/text"},
+        "key": {"$ref": "#/$defs/text"},
+        "header": {"$ref": "#/$defs/text"},
+        "prefix": {"type": "string"}
+      },
+      "unevaluatedProperties": false
+    },
+    "connector": {
+      "type": "object",
+      "properties": {
+        "urls": {"type": "array", "items": {"$ref": "#/$defs/httpsUrl"}},
+        "env": {"$ref": "#/$defs/env"},
+        "mcp": {"$ref": "#/$defs/httpsUrl"},
+        "git": {"type": "boolean"},
+        "credential": {"$ref": "#/$defs/credential"},
+        "credentials": {"type": "array", "items": {"$ref": "#/$defs/credential"}, "minItems": 1, "maxItems": 16}
+      },
+      "unevaluatedProperties": false,
+      "not": {"required": ["credential", "credentials"]}
+    },
+    "user": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 20},
+        "email": {"$ref": "#/$defs/text"},
+        "group": {"$ref": "#/$defs/text"},
+        "env": {"$ref": "#/$defs/env"},
+        "connectors": {"type": "array", "items": {"type": "string"}}
+      },
+      "unevaluatedProperties": false,
+      "oneOf": [{"required": ["email"]}, {"required": ["group"]}]
+    },
+    "access": {
+      "type": "object",
+      "required": ["forwardAuthUrl"],
+      "properties": {
+        "forwardAuthUrl": {"type": "string", "pattern": "^https?://[^?#\\s]+$"},
+        "middlewares": {"type": "array", "items": {"$ref": "#/$defs/middleware"}},
+        "signInMiddlewares": {"type": "array", "items": {"$ref": "#/$defs/middleware"}},
+        "entryPoints": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"}, "minItems": 1},
+        "tlsSecretName": {"type": "string"},
+        "ingressFrom": {"type": "array", "items": {"$ref": "#/$defs/peer"}, "minItems": 1}
+      },
+      "unevaluatedProperties": false
+    },
+    "opencode": {
+      "type": "object",
+      "required": ["baseHost", "users", "access"],
+      "properties": {
+        "baseHost": {"$ref": "#/$defs/hostName"},
+        "objectStoreUrl": {"$ref": "#/$defs/httpUrl"},
+        "users": {"type": "array", "items": {"$ref": "#/$defs/user"}, "minItems": 1},
+        "connectors": {
+          "type": "object",
+          "patternProperties": {"^[A-Za-z_][A-Za-z0-9_]*$": {"$ref": "#/$defs/connector"}},
+          "additionalProperties": false
+        },
+        "access": {"$ref": "#/$defs/access"},
+        "mockMcp": {"type": "object", "properties": {"enabled": {"type": "boolean"}}, "unevaluatedProperties": false}
+      },
+      "unevaluatedProperties": false
+    },
+    "prAgent": {
+      "type": "object",
+      "required": ["type", "model", "gitlabUrl"],
+      "properties": {
+        "type": {"const": "pr-agent"},
+        "namespace": {"$ref": "#/$defs/dnsLabel"},
+        "cpuMillicores": {"type": "integer", "minimum": 100},
+        "memoryBytes": {"type": "integer", "minimum": 1},
+        "modelGateway": {"$ref": "#/$defs/modelGateway"},
+        "registration": {"$ref": "#/$defs/registration"},
+        "model": {"type": "string", "pattern": "^(ollama|openai)/.+"},
+        "modelEndpoint": {"$ref": "#/$defs/httpUrl"},
+        "modelApiKeySecret": {"$ref": "#/$defs/secretRef"},
+        "fallbackModels": {"type": "array", "items": {"type": "string", "pattern": "^(ollama|openai)/.+"}},
+        "idleSuspend": {"$ref": "#/$defs/prAgentIdleSuspend"},
+        "metricsEndpoint": {"$ref": "#/$defs/httpUrl"},
+        "metricsApiKeySecret": {"$ref": "#/$defs/secretRef"},
+        "metricsCollector": {"type": "object", "properties": {"enabled": {"type": "boolean"}}, "unevaluatedProperties": false},
+        "dashboard": {"type": "object", "properties": {"enabled": {"type": "boolean"}}, "unevaluatedProperties": false},
+        "metricsEnvironment": {"type": "string"},
+        "contextLength": {"type": "integer", "minimum": 1},
+        "modelContextLengths": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 1}},
+        "runDetails": {"type": "boolean"},
+        "largeReviews": {"type": "boolean"},
+        "maxReviewCalls": {"type": "integer", "minimum": 1},
+        "modelTimeoutSeconds": {"type": "integer", "minimum": 1},
+        "modelStreaming": {"type": "boolean"},
+        "workers": {"type": "integer", "minimum": 1},
+        "maxWorkers": {"type": "integer", "minimum": 1},
+        "retrySameModelOnTimeout": {"type": "boolean"},
+        "modelRetries": {"type": "integer", "minimum": 0, "maximum": 10},
+        "gitlabUrl": {"$ref": "#/$defs/httpUrl"},
+        "gitlabExtraUrls": {"type": "array", "items": {"$ref": "#/$defs/httpUrl"}},
+        "globalSettingsRepo": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_]([A-Za-z0-9_.-]*[A-Za-z0-9_])?$",
+          "not": {"pattern": "[.](git|atom)$"}
+        },
+        "useGroupSettingsFile": {"type": "boolean"},
+        "egressTrustBundle": {"type": "boolean"},
+        "webhook": {"$ref": "#/$defs/webhook"}
+      },
+      "unevaluatedProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "not": {
+              "required": ["modelGateway"],
+              "properties": {"modelGateway": {"required": ["enabled"], "properties": {"enabled": {"const": true}}}}
+            }
+          },
+          "then": {"required": ["modelEndpoint"]}
+        },
+        {
+          "if": {"required": ["useGroupSettingsFile"], "properties": {"useGroupSettingsFile": {"const": true}}},
+          "then": {"required": ["globalSettingsRepo"]}
+        }
+      ]
+    },
+    "opencodeAgent": {
+      "type": "object",
+      "required": ["type", "model", "modelGateway", "opencode"],
+      "properties": {
+        "type": {"const": "opencode"},
+        "namespace": {"$ref": "#/$defs/dnsLabel"},
+        "cpuMillicores": {"type": "integer", "minimum": 100},
+        "memoryBytes": {"type": "integer", "minimum": 1},
+        "modelGateway": {"$ref": "#/$defs/modelGateway"},
+        "registration": {"$ref": "#/$defs/registration"},
+        "model": {"type": "string", "pattern": "^openai/.+"},
+        "idleSuspend": {"$ref": "#/$defs/opencodeIdleSuspend"},
+        "opencode": {"$ref": "#/$defs/opencode"}
+      },
+      "unevaluatedProperties": false,
+      "allOf": [{"properties": {"modelGateway": {"required": ["enabled"], "properties": {"enabled": {"const": true}}}}}]
     },
     "agent": {
       "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "name",
-        "type"
-      ],
-      "properties": {
-        "name": {
-          "type": "string",
-          "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$",
-          "maxLength": 40
-        },
-        "type": {
-          "enum": [
-            "pr-agent",
-            "opencode"
-          ],
-          "description": "pr-agent, a reviewer of GitLab merge requests, or opencode, one OpenCode actor for each user."
-        },
-        "atespace": {
-          "type": "string",
-          "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$",
-          "maxLength": 40
-        },
-        "namespace": {
-          "type": "string",
-          "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$",
-          "maxLength": 40
-        },
-        "actorName": {
-          "type": "string",
-          "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$",
-          "maxLength": 40
-        },
-        "image": {
-          "type": "string"
-        },
-        "model": {
-          "type": "string"
-        },
-        "modelEndpoint": {
-          "type": "string"
-        },
-        "fallbackModels": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "modelApiKeySecret": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "name": {
-              "type": "string"
-            },
-            "key": {
-              "type": "string"
-            }
-          }
-        },
-        "modelGateway": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "enabled": {
-              "type": "boolean"
-            },
-            "routes": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "name",
-                  "provider",
-                  "url"
-                ],
-                "properties": {
-                  "name": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "provider": {
-                    "enum": [
-                      "ollama",
-                      "openai"
-                    ]
-                  },
-                  "url": {
-                    "type": "string",
-                    "pattern": "^https?://"
-                  },
-                  "model": {
-                    "type": "string"
-                  },
-                  "apiKeySecret": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": [
-                      "name",
-                      "key"
-                    ],
-                    "properties": {
-                      "name": {
-                        "type": "string"
-                      },
-                      "key": {
-                        "type": "string"
-                      }
-                    }
-                  }
-                }
-              }
-            },
-            "mock": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "enabled": {
-                  "type": "boolean"
-                }
-              }
-            },
-            "timeoutSeconds": {
-              "type": [
-                "integer",
-                "null"
-              ],
-              "minimum": 1
-            },
-            "trustedCaPem": {
-              "type": "string"
-            },
-            "helmValues": {
-              "type": "object"
-            }
-          }
-        },
-        "metricsEndpoint": {
-          "type": "string"
-        },
-        "metricsApiKeySecret": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "name": {
-              "type": "string"
-            },
-            "key": {
-              "type": "string"
-            }
-          }
-        },
-        "metricsCollector": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "enabled": {
-              "type": "boolean"
-            },
-            "helmValues": {
-              "type": "object"
-            }
-          }
-        },
-        "dashboard": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "enabled": {
-              "type": "boolean"
-            }
-          }
-        },
-        "metricsEnvironment": {
-          "type": "string"
-        },
-        "modelContextLengths": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "integer",
-            "minimum": 1
-          }
-        },
-        "contextLength": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "runDetails": {
-          "type": "boolean"
-        },
-        "modelStreaming": {
-          "type": "boolean"
-        },
-        "largeReviews": {
-          "type": "boolean"
-        },
-        "maxReviewCalls": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "modelTimeoutSeconds": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "workers": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "minimum": 1
-        },
-        "maxWorkers": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "minimum": 1
-        },
-        "retrySameModelOnTimeout": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "modelRetries": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "minimum": 0,
-          "maximum": 10
-        },
-        "gitlabUrl": {
-          "type": "string"
-        },
-        "globalSettingsRepo": {
-          "type": "string",
-          "pattern": "^([A-Za-z0-9_]([A-Za-z0-9_.-]*[A-Za-z0-9_])?)?$",
-          "not": {
-            "pattern": "[.](git|atom)$"
-          }
-        },
-        "useGroupSettingsFile": {
-          "type": "boolean"
-        },
-        "gitlabExtraUrls": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "hopToken": {
-          "type": "string"
-        },
-        "egressTrustBundle": {
-          "type": "boolean"
-        },
-        "cpuMillicores": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "memoryBytes": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "webhook": {
-          "type": "object",
-          "if": {
-            "minProperties": 1
-          },
-          "then": {
-            "required": [
-              "allowFrom"
-            ],
-            "properties": {
-              "allowFrom": {
-                "type": "array",
-                "minItems": 1
-              }
-            }
-          }
-        },
-        "actorHelmValues": {
-          "type": "object"
-        },
-        "registration": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "digest": {
-              "type": "string",
-              "pattern": "^sha256:[0-9a-f]{64}$"
-            },
-            "unregister": {
-              "type": "boolean"
-            },
-            "helmValues": {
-              "type": "object"
-            }
-          }
-        },
-        "idleSuspend": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "enabled": {
-              "type": "boolean"
-            },
-            "prometheusUrl": {
-              "type": "string"
-            },
-            "idleMinutes": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "schedule": {
-              "type": "string"
-            },
-            "helmValues": {
-              "type": "object"
-            }
-          }
-        },
-        "opencode": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "image": {
-              "type": "string",
-              "pattern": "@sha256:[0-9a-f]{64}$"
-            },
-            "baseHost": {
-              "type": "string",
-              "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"
-            },
-            "users": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "name"
-                ],
-                "oneOf": [
-                  {
-                    "required": [
-                      "email"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "group"
-                    ]
-                  }
-                ],
-                "properties": {
-                  "name": {
-                    "type": "string",
-                    "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
-                    "maxLength": 63
-                  },
-                  "email": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "group": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "env": {
-                    "type": "object",
-                    "description": "Env vars of the actor. No secrets: a credential stays in the egress proxy.",
-                    "propertyNames": {
-                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
-                    },
-                    "additionalProperties": {
-                      "type": "string"
-                    }
-                  },
-                  "connectors": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  }
-                }
-              }
-            },
-            "connectors": {
-              "type": "object",
-              "propertyNames": {
-                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
-              },
-              "additionalProperties": {
-                "type": "object",
-                "additionalProperties": false,
-                "not": {
-                  "required": [
-                    "credential",
-                    "credentials"
-                  ]
-                },
-                "properties": {
-                  "urls": {
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "pattern": "^https://"
-                    }
-                  },
-                  "env": {
-                    "type": "object",
-                    "description": "Env vars of the actor. No secrets: a credential stays in the egress proxy.",
-                    "propertyNames": {
-                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
-                    },
-                    "additionalProperties": {
-                      "type": "string"
-                    }
-                  },
-                  "mcp": {
-                    "type": "string",
-                    "pattern": "^https://"
-                  },
-                  "git": {
-                    "type": "boolean"
-                  },
-                  "credential": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": [
-                      "secretName",
-                      "key"
-                    ],
-                    "properties": {
-                      "secretName": {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      "key": {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      "header": {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      "prefix": {
-                        "type": "string"
-                      }
-                    }
-                  },
-                  "credentials": {
-                    "type": "array",
-                    "minItems": 1,
-                    "maxItems": 16,
-                    "items": {
-                      "type": "object",
-                      "additionalProperties": false,
-                      "required": [
-                        "secretName",
-                        "key"
-                      ],
-                      "properties": {
-                        "secretName": {
-                          "type": "string",
-                          "minLength": 1
-                        },
-                        "key": {
-                          "type": "string",
-                          "minLength": 1
-                        },
-                        "header": {
-                          "type": "string",
-                          "minLength": 1
-                        },
-                        "prefix": {
-                          "type": "string"
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            },
-            "objectStoreUrl": {
-              "type": "string"
-            },
-            "serverPassword": {
-              "type": "string",
-              "minLength": 1
-            },
-            "access": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "forwardAuthUrl": {
-                  "type": "string",
-                  "pattern": "^(https?://[^?#\\s]+)?$"
-                },
-                "middlewares": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": [
-                      "name"
-                    ],
-                    "properties": {
-                      "name": {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      "namespace": {
-                        "type": "string"
-                      }
-                    }
-                  }
-                },
-                "signInMiddlewares": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": [
-                      "name"
-                    ],
-                    "properties": {
-                      "name": {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      "namespace": {
-                        "type": "string"
-                      }
-                    }
-                  }
-                },
-                "entryPoints": {
-                  "type": "array",
-                  "minItems": 1,
-                  "items": {
-                    "type": "string",
-                    "pattern": "^[A-Za-z0-9_-]+$"
-                  }
-                },
-                "tlsSecretName": {
-                  "type": "string"
-                },
-                "ingressFrom": {
-                  "type": "array",
-                  "minItems": 1,
-                  "items": {
-                    "type": "object"
-                  }
-                }
-              }
-            },
-            "sessionGate": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "image": {
-                  "type": "string",
-                  "pattern": "@sha256:[0-9a-f]{64}$"
-                },
-                "helmValues": {
-                  "type": "object"
-                }
-              }
-            },
-            "mockMcp": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "enabled": {
-                  "type": "boolean"
-                },
-                "helmValues": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        }
+      "required": ["type"],
+      "if": {"required": ["type"], "properties": {"type": {"const": "opencode"}}},
+      "then": {"$ref": "#/$defs/opencodeAgent"},
+      "else": {
+        "if": {"required": ["type"], "properties": {"type": {"const": "pr-agent"}}},
+        "then": {"$ref": "#/$defs/prAgent"},
+        "else": {"properties": {"type": {"enum": ["pr-agent", "opencode"]}}}
       }
-    }
-  },
-  "properties": {
-    "self": {
-      "$ref": "#/definitions/repo"
     },
-    "substrate": {
+    "sources": {
       "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "repoURL",
-        "revision",
-        "installImageDigest",
-        "namespace",
-        "bucket"
-      ],
+      "required": ["agents", "substrate"],
       "properties": {
-        "repoURL": {
-          "type": "string",
-          "pattern": "^https://"
-        },
-        "revision": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{40}$",
-          "description": "A full commit hash: the charts and the install image must agree."
-        },
-        "installImageDigest": {
-          "type": "string",
-          "pattern": "^sha256:[0-9a-f]{64}$"
-        },
-        "namespace": {
-          "enum": [
-            "ate-system"
-          ],
-          "description": "Upstream installs only there."
-        },
-        "bucket": {
-          "type": "string",
-          "minLength": 3
-        },
-        "s3Endpoint": {
-          "type": "string"
-        },
-        "selinuxLevel": {
-          "type": "string"
-        },
-        "nodeSelector": {
+        "agents": {
           "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          }
+          "required": ["repoURL", "revision"],
+          "properties": {"repoURL": {"$ref": "#/$defs/repoUrl"}, "revision": {"$ref": "#/$defs/revision"}},
+          "unevaluatedProperties": false
         },
-        "podMonitoringCrdStub": {
-          "type": "boolean"
-        },
-        "podMonitorLabels": {
+        "substrate": {
           "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          }
+          "required": ["repoURL", "revision", "installImageDigest"],
+          "properties": {
+            "repoURL": {"$ref": "#/$defs/repoUrl"},
+            "revision": {"$ref": "#/$defs/revision"},
+            "installImageDigest": {"$ref": "#/$defs/digest"}
+          },
+          "unevaluatedProperties": false
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "runtime": {
+      "type": "object",
+      "required": ["storage"],
+      "properties": {
+        "namespace": {"type": "string", "enum": ["ate-system"], "description": "Upstream installs only there."},
+        "storage": {
+          "type": "object",
+          "properties": {
+            "profile": {"enum": ["aws", "s3-compatible"]},
+            "region": {"$ref": "#/$defs/text"},
+            "endpoint": {"$ref": "#/$defs/httpUrl"},
+            "bucket": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]*[a-z0-9]$", "minLength": 3, "maxLength": 63}
+          },
+          "if": {"required": ["profile"], "properties": {"profile": {"const": "aws"}}},
+          "then": {"required": ["region", "bucket"], "properties": {"endpoint": false}},
+          "else": {"required": ["endpoint"]},
+          "unevaluatedProperties": false
         },
-        "install": {
-          "type": "object"
+        "nodeSelector": {"$ref": "#/$defs/stringMap"},
+        "selinuxLevel": {"$ref": "#/$defs/text"},
+        "snapshotDetachDelay": {"type": "string", "pattern": "^(([5-9]|[1-9][0-9]{1,4})m|[1-9][0-9]{0,4}h)$", "description": "Whole minutes or hours, at least 5m."},
+        "telemetry": {"type": "object", "properties": {"enabled": {"type": "boolean"}}, "unevaluatedProperties": false},
+        "trust": {
+          "type": "object",
+          "properties": {
+            "originRoots": {
+              "type": "object",
+              "required": ["configMap"],
+              "properties": {"configMap": {"$ref": "#/$defs/secretRef"}},
+              "unevaluatedProperties": false
+            }
+          },
+          "unevaluatedProperties": false
         },
         "workers": {
-          "type": "object"
-        }
-      }
-    },
-    "agents": {
-      "type": "array",
-      "items": {
-        "$ref": "#/definitions/agent"
-      }
-    },
-    "clusterResources": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "required": [
-          "group",
-          "kind"
-        ],
-        "properties": {
-          "group": {
-            "type": "string"
+          "type": "object",
+          "properties": {
+            "replicas": {"type": "integer", "minimum": 1},
+            "cpu": {"type": ["string", "integer", "number"], "pattern": "^([1-9][0-9]*m|[0-9]+(\\.[0-9]+)?)$", "not": {"type": "string", "pattern": "^0+(\\.0+)?$"}, "exclusiveMinimum": 0},
+            "memory": {"type": "string", "pattern": "^[1-9][0-9]*(Ki|Mi|Gi|Ti|k|M|G|T)?$"}
           },
-          "kind": {
-            "type": "string"
-          }
+          "unevaluatedProperties": false
+        },
+        "monitoring": {
+          "type": "object",
+          "properties": {"crdStub": {"type": "boolean"}, "podMonitorLabels": {"$ref": "#/$defs/stringMap"}},
+          "unevaluatedProperties": false
         }
-      }
+      },
+      "unevaluatedProperties": false
+    },
+    "images": {
+      "type": "object",
+      "properties": {
+        "prAgent": {"$ref": "#/$defs/image"},
+        "opencodeAgent": {"$ref": "#/$defs/image"},
+        "sessionGate": {"$ref": "#/$defs/image"},
+        "registration": {"$ref": "#/$defs/digest"}
+      },
+      "unevaluatedProperties": false
     }
   }
 }

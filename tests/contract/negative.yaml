@@ -1,0 +1,495 @@
+# Each case is a values overlay on mixed.yaml (or on base) that the charts must refuse at path with message.
+agents:
+  reviewer: &reviewer
+    type: pr-agent
+    model: openai/example-model:30b
+    modelGateway:
+      enabled: true
+      routes: [{name: 'example-model:30b', provider: ollama, url: 'http://model.example.test:11434'}]
+    gitlabUrl: http://gitlab.gitlab.svc.cluster.local
+    webhook:
+      allowFrom: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: gitlab}}, podSelector: {matchLabels: {app.kubernetes.io/name: gitlab}}}]
+  developer: &developer
+    type: opencode
+    model: openai/example-model:30b
+    modelGateway:
+      enabled: true
+      routes: [{name: 'example-model:30b', provider: openai, url: 'http://model.example.test:11434/v1'}]
+    opencode:
+      baseHost: dev.example.test
+      users: [{name: carol, email: carol@example.test}]
+      access: {forwardAuthUrl: 'http://oauth2-proxy.developer-two.svc.cluster.local/oauth2/auth'}
+cases:
+  actor-name-removed:
+    layer: schema
+    path: agents.reviewer-two.actorName
+    message: false schema
+    values:
+      agents:
+        reviewer-two: {<<: *reviewer, actorName: other}
+  application-name-collision:
+    layer: render
+    path: agents.reviewer-actor
+    message: which agents.reviewer already makes
+    values:
+      agents:
+        reviewer-actor: *reviewer
+  basehost-collision:
+    layer: render
+    path: agents.developer-two.opencode.baseHost
+    message: is also the baseHost of agents.developer
+    values:
+      agents:
+        developer-two: *developer
+  dashboard-without-collector:
+    layer: render
+    path: agents.reviewer-docs.dashboard.enabled
+    message: needs agents.reviewer-docs.metricsCollector.enabled
+    values: {agents: {reviewer-docs: {dashboard: {enabled: true}}}}
+  duplicate-user-names:
+    layer: render
+    path: agents.developer.opencode.users[1].name
+    message: is also the name of users[0]
+    values:
+      agents:
+        developer:
+          opencode:
+            users: [{name: alice, email: alice@example.test, connectors: [gitlab]}, {name: alice, email: alice2@example.test}, {name: oncall, group: oncall, connectors: [logs]}]
+  gateway-and-endpoint:
+    layer: render
+    path: agents.reviewer-two.modelEndpoint
+    message: modelGateway.enabled sets the model server
+    values:
+      agents:
+        reviewer-two: {<<: *reviewer, modelEndpoint: 'http://model.example.test:11434'}
+  gateway-does-not-serve-model:
+    layer: render
+    path: agents.reviewer.model
+    message: serves no model
+    values: {agents: {reviewer: {model: openai/other-model}}}
+  gateway-timeout:
+    layer: render
+    path: agents.reviewer.modelGateway.timeoutSeconds
+    message: must be below modelTimeoutSeconds
+    values: {agents: {reviewer: {modelGateway: {timeoutSeconds: 300}}}}
+  helmvalues-gateway-mock:
+    layer: schema
+    path: agents.reviewer.modelGateway.mock.helmValues
+    message: false schema
+    values: {agents: {reviewer: {modelGateway: {mock: {helmValues: {replicas: 3}}}}}}
+  helmvalues-mock-mcp:
+    layer: schema
+    path: agents.developer.opencode.mockMcp.helmValues
+    message: false schema
+    values: {agents: {developer: {opencode: {mockMcp: {helmValues: {replicas: 3}}}}}}
+  helmvalues-session-gate:
+    layer: schema
+    path: agents.developer.opencode.sessionGate
+    message: false schema
+    values: {agents: {developer: {opencode: {sessionGate: {helmValues: {replicas: 3}}}}}}
+  https-without-trust:
+    layer: render
+    path: agents.reviewer-two.egressTrustBundle
+    message: must be true because an address is https
+    values:
+      agents:
+        reviewer-two:
+          type: pr-agent
+          model: openai/example-model:30b
+          modelGateway:
+            enabled: true
+            routes: [{name: 'example-model:30b', provider: ollama, url: 'http://model.example.test:11434'}]
+          gitlabUrl: https://gitlab.example.test
+          webhook:
+            allowFrom: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: gitlab}}, podSelector: {matchLabels: {app.kubernetes.io/name: gitlab}}}]
+  image-without-digest:
+    layer: schema
+    path: images.opencodeAgent
+    message: does not match pattern
+    values: {images: {opencodeAgent: 'ghcr.io/bbaliyan/kube-ai-agents/opencode-agent:latest'}}
+  key-substrate-install:
+    layer: render
+    path: agents.substrate-install
+    message: which the stack makes
+    values:
+      agents:
+        substrate-install: *reviewer
+  key-substrate-workers:
+    layer: render
+    path: agents.substrate-workers
+    message: which the stack makes
+    values:
+      agents:
+        substrate-workers: *reviewer
+  key-too-long:
+    layer: schema
+    path: agents
+    message: additional properties 'a-reviewer-with-a-very-long-name' not allowed
+    values:
+      agents:
+        a-reviewer-with-a-very-long-name: *reviewer
+  key-uppercase:
+    layer: schema
+    path: agents
+    message: additional properties 'Reviewer_Two' not allowed
+    values:
+      agents:
+        Reviewer_Two: *reviewer
+  list-for-object-routes:
+    layer: schema
+    path: agents.reviewer.modelGateway.routes
+    message: got object, want array
+    values: {agents: {reviewer: {modelGateway: {routes: {name: x}}}}}
+  metrics-host-is-gitlab-host:
+    layer: render
+    path: agents.reviewer-two.metricsEndpoint
+    message: has the same host
+    values:
+      agents:
+        reviewer-two: {<<: *reviewer, metricsEndpoint: 'http://gitlab.gitlab.svc.cluster.local:4318'}
+  model-prefix:
+    layer: schema
+    path: agents.reviewer-two.model
+    message: does not match pattern
+    values:
+      agents:
+        reviewer-two:
+          type: pr-agent
+          model: gemini/example-model
+          modelGateway:
+            enabled: true
+            routes: [{name: 'example-model:30b', provider: ollama, url: 'http://model.example.test:11434'}]
+          gitlabUrl: http://gitlab.gitlab.svc.cluster.local
+          webhook:
+            allowFrom: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: gitlab}}, podSelector: {matchLabels: {app.kubernetes.io/name: gitlab}}}]
+  model-timeout-default-gateway:
+    layer: render
+    path: agents.reviewer-two.modelTimeoutSeconds
+    message: default modelGateway.timeoutSeconds is below 1
+    values:
+      agents:
+        reviewer-two: {<<: *reviewer, modelTimeoutSeconds: 8}
+  namespace-is-another-key:
+    layer: render
+    path: agents.reviewer-two.namespace
+    message: is also the namespace of agents.developer
+    values:
+      agents:
+        reviewer-two: {<<: *reviewer, namespace: developer}
+  null-default-image:
+    layer: schema
+    path: images.prAgent
+    message: got null
+    values: {images: {prAgent: null}}
+  null-default-workers-cpu:
+    layer: schema
+    path: runtime.workers.cpu
+    message: got null
+    values: {runtime: {workers: {cpu: null}}}
+  null-field:
+    layer: schema
+    path: agents.reviewer.maxWorkers
+    message: got null
+    values: {agents: {reviewer: {maxWorkers: null}}}
+  null-sources-substrate-repourl:
+    layer: schema
+    path: sources.substrate.repoURL
+    message: got null
+    values: {sources: {substrate: {repoURL: null}}}
+  null-storage-endpoint:
+    layer: schema
+    path: runtime.storage.endpoint
+    message: got null
+    values: {runtime: {storage: {endpoint: null}}}
+  opencode-busy-signal:
+    layer: schema
+    path: agents.developer.idleSuspend.busySignal
+    message: false schema
+    values: {agents: {developer: {idleSuspend: {busySignal: true}}}}
+  opencode-prometheus-url:
+    layer: schema
+    path: agents.developer.idleSuspend.prometheusUrl
+    message: false schema
+    values:
+      agents:
+        developer:
+          idleSuspend: {enabled: true, prometheusUrl: 'http://prometheus.example.test:9090'}
+  override-actor-list:
+    layer: schema
+    path: agents.reviewer-two.actorHelmValues
+    message: false schema
+    values:
+      agents:
+        reviewer-two: {<<: *reviewer, actorHelmValues: {actors: []}}
+  override-bootstrap-owners:
+    layer: schema
+    path: runtime.install
+    message: false schema
+    values:
+      runtime:
+        install:
+          helmValues:
+            config: {ateapi: {authz: {bootstrapOwners: 'system:serviceaccount:default:anyone'}}}
+  override-cluster-resources:
+    layer: schema
+    path: clusterResources
+    message: additional properties 'clusterResources' not allowed
+    values: {clusterResources: [{group: rbac.authorization.k8s.io, kind: ClusterRole}]}
+  override-registration-identity:
+    layer: schema
+    path: agents.reviewer-two.registration.helmValues
+    message: false schema
+    values:
+      agents:
+        reviewer-two: {<<: *reviewer, registration: {helmValues: {serviceAccount: {name: another-name}}}}
+  override-session-password:
+    layer: schema
+    path: agents.developer-two.opencode.serverPassword
+    message: false schema
+    values:
+      agents:
+        developer-two: {<<: *developer, opencode: {baseHost: two.example.test, serverPassword: my-own-password, users: [{name: carol, email: carol@example.test}], access: {forwardAuthUrl: 'http://oauth2-proxy.developer-two.svc.cluster.local/oauth2/auth'}}}
+  override-shim-identity:
+    layer: schema
+    path: agents.reviewer-two.webhook.hopToken
+    message: false schema
+    values:
+      agents:
+        reviewer-two:
+          type: pr-agent
+          model: openai/example-model:30b
+          modelGateway:
+            enabled: true
+            routes: [{name: 'example-model:30b', provider: ollama, url: 'http://model.example.test:11434'}]
+          gitlabUrl: http://gitlab.gitlab.svc.cluster.local
+          webhook:
+            hopToken: my-own-token
+            allowFrom: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: gitlab}}, podSelector: {matchLabels: {app.kubernetes.io/name: gitlab}}}]
+  pipeline-path-removed:
+    layer: schema
+    path: agents.reviewer-two.webhook.pipeline.path
+    message: false schema
+    values:
+      agents:
+        reviewer-two:
+          type: pr-agent
+          model: openai/example-model:30b
+          modelGateway:
+            enabled: true
+            routes: [{name: 'example-model:30b', provider: ollama, url: 'http://model.example.test:11434'}]
+          gitlabUrl: http://gitlab.gitlab.svc.cluster.local
+          webhook:
+            pipeline: {path: /my-pipeline}
+            allowFrom: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: gitlab}}, podSelector: {matchLabels: {app.kubernetes.io/name: gitlab}}}]
+  reserved-key-substrate:
+    layer: schema
+    path: agents.substrate
+    message: false schema
+    values:
+      agents:
+        substrate: *reviewer
+  reserved-namespace-kube:
+    layer: render
+    path: agents.reviewer-two.namespace
+    message: is reserved
+    values:
+      agents:
+        reviewer-two: {<<: *reviewer, namespace: kube-public}
+  reserved-namespace:
+    layer: render
+    path: agents.reviewer-two.namespace
+    message: is reserved
+    values:
+      agents:
+        reviewer-two: {<<: *reviewer, namespace: ate-system}
+  revision-is-a-branch:
+    layer: schema
+    path: sources.agents.revision
+    message: does not match pattern
+    values: {sources: {agents: {revision: main}}}
+  revision-is-a-number:
+    layer: schema
+    path: sources.substrate.revision
+    message: got number, want string
+    values: {sources: {substrate: {revision: 1234567890123456789012345678901234567890}}}
+  scalar-model-gateway:
+    layer: schema
+    path: agents.reviewer.modelGateway
+    message: got string, want object
+    values: {agents: {reviewer: {modelGateway: yes-please}}}
+  scalar-workers:
+    layer: schema
+    path: runtime.workers
+    message: got string, want object
+    values: {runtime: {workers: big}}
+  shared-atespace:
+    layer: schema
+    path: agents.reviewer-two.atespace
+    message: false schema
+    values:
+      agents:
+        reviewer-two: {<<: *reviewer, atespace: reviewer}
+  shared-namespace:
+    layer: render
+    path: agents.reviewer-docs.namespace
+    message: is also the namespace of agents.reviewer
+    values: {agents: {reviewer-docs: {namespace: reviewer}}}
+  stale-field-opencode-on-pr-agent:
+    layer: schema
+    path: agents.reviewer-two.opencode
+    message: false schema
+    values:
+      agents:
+        reviewer-two: {<<: *reviewer, opencode: {baseHost: dev.example.test}}
+  stale-field-webhook-on-opencode:
+    layer: schema
+    path: agents.developer-two.webhook
+    message: false schema
+    values:
+      agents:
+        developer-two: {<<: *developer, opencode: {baseHost: two.example.test, users: [{name: carol, email: carol@example.test}], access: {forwardAuthUrl: 'http://oauth2-proxy.developer-two.svc.cluster.local/oauth2/auth'}}, webhook: {allowFrom: [{podSelector: {matchLabels: {app: x}}}]}}
+  storage-endpoint-without-scheme:
+    layer: schema
+    path: runtime.storage.endpoint
+    message: does not match pattern ^https?://
+    values: {runtime: {storage: {endpoint: 's3.example.test:9000'}}}
+  streaming-needs-openai-prefix:
+    layer: render
+    path: agents.reviewer-two.modelStreaming
+    message: needs a model that starts with openai/
+    values:
+      agents:
+        reviewer-two:
+          type: pr-agent
+          model: ollama/example-model:30b
+          modelEndpoint: http://model.example.test:11434
+          modelStreaming: true
+          gitlabUrl: http://gitlab.gitlab.svc.cluster.local
+  type-change-keeps-old-fields:
+    layer: schema
+    path: agents.developer.opencode
+    message: false schema
+    values:
+      agents: {developer: {type: pr-agent, gitlabUrl: 'http://gitlab.gitlab.svc.cluster.local'}}
+  unknown-access-log-key:
+    layer: schema
+    path: agents.reviewer.webhook.accessLog.level
+    message: false schema
+    values: {agents: {reviewer: {webhook: {accessLog: {level: debug}}}}}
+  unknown-connector-key:
+    layer: schema
+    path: agents.developer.opencode.connectors.gitlab.extra
+    message: false schema
+    values: {agents: {developer: {opencode: {connectors: {gitlab: {extra: 1}}}}}}
+  unknown-connector:
+    layer: render
+    path: agents.developer.opencode.users[0].connectors[0]
+    message: is not in agents.developer.opencode.connectors
+    values:
+      agents:
+        developer:
+          opencode:
+            users: [{name: alice, email: alice@example.test, connectors: [missing]}, {name: oncall, group: oncall, connectors: [logs]}]
+  unknown-ipblock-key:
+    layer: schema
+    path: agents.reviewer.webhook.allowFrom[0].ipBlock.extra
+    message: false schema
+    values:
+      agents: {reviewer: {webhook: {allowFrom: [{ipBlock: {cidr: 10.20.0.0/16, extra: 1}}]}}}
+  unknown-metrics-secret-key:
+    layer: schema
+    path: agents.reviewer.metricsApiKeySecret.extra
+    message: false schema
+    values: {agents: {reviewer: {metricsApiKeySecret: {extra: 1}}}}
+  unknown-route-key:
+    layer: schema
+    path: agents.reviewer.modelGateway.routes[0].extra
+    message: false schema
+    values:
+      agents:
+        reviewer:
+          modelGateway:
+            routes: [{name: 'example-model:30b', provider: ollama, url: 'http://model.example.test:11434', extra: 1}]
+  url-without-scheme:
+    layer: schema
+    path: agents.reviewer.gitlabUrl
+    message: does not match pattern ^https?://
+    values: {agents: {reviewer: {gitlabUrl: gitlab.example.test}}}
+  user-named-auth:
+    layer: render
+    path: agents.developer.opencode.users[2].name
+    message: is the login host
+    values:
+      agents:
+        developer:
+          opencode:
+            users: [{name: alice, email: alice@example.test, connectors: [gitlab]}, {name: oncall, group: oncall, connectors: [logs]}, {name: auth, email: auth@example.test}]
+  users-empty:
+    layer: schema
+    path: agents.developer-two.opencode.users
+    message: minimum 1 items
+    values:
+      agents:
+        developer-two: {<<: *developer, opencode: {baseHost: two.example.test, users: [], access: {forwardAuthUrl: 'http://oauth2-proxy.developer-two.svc.cluster.local/oauth2/auth'}}}
+  webhook-host-is-login-host:
+    layer: render
+    path: agents.reviewer-two.webhook.ingressRoute.host
+    message: is also the login host of agents.developer
+    values:
+      agents:
+        reviewer-two:
+          type: pr-agent
+          model: openai/example-model:30b
+          modelGateway:
+            enabled: true
+            routes: [{name: 'example-model:30b', provider: ollama, url: 'http://model.example.test:11434'}]
+          gitlabUrl: http://gitlab.gitlab.svc.cluster.local
+          webhook:
+            ingressRoute: {enabled: true, host: auth.dev.example.test}
+            allowFrom: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: gitlab}}, podSelector: {matchLabels: {app.kubernetes.io/name: gitlab}}}]
+  webhook-host-is-user-host:
+    layer: render
+    path: agents.reviewer-two.webhook.ingressRoute.host
+    message: is also used by agents.developer
+    values:
+      agents:
+        reviewer-two:
+          type: pr-agent
+          model: openai/example-model:30b
+          modelGateway:
+            enabled: true
+            routes: [{name: 'example-model:30b', provider: ollama, url: 'http://model.example.test:11434'}]
+          gitlabUrl: http://gitlab.gitlab.svc.cluster.local
+          webhook:
+            ingressRoute: {enabled: true, host: alice.dev.example.test}
+            allowFrom: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: gitlab}}, podSelector: {matchLabels: {app.kubernetes.io/name: gitlab}}}]
+  webhook-without-senders:
+    layer: schema
+    path: agents.reviewer-two.webhook.allowFrom
+    message: missing property 'allowFrom'
+    values:
+      agents:
+        reviewer-two:
+          type: pr-agent
+          model: openai/example-model:30b
+          modelGateway:
+            enabled: true
+            routes: [{name: 'example-model:30b', provider: ollama, url: 'http://model.example.test:11434'}]
+          gitlabUrl: http://gitlab.gitlab.svc.cluster.local
+          webhook: {port: 8080}
+  worker-not-larger-than-default-actor:
+    layer: render
+    path: runtime.workers.cpu
+    message: is not larger than the CPU of agents.reviewer (1000m)
+    base: minimal
+    values: {runtime: {workers: {cpu: '1'}}}
+  worker-smaller-than-actor:
+    layer: render
+    path: runtime.workers.cpu
+    message: '"1500m" is not larger than the CPU of agents.reviewer (2000m)'
+    values: {runtime: {workers: {cpu: 1500m}}}
+  workers-helmvalues:
+    layer: schema
+    path: runtime.workers.helmValues
+    message: false schema
+    values: {runtime: {workers: {helmValues: {replicaCount: 5}}}}

@@ -17,44 +17,53 @@ spec:
     helm:
       valuesObject:
         {{- /* The control plane trusts the registration service account of each agent. */ -}}
-        {{- $owners := list (printf "system:serviceaccount:%s:ate-client" .Values.substrate.namespace) -}}
+        {{- $runtime := .Values.runtime -}}
+        {{- $owners := list (printf "system:serviceaccount:%s:ate-client" $runtime.namespace) -}}
         {{- $shims := list -}}
         {{- range .Values.agents }}
         {{- $owners = append $owners (printf "system:serviceaccount:%s:%s-registration" .namespace .name) -}}
         {{- if .webhook }}{{- $shims = append $shims (printf "spiffe://cluster.local/ns/%s/sa/%s-webhook" .namespace .name) -}}{{- end }}
         {{- if .sessionGate }}{{- $shims = append $shims (printf "spiffe://cluster.local/ns/%s/sa/%s-session-gate" .namespace .name) -}}{{- end }}
         {{- end }}
+        {{- $egress := dict "credentialProvider" (ternary "{\"name\":\"k8s.io\"}" "{\"enabled\":false}" (gt (len .Values.agents) 0)) -}}
+        {{- /* The ConfigMap holds the public roots and the private ones: its bundle replaces the roots of the egress gateway. */ -}}
+        {{- with dig "trust" "originRoots" "configMap" dict $runtime }}
+        {{- $_ := set $egress "upstreamCABundleConfigMap" (ternary (printf "%s/%s" .name .key) .name (hasKey . "key")) -}}
+        {{- end }}
+        {{- $config := dict
+          "clusterSize" "size0"
+          "preview" "PerTemplateSnapshotLocation"
+          "ateapi" (dict "authz" (dict "bootstrapOwners" (join "," $owners)))
+          "atenet" (dict "egress" $egress) -}}
+        {{- if $shims }}{{ $_ := set $config "ingressAllowedSPIFFEIDs" (join "," $shims) }}{{ end -}}
+        {{- /* aws uses the IAM role of the node: no endpoint and no keys. */ -}}
+        {{- $profile := $runtime.storage.profile | default "s3-compatible" -}}
+        {{- $storage := dict
+          "profile" $profile
+          "bucket" $runtime.storage.bucket
+          "region" ($runtime.storage.region | default "us-east-1") -}}
+        {{- if eq $profile "s3-compatible" }}
+        {{- $_ := set $storage "s3Compatible" (dict
+          "endpoint" $runtime.storage.endpoint
+          "pathStyle" true
+          "credentials" (dict "secretName" "snapshot-store-keys")) }}
+        {{- end }}
         {{- $install := dict
           "image" (dict "digest" .Values.substrate.installImageDigest)
-          "storage" (dict
-            "profile" "s3-compatible"
-            "bucket" .Values.substrate.bucket
-            "region" "us-east-1"
-            "s3Compatible" (dict
-              "endpoint" .Values.substrate.s3Endpoint
-              "pathStyle" true
-              "credentials" (dict "secretName" "snapshot-store-keys")))
-          "selinux" (dict "enabled" true "type" "container_engine_t" "level" .Values.substrate.selinuxLevel)
-          "config" (dict
-            "clusterSize" "size0"
-            "preview" "PerTemplateSnapshotLocation"
-            "ateapi" (dict "authz" (dict "bootstrapOwners" (join "," $owners)))
-            "atenet" (dict "egress" (dict "credentialProvider" (ternary "{\"name\":\"k8s.io\"}" "{\"enabled\":false}" (gt (len .Values.agents) 0)))))
-          "podMonitoringCrdStub" .Values.substrate.podMonitoringCrdStub
+          "storage" $storage
+          "selinux" (dict "enabled" true "type" "container_engine_t" "level" $runtime.selinuxLevel)
+          "config" $config
+          "podMonitoringCrdStub" $runtime.monitoring.crdStub
           "postgres" (dict
             "resources" (dict "requests" (dict "cpu" "250m" "memory" "512Mi") "limits" (dict "cpu" "2" "memory" "2Gi"))
             "storage" "10Gi") -}}
-        {{- $consumer := deepCopy .Values.substrate.install.helmValues -}}
-        {{- if $shims }}
-        {{- /* The identities of the shims and the session gates come first. A consumer allow-list is appended. */ -}}
-        {{- $extra := dig "config" "ingressAllowedSPIFFEIDs" "" $consumer -}}
-        {{- $_ := set (get $install "config") "ingressAllowedSPIFFEIDs" (join "," (concat $shims (ternary (list) (list $extra) (eq $extra "")))) -}}
-        {{- if hasKey $consumer "config" }}{{- $_ := unset (get $consumer "config") "ingressAllowedSPIFFEIDs" -}}{{- end }}
-        {{- end }}
-        {{- mergeOverwrite $install $consumer | toYaml | nindent 8 }}
+        {{- /* Unset keeps the default of upstream. */ -}}
+        {{- if hasKey ($runtime.telemetry | default dict) "enabled" }}{{ $_ := set $install "otlp" (dict "enabled" $runtime.telemetry.enabled) }}{{ end -}}
+        {{- with $runtime.snapshotDetachDelay }}{{ $_ := set $install "atelet" (dict "snapshotDetachDelay" .) }}{{ end }}
+        {{- toYaml $install | nindent 8 }}
   destination:
     server: https://kubernetes.default.svc
-    namespace: {{ .Values.substrate.namespace }}
+    namespace: {{ .Values.runtime.namespace | quote }}
   syncPolicy:
     automated:
       prune: true

@@ -27,18 +27,84 @@
         },
         "installImageDigest": {
           "type": "string"
-        },
+        }
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
         "namespace": {
           "type": "string"
         },
-        "bucket": {
-          "type": "string"
-        },
-        "s3Endpoint": {
-          "type": "string"
-        },
-        "selinuxLevel": {
-          "type": "string"
+        "storage": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "profile": {
+              "enum": [
+                "aws",
+                "s3-compatible"
+              ]
+            },
+            "region": {
+              "type": "string",
+              "minLength": 1
+            },
+            "endpoint": {
+              "type": "string"
+            },
+            "bucket": {
+              "type": "string"
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "profile"
+                ],
+                "properties": {
+                  "profile": {
+                    "const": "aws"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "region",
+                  "bucket"
+                ],
+                "properties": {
+                  "endpoint": {
+                    "maxLength": 0
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "profile"
+                ],
+                "properties": {
+                  "profile": {
+                    "const": "s3-compatible"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "endpoint"
+                ],
+                "properties": {
+                  "endpoint": {
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          ]
         },
         "nodeSelector": {
           "type": "object",
@@ -46,21 +112,43 @@
             "type": "string"
           }
         },
-        "podMonitoringCrdStub": {
-          "type": "boolean"
+        "selinuxLevel": {
+          "type": "string"
         },
-        "podMonitorLabels": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          }
-        },
-        "install": {
+        "snapshotDetachDelay": {"type": "string", "pattern": "^(([5-9]|[1-9][0-9]{1,4})m|[1-9][0-9]{0,4}h)$", "description": "Whole minutes or hours, at least 5m."},
+        "telemetry": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "helmValues": {
-              "type": "object"
+            "enabled": {
+              "type": "boolean"
+            }
+          }
+        },
+        "trust": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "originRoots": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "configMap": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "key": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ]
+                }
+              }
             }
           }
         },
@@ -72,17 +160,22 @@
               "type": "integer",
               "minimum": 1
             },
-            "cpu": {
-              "type": [
-                "string",
-                "integer"
-              ]
+            "cpu": {"type": ["string", "number"], "pattern": "^([1-9][0-9]*m|[0-9]+(\\.[0-9]+)?)$", "not": {"type": "string", "pattern": "^0+(\\.0+)?$"}, "exclusiveMinimum": 0},
+            "memory": {"type": "string", "pattern": "^[1-9][0-9]*(Ki|Mi|Gi|Ti|k|M|G|T)?$"}
+          }
+        },
+        "monitoring": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "crdStub": {
+              "type": "boolean"
             },
-            "memory": {
-              "type": "string"
-            },
-            "helmValues": {
-              "type": "object"
+            "podMonitorLabels": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
             }
           }
         }

@@ -46,7 +46,7 @@ for doc in yaml.safe_load_all(open(sys.argv[1])):
         print("" if value is None else value)
 PY
 }
-app_names() { grep -A3 '^kind: Application' "$1" | grep -E '^  name: ' | sed 's/^  name: //'; }
+app_names() { grep -A3 '^kind: Application' "$1" | grep -E '^  name: ' | sed -e 's/^  name: //' -e 's/"//g'; }
 # The sync wave of one document, by kind and name.
 wave_of() { python3 - "$@" <<'PY'
 import sys, yaml
@@ -56,7 +56,7 @@ for d in yaml.safe_load_all(open(sys.argv[1])):
 PY
 }
 # The lines of one Application, from its name to the next document.
-application() { awk -v name="$2" '/^kind:/ {kind = $2} $0 == "  name: " name && kind == "Application" {on = 1} on && /^---/ {exit} on' "$1"; }
+application() { awk -v name="$2" '/^kind:/ {kind = $2} {line = $0; gsub(/"/, "", line)} line == "  name: " name && kind == "Application" {on = 1} on && /^---/ {exit} on' "$1"; }
 
 ai_agent() { helm template p "$repo/charts/stack/ai-agents" "$@"; }
 # The chain for one fixture: the parent, the substrate stack, the credential policy and each agent.
@@ -98,7 +98,7 @@ python3 - "$parent" <<'PY'
 import sys, yaml
 p = {d["metadata"]["name"]: d["spec"] for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] == "AppProject"}
 assert sorted(p) == ["ai-agent-coder", "ai-agent-pr-agent", "ai-agents-stack"], sorted(p)
-assert [x["namespace"] for x in p["ai-agents-stack"]["destinations"]] == ["argocd", "ate-system", "pr-agent", "coder"], p["ai-agents-stack"]["destinations"]
+assert [x["namespace"] for x in p["ai-agents-stack"]["destinations"]] == ["argocd", "ate-system", "coder", "pr-agent"], p["ai-agents-stack"]["destinations"]
 assert [x["namespace"] for x in p["ai-agent-pr-agent"]["destinations"]] == ["pr-agent", "ate-system"], p["ai-agent-pr-agent"]["destinations"]
 for k in ("sourceRepos", "namespaceResourceWhitelist"):
     assert p["ai-agent-pr-agent"][k] == p["ai-agents-stack"][k], k
@@ -113,29 +113,30 @@ is "the project syncs first, then the control plane, then the agents" "$?"
 is "the project of an agent has a lower wave than its Application, so removal prunes the Application first" "$?"
 
 stack="$work/incluster/stack.yaml"
-[ "$(install_value "$stack" config.ateapi.authz.bootstrapOwners)" = 'system:serviceaccount:ate-system:ate-client,system:serviceaccount:pr-agent:pr-agent-registration,system:serviceaccount:coder:coder-registration' ]
+[ "$(install_value "$stack" config.ateapi.authz.bootstrapOwners)" = 'system:serviceaccount:ate-system:ate-client,system:serviceaccount:coder:coder-registration,system:serviceaccount:pr-agent:pr-agent-registration' ]
 is "the install owners are the control plane client and the registration account of each agent" "$?" "$(install_value "$stack" config.ateapi.authz.bootstrapOwners)"
-[ "$(install_value "$stack" config.ingressAllowedSPIFFEIDs)" = 'spiffe://cluster.local/ns/pr-agent/sa/pr-agent-webhook,spiffe://cluster.local/ns/coder/sa/coder-session-gate' ]
+[ "$(install_value "$stack" config.ingressAllowedSPIFFEIDs)" = 'spiffe://cluster.local/ns/coder/sa/coder-session-gate,spiffe://cluster.local/ns/pr-agent/sa/pr-agent-webhook' ]
 is "the router allow-list holds the webhook shim of the pr-agent and the session gate of the opencode agent, and no actor" "$?"
 grep -q 'credentialProvider: .{"name":"k8s.io"}.' "$stack"
 is "the credential provider is on when an agent exists" "$?"
 [ "$(wave_of "$stack" Application substrate-credential-policy) $(wave_of "$stack" Application substrate-install) $(wave_of "$stack" Application substrate-workers)" = '0 1 2' ]
 is "the stack syncs the credential policy, then the install, then the workers" "$?"
-grep -q 'atespace: reviews' "$work/incluster/policy.yaml" && grep -q '  - pr-agent$' "$work/incluster/policy.yaml"
+grep -q 'atespace: "pr-agent"$' "$work/incluster/policy.yaml" && grep -q '  - "pr-agent"$' "$work/incluster/policy.yaml"
 is "the credential policy allows the namespace of the agent in its atespace" "$?"
 [ "$(install_value "$stack" podMonitoringCrdStub)" = True ] && ! grep -q 'kind: CustomResourceDefinition' "$work/incluster/policy.yaml"
 is "the install makes the PodMonitoring CRD stub, and the credential policy chart does not" "$?"
-out="$(helm template stack "$repo/charts/runtime/substrate-stack" -f "$work/incluster/stack-values.yaml" --set substrate.install.helmValues.config.ingressAllowedSPIFFEIDs=spiffe://cluster.local/ns/x/sa/y)"
-[ "$(install_value <(printf '%s\n' "$out") config.ingressAllowedSPIFFEIDs)" = 'spiffe://cluster.local/ns/pr-agent/sa/pr-agent-webhook,spiffe://cluster.local/ns/coder/sa/coder-session-gate,spiffe://cluster.local/ns/x/sa/y' ]
-is "a consumer allow-list is appended to the shim identities" "$?"
-out="$(helm template stack "$repo/charts/runtime/substrate-stack" -f "$work/incluster/stack-values.yaml" --set substrate.install.helmValues.postgres.storage=20Gi)"
-grep -q 'storage: 20Gi' <<<"$out"
-is "a consumer value overrides an install default" "$?"
+# The generated owners and allowed identities are protected: the stack chart takes no override of the install.
+for override in substrate.install.helmValues.config.ingressAllowedSPIFFEIDs=spiffe://cluster.local/ns/x/sa/y substrate.install.helmValues.postgres.storage=20Gi \
+  substrate.workers.helmValues.workers.replicas=9 runtime.install.config=x; do
+  out="$(helm template stack "$repo/charts/runtime/substrate-stack" -f "$work/incluster/stack-values.yaml" --set "$override" 2>&1)"
+  [ $? -ne 0 ] && grep -qiE 'additional propert' <<<"$out"
+  is "the stack chart refuses the override $override" "$?" "$out"
+done
 out="$(helm template stack "$repo/charts/runtime/substrate-stack")"
 [ "$(install_value <(printf '%s\n' "$out") config.ateapi.authz.bootstrapOwners)" = 'system:serviceaccount:ate-system:ate-client' ] && [ "$(install_value <(printf '%s\n' "$out") config.atenet.egress.credentialProvider)" = '{"enabled":false}' ] && [ -z "$(install_value <(printf '%s\n' "$out") config.ingressAllowedSPIFFEIDs)" ]
 is "with no agent the install has no agent owner, no credential provider and no allow-list" "$?"
 
-helm template stack "$repo/charts/runtime/substrate-stack" -f "$work/incluster/stack-values.yaml" --set substrate.workers.replcas=2 >/dev/null 2>&1
+helm template stack "$repo/charts/runtime/substrate-stack" -f "$work/incluster/stack-values.yaml" --set runtime.workers.replcas=2 >/dev/null 2>&1
 is "a misspelled key of the stack fails the schema" "$((1 - $?))"
 helm template metrics "$repo/charts/types/pr-agent/metrics" --set serviceMonitor.sampelLimit=5 >/dev/null 2>&1
 is "a misspelled key of the metrics chart fails the schema" "$((1 - $?))"
@@ -149,7 +150,7 @@ for suffix in actor registration idle-suspend webhook metrics; do
 done
 [ "$(app_names "$agent" | wc -l)" -eq 5 ] && [ "$(app_names "$agent" | sort -u | wc -l)" -eq 5 ]
 is "the agent chart renders five Applications with unique names" "$?"
-[ "$(grep -c '^  project: ai-agent-pr-agent$' "$agent")" -eq 5 ]
+[ "$(grep -c '^  project: "ai-agent-pr-agent"$' "$agent")" -eq 5 ]
 is "every child Application uses the project of the agent" "$?"
 for suffix in actor registration idle-suspend webhook metrics; do
   grep -q "releaseName: pr-agent-$suffix\$" "$agent"
@@ -179,9 +180,9 @@ is "no Application name repeats across the agents" "$?"
 owners="$(install_value "$work/external/stack.yaml" config.ateapi.authz.bootstrapOwners)"
 grep -q 'system:serviceaccount:reviewer:reviewer-registration' <<<"$owners" && grep -q 'system:serviceaccount:reviewer-docs-agent:reviewer-docs-registration' <<<"$owners"
 is "the install owners list the registration account of both agents" "$?" "$owners"
-[ "$(install_value "$work/external/stack.yaml" config.ingressAllowedSPIFFEIDs)" = 'spiffe://cluster.local/ns/reviewer/sa/reviewer-webhook,spiffe://cluster.local/ns/coder/sa/coder-session-gate' ]
+[ "$(install_value "$work/external/stack.yaml" config.ingressAllowedSPIFFEIDs)" = 'spiffe://cluster.local/ns/coder/sa/coder-session-gate,spiffe://cluster.local/ns/reviewer/sa/reviewer-webhook' ]
 is "only the agent with a webhook and the session gate of the opencode agent are on the router allow-list" "$?"
-grep -q 'atespace: reviewer-docs' "$work/external/policy.yaml" && grep -q '  - reviewer-docs-agent$' "$work/external/policy.yaml"
+grep -q 'atespace: "reviewer-docs"$' "$work/external/policy.yaml" && grep -q '  - "reviewer-docs-agent"$' "$work/external/policy.yaml"
 is "the credential policy has one entry for each agent, and the atespace defaults to the name" "$?"
 grep -q 'egressTrustBundle: true' "$work/external/reviewer.yaml" && grep -q 'ate-secret://k8s.io/default/reviewer/model-key/api-key' "$work/external/reviewer.yaml"
 is "the https agent trusts the egress CA and sends the model key from its Secret" "$?"
@@ -193,8 +194,8 @@ two_idle="$work/two-idle.yaml"
   sed '/^agents:/,$d' "$incluster"
   cat <<'YAML'
 agents:
-  - {name: first, type: pr-agent, modelEndpoint: "http://model.example.test:11434", gitlabUrl: "http://gitlab.example.test", idleSuspend: {enabled: true, prometheusUrl: "http://prometheus.example.test:9090"}}
-  - {name: second, type: pr-agent, modelEndpoint: "http://model.example.test:11434", gitlabUrl: "http://gitlab.example.test", idleSuspend: {enabled: true, prometheusUrl: "http://prometheus.example.test:9090"}}
+  first: {type: pr-agent, model: "ollama/example:1b", modelEndpoint: "http://model.example.test:11434", gitlabUrl: "http://gitlab.example.test", idleSuspend: {enabled: true, prometheusUrl: "http://prometheus.example.test:9090"}}
+  second: {type: pr-agent, model: "ollama/example:1b", modelEndpoint: "http://model.example.test:11434", gitlabUrl: "http://gitlab.example.test", idleSuspend: {enabled: true, prometheusUrl: "http://prometheus.example.test:9090"}}
 YAML
 } >"$two_idle"
 render_chain two "$two_idle"
@@ -259,8 +260,13 @@ for fixture in incluster external two; do
   is "what each agent of the $fixture fixture makes fits its project" "$?" "$out"
 done
 
-[ -n "$(install_value "$work/external/stack.yaml" config.egress.trustedCaPem)" ] || [ -n "$(install_value "$work/external/stack.yaml" egress.trustedCaPem)" ]
-is "the external-gitlab example passes a private CA to the install as the trusted CA of the egress proxy" "$?" "$(install_value "$work/external/stack.yaml" egress.trustedCaPem)"
+[ "$(install_value "$work/external/stack.yaml" config.atenet.egress.upstreamCABundleConfigMap)" = agent-trust-roots/roots.pem ]
+is "the external-gitlab example gives the install the ConfigMap with the roots of the private CA" "$?" "$(install_value "$work/external/stack.yaml" config.atenet.egress)"
+[ "$(install_value "$work/external/stack.yaml" storage.bucket) $(install_value "$work/external/stack.yaml" storage.s3Compatible.endpoint) $(install_value "$work/external/stack.yaml" image.digest)" \
+  = 'agent-snapshots https://s3.example.test sha256:b30132d0a37a197df3a9bb71de348ad7f479b00b00c6e271c5cf02526bd6e757' ] \
+  && grep -q 'snapshotStorageLocation: s3://agent-snapshots/actors$' "$work/external/reviewer.yaml" \
+  && [ "$(grep -c 'snapshotStorageLocation: s3://agent-snapshots/actors$' "$work/external/coder.yaml")" -eq 2 ]
+is "the S3-compatible store of the runtime reaches the install, the actors and the registration, with the pinned install image" "$?"
 # Every host in a public example is a reserved example name, a cluster-internal name or a public code host.
 hosts="$(grep -ohE '(https?)://[A-Za-z0-9.-]+' "$external" | sed 's|^[a-z]*://||' | sort -u)"
 [ -n "$hosts" ] && ! grep -vE '(^|\.)(example\.test|github\.com)$|\.svc(\.cluster\.local)?$' <<<"$hosts" | grep -q .
@@ -289,15 +295,15 @@ is "each agent project names its deployment account for every destination, and t
 python3 - "$incluster" "$work/routed.yaml" <<'PY'
 import sys, yaml
 values = yaml.safe_load(open(sys.argv[1]))
-values["agents"][0]["webhook"]["ingressRoute"] = {"enabled": True, "host": "review.example.test"}
+values["agents"]["pr-agent"]["webhook"]["ingressRoute"] = {"enabled": True, "host": "review.example.test"}
 # The model gateway too, with a route, a key and a CA, so its objects meet the rights of the account.
-agent = values["agents"][0]
+agent = values["agents"]["pr-agent"]
 agent.pop("modelEndpoint", None)
 agent["model"] = "openai/m"
 agent["modelGateway"] = {"enabled": True, "trustedCaPem": "x", "routes": [
     {"name": "m", "provider": "openai", "url": "https://llm.example.test/v1", "apiKeySecret": {"name": "llm-key", "key": "token"}}]}
 # A sign-in Middleware too, so the route of a page load meets the route policy.
-coder = next(a for a in values["agents"] if a["type"] == "opencode")
+coder = values["agents"]["coder"]
 coder["opencode"]["access"]["signInMiddlewares"] = [{"name": "to-sign-in"}]
 yaml.safe_dump(values, open(sys.argv[2], "w"))
 PY
@@ -424,61 +430,148 @@ refuse() { # name, expected error text, the agents block
   local file="$work/refuse.yaml" out
   { sed '/^agents:/,$d' "$incluster"; printf '%s\n' "$3"; } >"$file"
   out="$(ai_agent -f "$file" 2>&1)"
-  [ $? -ne 0 ] && grep -q "$2" <<<"$out"
+  [ $? -ne 0 ] && grep -qE -- "$2" <<<"$out" && ! grep -q 'kind: Application' <<<"$out"
   is "$1" "$?" "$out"
 }
-refuse "an agent with a webhook and no sender fails in the parent" 'allowFrom' 'agents: [{name: a, type: pr-agent, webhook: {port: 8080}}]'
-refuse "an agent with a webhook and an empty sender list fails in the parent" 'allowFrom' 'agents: [{name: a, type: pr-agent, webhook: {port: 8080, allowFrom: []}}]'
-refuse "an agent in the namespace of the control plane" "must not be argocd or the namespace of the control plane" 'agents: [{name: a, type: pr-agent, namespace: ate-system}]'
-refuse "an agent in the namespace of Argo CD" "must not be argocd or the namespace of the control plane" 'agents: [{name: argocd, type: pr-agent}]'
-addresses='modelEndpoint: "http://model.example.test:11434", gitlabUrl: "http://gitlab.example.test"'
-refuse "two agents with one name fail" 'two agents are named' "agents:
-  - {name: same, type: pr-agent, $addresses}
-  - {name: same, type: pr-agent, namespace: other, $addresses}"
-refuse "an unknown agent type fails" 'type' "agents:
-  - {name: odd, type: other-agent, $addresses}"
-refuse "an agent with no type fails" 'type' "agents:
-  - {name: odd, $addresses}"
-refuse "two agents in one namespace fail" 'two agents use the namespace' "agents:
-  - {name: one, type: pr-agent, namespace: shared, $addresses}
-  - {name: two, type: pr-agent, namespace: shared, $addresses}"
-refuse "two actors with one name in one atespace fail" 'two agents use the actor' "agents:
-  - {name: one, type: pr-agent, atespace: shared, $addresses}
-  - {name: two, type: pr-agent, atespace: shared, $addresses}"
-refuse "an agent named like another agent plus a suffix fails" 'would make an Application named' "agents:
-  - {name: rev, type: pr-agent, $addresses}
-  - {name: rev-actor, type: pr-agent, $addresses}"
-refuse "an agent named like another agent plus -model-gateway fails" 'would make an Application named' "agents:
-  - {name: rev, type: pr-agent, $addresses}
-  - {name: rev-model-gateway, type: pr-agent, $addresses}"
-refuse "an agent named substrate fails" 'would make an Application named' "agents:
-  - {name: substrate, type: pr-agent, $addresses}"
-refuse "an agent name that is not a DNS label fails" 'name' "agents:
-  - {name: Bad_Name, type: pr-agent, $addresses}"
+addresses='model: "ollama/example:1b", modelEndpoint: "http://model.example.test:11434", gitlabUrl: "http://gitlab.example.test"'
+refuse "an agent with a webhook and no sender fails in the parent" 'allowFrom' "agents: {a: {type: pr-agent, $addresses, webhook: {port: 8080}}}"
+refuse "an agent with a webhook and an empty sender list fails in the parent" 'allowFrom' "agents: {a: {type: pr-agent, $addresses, webhook: {port: 8080, allowFrom: []}}}"
+refuse "an agent in the namespace of the control plane" 'namespace "ate-system" is reserved' "agents: {a: {type: pr-agent, namespace: ate-system, $addresses}}"
+refuse "an agent in the namespace of Argo CD" 'namespace "argocd" is reserved' "agents: {a: {type: pr-agent, namespace: argocd, $addresses}}"
+refuse "an agent in a namespace of the cluster" 'namespace "kube-system" is reserved' "agents: {a: {type: pr-agent, namespace: kube-system, $addresses}}"
+for key in argocd substrate ate-system kube-a Bad_Name a-name-of-22-characters; do
+  refuse "the instance key '$key' fails" "$key" "agents: {$key: {type: pr-agent, $addresses}}"
+done
+refuse "a list of agents fails: the key is the name, so two agents cannot have one name" "at '/agents': got array" "agents: [{name: a, type: pr-agent, $addresses}]"
+for field in 'name: b' 'atespace: shared' 'actorName: rev' 'hopToken: x' 'helmValues: {}'; do
+  refuse "an instance cannot set the generated or removed field ${field%%:*}" "/agents/a/${field%%:*}'|additional properties .*'${field%%:*}'" "agents: {a: {type: pr-agent, $field, $addresses}}"
+done
+refuse "an unknown agent type fails" "/agents/odd/type" "agents: {odd: {type: other-agent, $addresses}}"
+refuse "an agent with no type fails" "missing property 'type'" "agents: {odd: {$addresses}}"
+refuse "two agents in one namespace fail" 'namespace "shared" is also the namespace of agents.one' "agents:
+  one: {type: pr-agent, namespace: shared, $addresses}
+  two: {type: pr-agent, namespace: shared, $addresses}"
+refuse "an agent in the namespace that another agent has by its key fails" 'is also the namespace of agents.one' "agents:
+  one: {type: pr-agent, $addresses}
+  two: {type: pr-agent, namespace: one, $addresses}"
+refuse "an agent named like another agent plus a suffix fails" 'makes the Application "rev-actor", which agents.rev already makes' "agents:
+  rev: {type: pr-agent, $addresses}
+  rev-actor: {type: pr-agent, $addresses}"
+refuse "an agent named like another agent plus -model-gateway fails" 'makes the Application "rev-model-gateway", which agents.rev already makes' "agents:
+  rev: {type: pr-agent, $addresses}
+  rev-model-gateway: {type: pr-agent, $addresses}"
+refuse "an agent named like an Application of the stack fails" 'which the stack makes' "agents: {substrate-install: {type: pr-agent, $addresses}}"
+access='access: {forwardAuthUrl: "http://oauth2-proxy.auth.svc:4180/oauth2/auth"}'
+opencode='type: opencode, model: openai/mock-plan, modelGateway: {enabled: true}'
+refuse "two opencode agents with one base host fail" 'baseHost "h.example.test" is also the baseHost of agents.a' "agents:
+  a: {$opencode, opencode: {baseHost: h.example.test, users: [{name: ann, email: a@example.test}], $access}}
+  b: {$opencode, opencode: {baseHost: h.example.test, users: [{name: ann, email: a@example.test}], $access}}"
+refuse "a user with the name of the login host fails" 'is the login host auth.h.example.test' "agents:
+  a: {$opencode, opencode: {baseHost: h.example.test, users: [{name: auth, email: a@example.test}], $access}}"
+refuse "two users with one name fail" 'is also the name of users' "agents:
+  a: {$opencode, opencode: {baseHost: h.example.test, users: [{name: ann, email: a@example.test}, {name: ann, group: g}], $access}}"
+refuse "a webhook route on the host of a user fails" 'webhook.ingressRoute.host "ann.h.example.test" is also used by agents.a' "agents:
+  a: {$opencode, opencode: {baseHost: h.example.test, users: [{name: ann, email: a@example.test}], $access}}
+  b: {type: pr-agent, $addresses, webhook: {allowFrom: [{ipBlock: {cidr: 192.0.2.0/24}}], ingressRoute: {enabled: true, host: ann.h.example.test}}}"
+refuse "a worker that is not larger than an actor fails" 'is not larger than the CPU of agents.a' "agents: {a: {type: pr-agent, cpuMillicores: 4000, $addresses}}"
+refuse "an actor with as much memory as a worker fails" 'is not larger than the memory of agents.a' "agents: {a: {type: pr-agent, memoryBytes: 4294967296, $addresses}}"
 
-# ---- the checks of the agent chart ------------------------------------------------------
-base=(--set project=a --set agent.name=a --set agent.atespace=a --set agent.namespace=a --set agent.gitlabUrl=http://gitlab.example.test --set agent.modelEndpoint=http://model.example.test:11434)
-agent_chart() { helm template a "$repo/charts/instance/agent" "${base[@]}" "$@"; }
+# ---- empty stack, order, overlay, removal and image pins ---------------------------------------
+{ sed '/^agents:/,$d' "$incluster"; echo 'agents: {}'; } >"$work/empty.yaml"
+render_chain empty "$work/empty.yaml"
+is "a stack with no agent renders the whole chain" "$?"
+[ "$(app_names "$work/empty/parent.yaml")" = substrate ] && [ "$(grep -c '^kind: AppProject' "$work/empty/parent.yaml")" -eq 1 ]
+is "a stack with no agent has the control plane and the shared project only" "$?"
+python3 - "$incluster" "$work/reversed.yaml" <<'PY'
+import sys, yaml
+values = yaml.safe_load(open(sys.argv[1]))
+values["agents"] = dict(reversed(list(values["agents"].items())))
+yaml.safe_dump(values, open(sys.argv[2], "w"), sort_keys=False)
+PY
+[ "$(ai_agent -f "$work/reversed.yaml")" = "$(ai_agent -f "$incluster")" ]
+is "the order of the agents in a values file changes nothing" "$?"
+cat >"$work/overlay.yaml" <<'YAML'
+agents:
+  second:
+    type: pr-agent
+    model: ollama/example:1b
+    modelEndpoint: http://model.example.test:11434
+    gitlabUrl: http://gitlab.example.test
+  pr-agent:
+    idleSuspend: {idleMinutes: 3}
+YAML
+ai_agent -f "$incluster" >"$work/base-parent.yaml"
+ai_agent -f "$incluster" -f "$work/overlay.yaml" >"$work/overlay-parent.yaml"
+python3 - "$work/base-parent.yaml" "$work/overlay-parent.yaml" <<'PY'
+import sys, yaml
+base, over = ({(d["kind"], d["metadata"]["name"]): d for d in yaml.safe_load_all(open(f)) if d} for f in sys.argv[1:3])
+assert set(over) - set(base) == {("Application", "second"), ("AppProject", "ai-agent-second")}, set(over) - set(base)
+assert base[("Application", "coder")] == over[("Application", "coder")]
+before, after = (d[("Application", "pr-agent")]["spec"]["source"]["helm"]["valuesObject"]["agent"] for d in (base, over))
+assert after["idleSuspend"].pop("idleMinutes") == 3 and before["idleSuspend"].pop("idleMinutes") == 10
+assert before == after, (before, after)
+PY
+is "an overlay adds an agent and changes one field of another, and keeps every other value" "$?"
+pin() { printf 'registry.example.test/%s@sha256:%064d' "$1" "$2"; }
+{ cat "$incluster"; printf 'images:\n  prAgent: %s\n  opencodeAgent: %s\n  sessionGate: %s\n  registration: sha256:%064d\n' "$(pin pr 1)" "$(pin oc 2)" "$(pin gate 3)" 4; } >"$work/pins.yaml"
+render_chain pins "$work/pins.yaml"
+is "a stack with its own image pins renders the whole chain" "$?"
+grep -qF "$(pin pr 1)" "$work/pins/pr-agent.yaml" && grep -qF "$(pin oc 2)" "$work/pins/coder.yaml" && grep -qF "$(pin gate 3)" "$work/pins/coder.yaml" \
+  && [ "$(cat "$work/pins/pr-agent.yaml" "$work/pins/coder.yaml" | grep -cE 'digest: .?sha256:0{63}4')" -eq 4 ]
+is "the image pins reach the actors, the session gate, the registration and idle suspend" "$?"
+out="$(ai_agent -f "$incluster" --set images.prAgent=pragent/pr-agent:latest 2>&1)"
+[ $? -ne 0 ] && grep -q 'prAgent' <<<"$out"
+is "an image without a digest fails" "$?" "$out"
+
+# ---- the checks of one agent ------------------------------------------------------------
+# The parent resolves the instance "a" and checks its fields. The agent chart then renders from that resolved input, so
+# each case runs the same two steps as Argo CD. --set and --set-json go to the parent, --show-only to the agent chart.
+{ sed '/^agents:/,$d' "$incluster"; printf '%s\n' 'agents:' '  a: {type: pr-agent, model: "ollama/qwen3-coder:30b", modelEndpoint: "http://model.example.test:11434", gitlabUrl: "http://gitlab.example.test"}'; } >"$work/one.yaml"
+# The same instance without a model endpoint of its own, for the model gateway.
+sed 's/ modelEndpoint: "[^"]*",//' "$work/one.yaml" >"$work/no-endpoint.yaml"
+agent_chart() { # [--no-endpoint] then pairs of helm arguments
+  local parent=() child=() given="$work/one.yaml"
+  if [ "${1:-}" = --no-endpoint ]; then given="$work/no-endpoint.yaml"; shift; fi
+  while [ $# -gt 0 ]; do
+    if [ "$1" = --show-only ]; then child+=("$1" "$2"); else parent+=("$1" "$2"); fi
+    shift 2
+  done
+  ai_agent -f "$given" ${parent[@]+"${parent[@]}"} >"$work/one-parent.yaml" || return 1
+  app_values "$work/one-parent.yaml" a "$work/one-values.yaml" || return 1
+  helm template a "$repo/charts/instance/agent" -f "$work/one-values.yaml" ${child[@]+"${child[@]}"}
+}
 agent_fails() { # name, expected text, helm arguments
   local name="$1" text="$2" out
   shift 2
   out="$(agent_chart "$@" 2>&1)"
-  [ $? -ne 0 ] && grep -q "$text" <<<"$out" && ! grep -q 'kind: Application' <<<"$out"
+  [ $? -ne 0 ] && grep -qE -- "$text" <<<"$out" && ! grep -q 'kind: Application' <<<"$out"
   is "$name" "$?" "$out"
 }
 out="$(agent_chart --show-only templates/applications/actor.yaml)"
 grep -q 'CONFIG__MODEL: ollama/qwen3-coder:30b' <<<"$out" && grep -q 'OLLAMA__API_BASE: http://model.example.test:11434' <<<"$out" && grep -q 'CONFIG__CUSTOM_MODEL_MAX_TOKENS: "16000"' <<<"$out" \
   && grep -q 'name: pr-agent$' <<<"$out" && grep -q 'atespace: a$' <<<"$out"
-is "the actor has the model, the model address, the context length and the default actor name" "$?" "$out"
-out="$(agent_chart --set agent.actorName=reviewer --show-only templates/applications/actor.yaml)"
-grep -q 'name: reviewer$' <<<"$out" && ! grep -q 'name: pr-agent$' <<<"$out"
-is "agent.actorName sets the name of the actor" "$?" "$out"
-out="$(agent_chart --set agent.model=openai/large --set agent.modelEndpoint=http://Model.example.test:4000/v1 --set agent.modelStreaming=true --show-only templates/applications/actor.yaml)"
+is "the actor has the model, the model address, the context length, the actor name pr-agent and the atespace of the key" "$?" "$out"
+out="$(agent_chart --set agents.a.model=openai/large --set agents.a.modelEndpoint=http://Model.example.test:4000/v1 --set agents.a.modelStreaming=true --show-only templates/applications/actor.yaml)"
 grep -q 'LITELLM__CUSTOM_LLM_PROVIDER: openai$' <<<"$out" && grep -q 'LITELLM__FORCE_STREAMING_CUSTOM_LLM_PROVIDER: openai$' <<<"$out" && grep -A1 'LITELLM__FORCE_STREAMING_API_BASE_SUBSTRINGS' <<<"$out" | grep -qF '["http://model.example.test:4000/v1"]'
-is "agent.modelStreaming sets the provider and the base URL that pr-agent streams for" "$?" "$out"
+is "modelStreaming sets the provider and the base URL that pr-agent streams for" "$?" "$out"
+
+# The resolved inputs that the tests of the agent chart use are what the parent passes today.
+resolved_matches() { # fixture file, agents block
+  { sed '/^agents:/,$d' "$repo/tests/values/ai-agents/pr-agent.yaml"; printf '%s\n' "$2"; } >"$work/resolve.yaml"
+  ai_agent -f "$work/resolve.yaml" >"$work/resolve-parent.yaml" || return 1
+  python3 - "$work/resolve-parent.yaml" "$1" <<'PY'
+import sys, yaml
+given = next(d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] == "Application" and d["spec"]["source"]["path"] == "charts/instance/agent")
+assert given["spec"]["source"]["helm"]["valuesObject"] == yaml.safe_load(open(sys.argv[2]))
+PY
+}
+resolved_matches "$repo/tests/values/agent/minimal.yaml" 'agents: {pr-agent: {type: pr-agent, model: "ollama/qwen3-coder:30b", modelEndpoint: "http://model.example.test:11434", gitlabUrl: "http://gitlab.example.test"}}'
+is "tests/values/agent/minimal.yaml is the resolved input of a pr-agent" "$?"
+resolved_matches "$repo/tests/values/agent/opencode.yaml" 'agents: {coder: {type: opencode, model: openai/mock-plan, modelGateway: {enabled: true}, opencode: {baseHost: agents.example.test, users: [{name: ann, email: ann@example.test, connectors: [git]}], connectors: {git: {urls: ["https://git.example.test"]}}, access: {forwardAuthUrl: "http://oauth2-proxy.auth.svc:4180/oauth2/auth"}}}}'
+is "tests/values/agent/opencode.yaml is the resolved input of an opencode agent" "$?"
 
 # ---- the model gateway --------------------------------------------------------------------------
-gw=(--set agent.modelEndpoint= --set agent.modelGateway.enabled=true --set agent.model=openai/small --set-json 'agent.modelGateway.routes=[{"name":"small","provider":"ollama","url":"http://ollama.example.test:11434"}]')
+gw=(--no-endpoint --set agents.a.modelGateway.enabled=true --set agents.a.model=openai/small --set-json 'agents.a.modelGateway.routes=[{"name":"small","provider":"ollama","url":"http://ollama.example.test:11434"}]')
 out="$(agent_chart "${gw[@]}" --show-only templates/applications/actor.yaml)"
 grep -q 'OPENAI__API_BASE: http://model-gateway.a.svc.cluster.local:4000/v1' <<<"$out" && grep -q 'ate-secret://k8s.io/default/a/model-gateway/key' <<<"$out" \
   && grep -q 'model-gateway.a.svc.cluster.local' <<<"$out"
@@ -489,23 +582,24 @@ grep -q 'path: charts/services/model-gateway' <<<"$out" && grep -q 'timeoutSecon
 is "the gateway Application ends a call 10 seconds before pr-agent gives up, and answers the mock for the type of the agent" "$?" "$out"
 ! agent_chart --show-only templates/applications/model-gateway.yaml >/dev/null 2>&1
 is "without modelGateway.enabled there is no gateway" "$?"
-agent_fails "the gateway and a model endpoint of your own fail" 'leave agent.modelEndpoint and agent.modelApiKeySecret empty' "${gw[@]}" --set agent.modelEndpoint=http://model.example.test:11434
-agent_fails "a model that the gateway does not serve fails" 'serves no model "large"' "${gw[@]}" --set agent.model=openai/large
-agent_fails "a fallback model that the gateway does not serve fails" 'serves no model "other"' "${gw[@]}" --set 'agent.fallbackModels={openai/other}'
-agent_fails "an ollama/ model with the gateway fails" 'start with openai/' "${gw[@]}" --set agent.model=ollama/small
-agent_fails "a gateway timeout as long as the timeout of pr-agent fails" 'below agent.modelTimeoutSeconds' "${gw[@]}" --set agent.modelGateway.timeoutSeconds=300
-agent_fails "a pr-agent timeout of 10 seconds or less leaves the gateway no time and fails" 'at least 1' "${gw[@]}" --set agent.modelTimeoutSeconds=10
-agent_fails "a gateway timeout of 0 fails, and is not read as unset" 'timeoutSeconds' "${gw[@]}" --set agent.modelGateway.timeoutSeconds=0
-out="$(agent_chart "${gw[@]}" --set substrate.namespace=control --set agent.modelGateway.helmValues.key.name=other --show-only templates/applications/model-gateway.yaml)"
-grep -q 'kubernetes.io/metadata.name: control' <<<"$out" && grep -A2 '^        key:' <<<"$out" | grep -q 'name: model-gateway$'
+agent_fails "the gateway and a model endpoint of your own fail" "agents.a.modelEndpoint must be left out" "${gw[@]}" --set agents.a.modelEndpoint=http://model.example.test:11434
+agent_fails "a model that the gateway does not serve fails" 'serves no model "large"' "${gw[@]}" --set agents.a.model=openai/large
+agent_fails "a fallback model that the gateway does not serve fails" 'serves no model "other"' "${gw[@]}" --set 'agents.a.fallbackModels={openai/other}'
+agent_fails "an ollama/ model with the gateway fails" 'start with openai/' "${gw[@]}" --set agents.a.model=ollama/small
+agent_fails "a gateway timeout as long as the timeout of pr-agent fails" "must be below modelTimeoutSeconds" "${gw[@]}" --set agents.a.modelGateway.timeoutSeconds=300
+agent_fails "a pr-agent timeout of 10 seconds or less leaves the gateway no time and fails" "is too short" "${gw[@]}" --set agents.a.modelTimeoutSeconds=10
+agent_fails "a gateway timeout of 0 fails, and is not read as unset" 'timeoutSeconds' "${gw[@]}" --set agents.a.modelGateway.timeoutSeconds=0
+agent_fails "the gateway takes no override of its values" 'helmValues' "${gw[@]}" --set agents.a.modelGateway.helmValues.key.name=other
+out="$(agent_chart "${gw[@]}" --show-only templates/applications/model-gateway.yaml)"
+grep -q 'kubernetes.io/metadata.name: ate-system' <<<"$out" && grep -A2 '^        key:' <<<"$out" | grep -q 'name: model-gateway$'
 is "the gateway lets in the egress gateway of the control plane, and keeps the key name that the agent reads" "$?" "$out"
-out="$(agent_chart --set agent.modelEndpoint= --set agent.modelGateway.enabled=true --set agent.model=openai/mock --show-only templates/applications/model-gateway.yaml)"
+out="$(agent_chart --no-endpoint --set agents.a.modelGateway.enabled=true --set agents.a.model=openai/mock --show-only templates/applications/model-gateway.yaml)"
 grep -q 'routes: \[\]' <<<"$out" && grep -q 'enabled: true' <<<"$out"
 is "a test agent with only the mock renders, with no route" "$?" "$out"
-out="$(agent_chart "${gw[@]}" --set agent.model=openai/mock --show-only templates/applications/actor.yaml)"
+out="$(agent_chart "${gw[@]}" --set agents.a.model=openai/mock --show-only templates/applications/actor.yaml)"
 grep -q 'CONFIG__MODEL: openai/mock' <<<"$out"
 is "the mock model is a model of the gateway" "$?" "$out"
-agent_fails "the mock model fails when the mock is off" 'serves no model "mock"' "${gw[@]}" --set agent.model=openai/mock --set agent.modelGateway.mock.enabled=false
+agent_fails "the mock model fails when the mock is off" 'serves no model "mock"' "${gw[@]}" --set agents.a.model=openai/mock --set agents.a.modelGateway.mock.enabled=false
 out="$(agent_chart "${gw[@]}" --show-only templates/access/deployer-rbac.yaml --show-only templates/access/deployer-policies.yaml)"
 grep -q 'model-gateway' <<<"$out"
 is "the deployment account of the agent may write the network policy of the gateway" "$?" "$out"
@@ -513,13 +607,13 @@ is "the deployment account of the agent may write the network policy of the gate
 gateway() { helm template g "$repo/charts/services/model-gateway" "$@"; }
 out="$(gateway -f "$repo/tests/values/model-gateway/routes.yaml")"
 grep -q 'model: "ollama/small"' <<<"$out" && grep -q 'model: "openai/vendor/large"' <<<"$out" && grep -q 'api_key: "os.environ/ROUTE_KEY_1"' <<<"$out" \
-  && grep -A4 'name: ROUTE_KEY_1' <<<"$out" | grep -q 'name: llm-key' && grep -q 'timeout: 290' <<<"$out" && grep -q 'num_retries: 0' <<<"$out"
+  && grep -A4 'name: ROUTE_KEY_1' <<<"$out" | grep -q 'name: "llm-key"' && grep -q 'timeout: 290' <<<"$out" && grep -q 'num_retries: 0' <<<"$out"
 is "a route names its provider and model, reads its key from the Secret, ends a call after the timeout and retries nothing" "$?" "$out"
 grep -q 'name: ca-bundle' <<<"$out" && grep -q '/etc/ssl/certs/ca-certificates.crt /config/trusted-ca.pem' <<<"$out" && grep -A1 'name: SSL_CERT_FILE' <<<"$out" | grep -q '/ca/ca-bundle.pem'
 is "a private CA joins the public roots in the file that the gateway trusts" "$?" "$out"
 out="$(gateway)"
 grep -q 'mock_response: "review:' <<<"$out" && ! grep -q 'name: ca-bundle' <<<"$out" && ! grep -q 'SSL_CERT_FILE' <<<"$out" \
-  && grep -q 'refreshPolicy: CreatedOnce' <<<"$out" && grep -qF 'key: "sk-{{ .password }}"' <<<"$out"
+  && grep -q 'refreshPolicy: CreatedOnce' <<<"$out" && grep -qF '"key": "sk-{{ .password }}"' <<<"$out"
 is "by default the gateway serves the pr-agent mock, trusts the public roots only and makes its key once" "$?" "$out"
 out="$(gateway --set mock.enabled=false 2>&1)"
 [ $? -ne 0 ] && grep -q 'the gateway has no model' <<<"$out"
@@ -543,24 +637,24 @@ is "a scripted mock with the name of the mock fails" "$?" "$out"
 out="$(gateway --set-json 'scriptedMocks={"s":{"steps":[{"tool":"echo","say":"x"}]}}' 2>&1)"
 [ $? -ne 0 ]
 is "a step that is both a tool call and a text fails" "$?" "$out"
-! grep -q 'LITELLM__' <<<"$(agent_chart --set agent.model=openai/large --show-only templates/applications/actor.yaml)"
+! grep -q 'LITELLM__' <<<"$(agent_chart --set agents.a.model=openai/large --show-only templates/applications/actor.yaml)"
 is "without agent.modelStreaming the actor has no streaming setting" "$?"
-agent_fails "streaming with a model that is not openai/ fails" 'agent.modelStreaming needs a model name' --set agent.modelStreaming=true
-out="$(agent_chart --set agent.globalSettingsRepo=pr-agent-settings --set agent.useGroupSettingsFile=true --show-only templates/applications/actor.yaml)"
+agent_fails "streaming with a model that is not openai/ fails" "agents.a.modelStreaming needs a model" --set agents.a.modelStreaming=true
+out="$(agent_chart --set agents.a.globalSettingsRepo=pr-agent-settings --set agents.a.useGroupSettingsFile=true --show-only templates/applications/actor.yaml)"
 grep -q 'CONFIG__GLOBAL_SETTINGS_REPO: pr-agent-settings$' <<<"$out" && grep -qE 'CONFIG__USE_GROUP_SETTINGS_FILE: .?true.?$' <<<"$out"
 is "agent.globalSettingsRepo and agent.useGroupSettingsFile turn on the shared settings" "$?" "$out"
 ! grep -qE 'CONFIG__(GLOBAL_SETTINGS_REPO|USE_GROUP_SETTINGS_FILE)' <<<"$(agent_chart --show-only templates/applications/actor.yaml)"
 is "by default the actor has no shared settings" "$?"
-agent_fails "subgroup settings without a settings project fail" 'agent.useGroupSettingsFile needs agent.globalSettingsRepo' --set agent.useGroupSettingsFile=true
-agent_fails "a settings project with a path fails" 'globalSettingsRepo' --set agent.globalSettingsRepo=group/pr-agent-settings
+agent_fails "subgroup settings without a settings project fail" "missing property 'globalSettingsRepo'" --set agents.a.useGroupSettingsFile=true
+agent_fails "a settings project with a path fails" 'globalSettingsRepo' --set agents.a.globalSettingsRepo=group/pr-agent-settings
 for name in .. -settings settings. settings.git settings.atom; do
-  agent_fails "the settings project name '$name' fails" 'globalSettingsRepo' --set-string "agent.globalSettingsRepo=$name"
+  agent_fails "the settings project name '$name' fails" 'globalSettingsRepo' --set-string "agents.a.globalSettingsRepo=$name"
 done
-grep -q 'CONFIG__OUTPUT_RUN_DETAILS' <<<"$(agent_chart --show-only templates/applications/actor.yaml)" && ! grep -q 'CONFIG__OUTPUT_RUN_DETAILS' <<<"$(agent_chart --set agent.runDetails=false --show-only templates/applications/actor.yaml)"
+grep -q 'CONFIG__OUTPUT_RUN_DETAILS' <<<"$(agent_chart --show-only templates/applications/actor.yaml)" && ! grep -q 'CONFIG__OUTPUT_RUN_DETAILS' <<<"$(agent_chart --set agents.a.runDetails=false --show-only templates/applications/actor.yaml)"
 is "agent.runDetails false leaves the run details setting out" "$?"
 ! grep -q 'OTEL__IS_ENABLED' <<<"$(agent_chart --show-only templates/applications/actor.yaml)"
 is "metrics are off when no endpoint is set" "$?"
-python3 - "$(agent_chart --set agent.metricsCollector.enabled=true --set 'agent.fallbackModels={ollama/small:8b,ollama/tiny:3b}' --set 'agent.modelContextLengths.ollama/small:8b=64000' --set 'agent.modelContextLengths.ollama/tiny:3b=8000' --show-only templates/applications/actor.yaml)" <<'PY'
+python3 - "$(agent_chart --set agents.a.metricsCollector.enabled=true --set 'agents.a.fallbackModels={ollama/small:8b,ollama/tiny:3b}' --set 'agents.a.modelContextLengths.ollama/small:8b=64000' --set 'agents.a.modelContextLengths.ollama/tiny:3b=8000' --show-only templates/applications/actor.yaml)" <<'PY'
 import sys, yaml
 app = yaml.safe_load(sys.argv[1])
 command = app["spec"]["source"]["helm"]["valuesObject"]["actors"][0]["command"]
@@ -570,35 +664,35 @@ assert longest <= 3900, f"the inline command is {longest} characters, and the li
 assert "#" not in "".join(line.lstrip()[:1] for line in command[2].splitlines()), "a comment line is left in the inline command"
 PY
 is "the inline command of the actor with metrics and model lengths is under the 4096 character limit of Agent Substrate, with no comment lines" "$?"
-out="$(agent_chart --set agent.metricsCollector.enabled=true --show-only templates/applications/actor.yaml)"
+out="$(agent_chart --set agents.a.metricsCollector.enabled=true --show-only templates/applications/actor.yaml)"
 grep -q 'OTEL__OTLP_ENDPOINT: http://pr-agent-metrics.a.svc.cluster.local:4318' <<<"$out" && grep -q 'ate-secret://k8s.io/default/a/pr-agent-metrics/password' <<<"$out" && ! grep -q 'GUNICORN_WORKERS' <<<"$out"
 is "the metrics collector is the OTLP endpoint of the actor, with the generated token sent by the egress proxy" "$?" "$out"
-out="$(agent_chart --set agent.metricsCollector.enabled=true --show-only templates/applications/actor.yaml)"
+out="$(agent_chart --set agents.a.metricsCollector.enabled=true --show-only templates/applications/actor.yaml)"
 grep -q 'OTEL_RESOURCE_ATTRIBUTES: ate.actor=a/pr-agent' <<<"$out" && grep -q 'pr_agent.commands_in_flight' <<<"$out" && grep -q 'keep_base_url=True' <<<"$out" && grep -q 'runpy.run_module("gunicorn"' <<<"$out"
 is "with metrics the actor command has the in-flight patch, and the env names the actor" "$?" "$out"
-out="$(agent_chart --set agent.metricsCollector.enabled=true --set agent.atespace=ate --set agent.actorName=rev --show-only templates/applications/actor.yaml)"
-grep -q 'OTEL_RESOURCE_ATTRIBUTES: ate.actor=ate/rev' <<<"$out"
-is "the actor label follows the atespace and the actor name" "$?" "$out"
+out="$(agent_chart --set agents.a.metricsCollector.enabled=true --set agents.a.namespace=other --show-only templates/applications/actor.yaml)"
+grep -q 'OTEL_RESOURCE_ATTRIBUTES: ate.actor=a/pr-agent' <<<"$out"
+is "the actor label follows the atespace of the key, not the namespace" "$?" "$out"
 out="$(agent_chart --show-only templates/applications/actor.yaml)"
 ! grep -q 'commands_in_flight' <<<"$out" && ! grep -q 'OTEL_RESOURCE_ATTRIBUTES' <<<"$out" && grep -q 'keep_base_url=True' <<<"$out"
 is "without metrics the actor command has no in-flight patch and no resource attribute" "$?" "$out"
 out="$(helm template m "$repo/charts/types/pr-agent/metrics" --show-only templates/configmap.yaml)"
 grep -q 'set(attributes\["ate.actor"\], resource.attributes\["ate.actor"\])' <<<"$out" && grep -q 'set(attributes\["worker"\], resource.attributes\["service.instance.id"\])' <<<"$out" && ! grep -q 'action: delete' <<<"$out" && grep -q 'processors: \[memory_limiter, filter/pr_agent, transform/actor\]' <<<"$out"
 is "the collector copies ate.actor and the worker id to labels, after the pr_agent filter" "$?" "$out"
-out="$(agent_chart --set agent.metricsCollector.enabled=true --set agent.metricsApiKeySecret.name=metrics-token --set agent.metricsApiKeySecret.key=token --show-only templates/types/pr-agent/metrics.yaml)"
+out="$(agent_chart --set agents.a.metricsCollector.enabled=true --set agents.a.metricsApiKeySecret.name=metrics-token --set agents.a.metricsApiKeySecret.key=token --show-only templates/types/pr-agent/metrics.yaml)"
 grep -q 'generateToken: false' <<<"$out" && grep -q 'name: metrics-token' <<<"$out" && grep -q 'key: token' <<<"$out"
 is "a metrics Secret of your own turns the generated token off" "$?" "$out"
 ! grep -q 'name: a-metrics' <<<"$(agent_chart)"
 is "the metrics Application is off by default" "$?"
-out="$(agent_chart --set agent.metricsCollector.enabled=true --set agent.dashboard.enabled=true --set agent.atespace=ate --set agent.actorName=rev --show-only templates/types/pr-agent/metrics.yaml)"
-grep -q 'actor: ate/rev' <<<"$out" && grep -A4 'dashboard:' <<<"$out" | grep -q 'enabled: true'
+out="$(agent_chart --set agents.a.metricsCollector.enabled=true --set agents.a.dashboard.enabled=true --show-only templates/types/pr-agent/metrics.yaml)"
+grep -q 'actor: a/pr-agent' <<<"$out" && grep -A4 'dashboard:' <<<"$out" | grep -q 'enabled: true'
 is "the dashboard value reaches the metrics chart with the actor" "$?" "$out"
-out="$(agent_chart --set agent.metricsCollector.enabled=true --show-only templates/types/pr-agent/metrics.yaml)"
+out="$(agent_chart --set agents.a.metricsCollector.enabled=true --show-only templates/types/pr-agent/metrics.yaml)"
 grep -A4 'dashboard:' <<<"$out" | grep -q 'enabled: false'
 is "the dashboard is off by default" "$?" "$out"
 grep -q 'substrateNamespace: ate-system' <<<"$out"
 is "the dashboard reads the logs of the workers in the namespace of Substrate" "$?" "$out"
-agent_fails "the dashboard without the collector fails" 'agent.dashboard.enabled needs agent.metricsCollector.enabled' --set agent.dashboard.enabled=true
+agent_fails "the dashboard without the collector fails" "agents.a.dashboard.enabled needs agents.a.metricsCollector.enabled" --set agents.a.dashboard.enabled=true
 ! helm template m "$repo/charts/types/pr-agent/metrics" | grep -q 'grafana_dashboard'
 is "the metrics chart makes no dashboard ConfigMap by default" "$?"
 helm template reviewer-metrics "$repo/charts/types/pr-agent/metrics" --set dashboard.enabled=true --set dashboard.name=reviewer --set dashboard.actor=ate/rev --show-only templates/dashboard.yaml \
@@ -628,64 +722,62 @@ assert d["time"]["from"] == "now-24h" and "ai-agent" in d["tags"] and d["graphTo
 assert all("ate_actor=\"ate/rev\"" in e for e in exprs), exprs
 '
 is "the dashboard ConfigMap holds JSON with the uid, the title, 22 panels (18 and 4 section rows), every number on the time range, the actor in every metrics query, and a namespace in every log query" "$?"
-! grep -q 'PR_REVIEWER__ENABLE_LARGE_PR_CHUNKING' <<<"$(agent_chart --set agent.largeReviews=false --show-only templates/applications/actor.yaml)" && grep -q 'PR_REVIEWER__MAX_NUMBER_OF_CALLS: "5"' <<<"$(agent_chart --set agent.maxReviewCalls=5 --show-only templates/applications/actor.yaml)"
+! grep -q 'PR_REVIEWER__ENABLE_LARGE_PR_CHUNKING' <<<"$(agent_chart --set agents.a.largeReviews=false --show-only templates/applications/actor.yaml)" && grep -q 'PR_REVIEWER__MAX_NUMBER_OF_CALLS: "5"' <<<"$(agent_chart --set agents.a.maxReviewCalls=5 --show-only templates/applications/actor.yaml)"
 is "agent.largeReviews and agent.maxReviewCalls set the chunking" "$?"
-grep -q 'CONFIG__AI_TIMEOUT: "300"' <<<"$(agent_chart --set agent.modelTimeoutSeconds=300 --show-only templates/applications/actor.yaml)"
+grep -q 'CONFIG__AI_TIMEOUT: "300"' <<<"$(agent_chart --set agents.a.modelTimeoutSeconds=300 --show-only templates/applications/actor.yaml)"
 is "agent.modelTimeoutSeconds sets the model timeout" "$?"
-out="$(agent_chart --set agent.model=openai/example-model --set agent.modelEndpoint=https://llm.example.test/v1 --set agent.egressTrustBundle=true --set agent.modelApiKeySecret.name=model-key --set agent.modelApiKeySecret.key=api-key --show-only templates/applications/actor.yaml)"
+out="$(agent_chart --set agents.a.model=openai/example-model --set agents.a.modelEndpoint=https://llm.example.test/v1 --set agents.a.egressTrustBundle=true --set agents.a.modelApiKeySecret.name=model-key --set agents.a.modelApiKeySecret.key=api-key --show-only templates/applications/actor.yaml)"
 grep -q 'OPENAI__API_BASE: https://llm.example.test/v1' <<<"$out" && grep -q 'OPENAI__KEY: replaced-by-the-egress-proxy' <<<"$out" && grep -q 'SSL_CERT_FILE' <<<"$out" && grep -q 'egressTrustBundle: true' <<<"$out"
 is "an https model server with a key trusts the egress CA and gets a placeholder key" "$?" "$out"
-out="$(agent_chart --set agent.gitlabExtraUrls=null --show-only templates/applications/actor.yaml 2>&1)"
-grep -q 'kind: Application' <<<"$out"
-is "a null agent.gitlabExtraUrls renders" "$?" "$out"
-agent_fails "an agent with no model endpoint fails" 'agent.modelEndpoint' --set agent.modelEndpoint=
-agent_fails "an agent with no GitLab address fails" 'agent.gitlabUrl is required' --set agent.gitlabUrl=
-agent_fails "an agent with no namespace fails" 'agent.namespace is required' --set agent.namespace=
-agent_fails "an IP address as the model endpoint fails" 'must use a DNS name' --set agent.modelEndpoint=http://192.0.2.10:11434
-agent_fails "an address with another scheme fails" 'must start with http' --set agent.modelEndpoint=ftp://model.example.test
-agent_fails "a model with an unknown provider prefix fails" 'agent.model must start with one of' --set agent.model=other/model
-agent_fails "an https model without the trust bundle fails" 'must trust the egress gateway CA' --set agent.model=openai/example-model --set agent.modelEndpoint=https://llm.example.test
-agent_fails "an https GitLab address without the trust bundle fails" 'must trust the egress gateway CA' --set agent.gitlabUrl=https://git.example.test
-agent_fails "an extra GitLab address without a scheme fails" 'agent.gitlabExtraUrls must start with http' --set 'agent.gitlabExtraUrls={git.example.test}'
-agent_fails "an extra GitLab address that is an IP address fails" 'agent.gitlabExtraUrls must use a DNS name' --set 'agent.gitlabExtraUrls={http://192.0.2.20}'
-agent_fails "an extra GitLab address that repeats the first fails" 'repeats the GitLab host' --set 'agent.gitlabExtraUrls={http://gitlab.example.test}'
-agent_fails "an extra GitLab address on the model host fails" 'same host as agent.modelEndpoint' --set 'agent.gitlabExtraUrls={http://model.example.test}'
-agent_fails "a metrics endpoint on the model host fails" 'agent.metricsEndpoint has the same host' --set agent.metricsEndpoint=http://model.example.test:9090
-agent_fails "a model key Secret with no key fails" 'agent.modelApiKeySecret needs a key' --set agent.modelApiKeySecret.name=model-key
-agent_fails "a model key Secret with no name fails" 'agent.modelApiKeySecret needs a name' --set agent.modelApiKeySecret.key=api-key
-agent_fails "a review call cap that is not a number fails" 'agent.maxReviewCalls' --set agent.maxReviewCalls=abc
-grep -q 'CONFIG__FALLBACK_MODELS: .\["ollama/small:8b","ollama/tiny:3b"\]' <<<"$(agent_chart --set 'agent.fallbackModels={ollama/small:8b,ollama/tiny:3b}' --show-only templates/applications/actor.yaml)" && grep -q 'CONFIG__FALLBACK_MODELS: .\[\]' <<<"$(agent_chart --show-only templates/applications/actor.yaml)"
+agent_fails "a null field fails, and is not read as unset" "gitlabExtraUrls': got null" --set agents.a.gitlabExtraUrls=null
+agent_fails "an agent with no model endpoint fails" "missing property 'modelEndpoint'" --no-endpoint
+agent_fails "an agent with no GitLab address fails" "/agents/a/gitlabUrl" --set agents.a.gitlabUrl=
+agent_fails "an agent with no namespace fails" "/agents/a/namespace" --set agents.a.namespace=
+agent_fails "an IP address as the model endpoint fails" 'must use a DNS name' --set agents.a.modelEndpoint=http://192.0.2.10:11434
+agent_fails "an address with another scheme fails" "/agents/a/modelEndpoint" --set agents.a.modelEndpoint=ftp://model.example.test
+agent_fails "a model with an unknown provider prefix fails" "/agents/a/model'" --set agents.a.model=other/model
+agent_fails "an https model without the trust bundle fails" "agents.a.egressTrustBundle must be true" --set agents.a.model=openai/example-model --set agents.a.modelEndpoint=https://llm.example.test
+agent_fails "an https GitLab address without the trust bundle fails" "agents.a.egressTrustBundle must be true" --set agents.a.gitlabUrl=https://git.example.test
+agent_fails "an extra GitLab address without a scheme fails" "/agents/a/gitlabExtraUrls/0" --set 'agents.a.gitlabExtraUrls={git.example.test}'
+agent_fails "an extra GitLab address that is an IP address fails" "gitlabExtraUrls.0. must use a DNS name" --set 'agents.a.gitlabExtraUrls={http://192.0.2.20}'
+agent_fails "an extra GitLab address that repeats the first fails" "repeats the GitLab host" --set 'agents.a.gitlabExtraUrls={http://gitlab.example.test}'
+agent_fails "an extra GitLab address on the model host fails" "same host as the model server" --set 'agents.a.gitlabExtraUrls={http://model.example.test}'
+agent_fails "a metrics endpoint on the model host fails" "agents.a.metricsEndpoint has the same host" --set agents.a.metricsEndpoint=http://model.example.test:9090
+agent_fails "a model key Secret with no key fails" "missing property 'key'" --set agents.a.modelApiKeySecret.name=model-key
+agent_fails "a model key Secret with no name fails" "missing property 'name'" --set agents.a.modelApiKeySecret.key=api-key
+agent_fails "a review call cap that is not a number fails" "/agents/a/maxReviewCalls" --set agents.a.maxReviewCalls=abc
+grep -q 'CONFIG__FALLBACK_MODELS: .\["ollama/small:8b","ollama/tiny:3b"\]' <<<"$(agent_chart --set 'agents.a.fallbackModels={ollama/small:8b,ollama/tiny:3b}' --show-only templates/applications/actor.yaml)" && grep -q 'CONFIG__FALLBACK_MODELS: .\[\]' <<<"$(agent_chart --show-only templates/applications/actor.yaml)"
 is "agent.fallbackModels sets the fallback list, empty by default" "$?"
-out="$(agent_chart --set 'agent.fallbackModels={ollama/small:8b}' --show-only templates/applications/actor.yaml)"; plain="$(agent_chart --show-only templates/applications/actor.yaml)"
+out="$(agent_chart --set 'agents.a.fallbackModels={ollama/small:8b}' --show-only templates/applications/actor.yaml)"; plain="$(agent_chart --show-only templates/applications/actor.yaml)"
 grep -q 'CONFIG__RETRY_SAME_MODEL_ON_TIMEOUT: "false"' <<<"$out" && grep -q 'CONFIG__NUM_RETRIES: "1"' <<<"$out" && ! grep -q 'RETRY_SAME_MODEL_ON_TIMEOUT' <<<"$plain" && grep -q 'CONFIG__AI_TIMEOUT: "300"' <<<"$plain"
 is "with fallbackModels the actor fails over at once, and the timeout defaults to 300 seconds" "$?"
-out="$(agent_chart --set 'agent.fallbackModels={ollama/small:8b}' --set agent.retrySameModelOnTimeout=true --set agent.modelRetries=3 --show-only templates/applications/actor.yaml)"; plain="$(agent_chart --set agent.modelRetries=0 --show-only templates/applications/actor.yaml)"
+out="$(agent_chart --set 'agents.a.fallbackModels={ollama/small:8b}' --set agents.a.retrySameModelOnTimeout=true --set agents.a.modelRetries=3 --show-only templates/applications/actor.yaml)"; plain="$(agent_chart --set agents.a.modelRetries=0 --show-only templates/applications/actor.yaml)"
 grep -q 'CONFIG__RETRY_SAME_MODEL_ON_TIMEOUT: "true"' <<<"$out" && grep -q 'CONFIG__NUM_RETRIES: "3"' <<<"$out" && grep -q 'CONFIG__NUM_RETRIES: "0"' <<<"$plain"
 is "agent.retrySameModelOnTimeout and agent.modelRetries override the failover defaults" "$?"
-grep -q 'GUNICORN_WORKERS: "4"' <<<"$(agent_chart --set agent.workers=4 --show-only templates/applications/actor.yaml)" && ! grep -q 'GUNICORN_' <<<"$(agent_chart --show-only templates/applications/actor.yaml)"
+grep -q 'GUNICORN_WORKERS: "4"' <<<"$(agent_chart --set agents.a.workers=4 --show-only templates/applications/actor.yaml)" && ! grep -q 'GUNICORN_' <<<"$(agent_chart --show-only templates/applications/actor.yaml)"
 is "agent.workers overrides the worker processes, and none is set by default so pr-agent counts them from the CPUs" "$?"
-grep -q 'GUNICORN_MAX_WORKERS: "8"' <<<"$(agent_chart --set agent.maxWorkers=8 --show-only templates/applications/actor.yaml)"
+grep -q 'GUNICORN_MAX_WORKERS: "8"' <<<"$(agent_chart --set agents.a.maxWorkers=8 --show-only templates/applications/actor.yaml)"
 is "agent.maxWorkers sets the ceiling of the automatic worker count" "$?"
-agent_fails "zero workers fail" 'agent.workers' --set agent.workers=0
-agent_fails "a zero ceiling fails" 'agent.maxWorkers' --set agent.maxWorkers=0
-agent_fails "a model retry count above 10 fails" 'agent.modelRetries' --set agent.modelRetries=11
-out="$(agent_chart --set 'agent.fallbackModels={ollama/small:8b}' --set agent.contextLength=16000 --set 'agent.modelContextLengths.ollama/small:8b=64000' --show-only templates/applications/actor.yaml)"
+agent_fails "zero workers fail" "/agents/a/workers" --set agents.a.workers=0
+agent_fails "a zero ceiling fails" "/agents/a/maxWorkers" --set agents.a.maxWorkers=0
+agent_fails "a model retry count above 10 fails" "/agents/a/modelRetries" --set agents.a.modelRetries=11
+out="$(agent_chart --set 'agents.a.fallbackModels={ollama/small:8b}' --set agents.a.contextLength=16000 --set 'agents.a.modelContextLengths.ollama/small:8b=64000' --show-only templates/applications/actor.yaml)"
 grep -q 'MAX_TOKENS.update({"ollama/small:8b":64000})' <<<"$out" && grep -A1 'CONFIG__MAX_MODEL_TOKENS' <<<"$out" | grep -q '64000' && grep -A1 'CONFIG__CUSTOM_MODEL_MAX_TOKENS' <<<"$out" | grep -q '16000'
 is "modelContextLengths gives a model its own limit and raises the cap to the largest" "$?" "$out"
 ! grep -q 'MAX_TOKENS.update' <<<"$(agent_chart --show-only templates/applications/actor.yaml)"
 is "without modelContextLengths the command does not touch the table of pr-agent" "$?"
-agent_fails "a limit for a model that the agent does not use fails" 'agent.modelContextLengths names' --set 'agent.modelContextLengths.ollama/other=1000'
-grep -q 'CONFIG__CUSTOM_MODEL_MAX_TOKENS' <<<"$(agent_chart --set agent.contextLength=1000000 --show-only templates/applications/actor.yaml)" && grep -A1 'CONFIG__CUSTOM_MODEL_MAX_TOKENS' <<<"$(agent_chart --set-json agent.contextLength=1000000 --show-only templates/applications/actor.yaml)" | grep -q '"1000000"'
+agent_fails "a limit for a model that the agent does not use fails" "agents.a.modelContextLengths names" --set 'agents.a.modelContextLengths.ollama/other=1000'
+grep -q 'CONFIG__CUSTOM_MODEL_MAX_TOKENS' <<<"$(agent_chart --set agents.a.contextLength=1000000 --show-only templates/applications/actor.yaml)" && grep -A1 'CONFIG__CUSTOM_MODEL_MAX_TOKENS' <<<"$(agent_chart --set-json agents.a.contextLength=1000000 --show-only templates/applications/actor.yaml)" | grep -q '"1000000"'
 is "a context length of one million stays a whole number" "$?"
 many="$(python3 -c 'import json; print(json.dumps(["ollama/a-model-with-a-long-name-%02d" % i for i in range(100)]))')"
 lengths="$(python3 -c 'import json; print(json.dumps({"ollama/a-model-with-a-long-name-%02d" % i: 1000 for i in range(100)}))')"
-agent_fails "so many model lengths that the command is too long fail" 'Agent Substrate refuses more than 4096' --set-json "agent.fallbackModels=$many" --set-json "agent.modelContextLengths=$lengths"
-agent_fails "a fallback model with another prefix fails" 'agent.fallbackModels must use the same prefix' --set 'agent.fallbackModels={openai/other}'
-agent_fails "a value that the schema does not know fails, so a typo does not pass silently" 'idleSuspnd' --set agent.idleSuspnd.enabled=true
-agent_fails "a nested value that the schema does not know fails" 'enable' --set agent.idleSuspend.enable=true
-agent_fails "a model timeout that is not a number fails" 'agent.modelTimeoutSeconds' --set agent.modelTimeoutSeconds=abc
-agent_fails "a webhook with no sender fails in the agent chart" 'allowFrom' --set agent.webhook.port=8080
-agent_fails "idle suspend with no Prometheus address fails" 'agent.idleSuspend.prometheusUrl is required' --set agent.idleSuspend.enabled=true
+agent_fails "so many model lengths that the command is too long fail" 'Agent Substrate refuses more than 4096' --set-json "agents.a.fallbackModels=$many" --set-json "agents.a.modelContextLengths=$lengths"
+agent_fails "a fallback model with another prefix fails" "fallbackModels.0. must use the same prefix" --set 'agents.a.fallbackModels={openai/other}'
+agent_fails "a value that the schema does not know fails, so a typo does not pass silently" 'idleSuspnd' --set agents.a.idleSuspnd.enabled=true
+agent_fails "a nested value that the schema does not know fails" 'enable' --set agents.a.idleSuspend.enable=true
+agent_fails "a model timeout that is not a number fails" "/agents/a/modelTimeoutSeconds" --set agents.a.modelTimeoutSeconds=abc
+agent_fails "a webhook with no sender fails in the agent chart" 'allowFrom' --set agents.a.webhook.port=8080
+agent_fails "idle suspend with no Prometheus address fails" "missing property 'prometheusUrl'" --set agents.a.idleSuspend.enabled=true
 
 # ---- the opencode agent of each example ---------------------------------------------------------
 coder="$work/incluster/coder.yaml"
@@ -743,30 +835,51 @@ PY
 )"
 is "each user gets one actor with the egress CA, the base egress and its own connectors, and a route through the gate" "$?" "$out"
 
+# The smallest opencode instance, as a consumer writes it. The cases add to it.
+{ sed '/^agents:/,$d' "$incluster"; cat <<'YAML'
+agents:
+  coder:
+    type: opencode
+    model: openai/mock-plan
+    modelGateway: {enabled: true}
+    opencode:
+      baseHost: agents.example.test
+      users:
+        - {name: ann, email: ann@example.test, connectors: [git]}
+      connectors:
+        git: {urls: ["https://git.example.test"]}
+      access: {forwardAuthUrl: "http://oauth2-proxy.auth.svc:4180/oauth2/auth"}
+YAML
+} >"$work/opencode-one.yaml"
+opencode_chart() { # helm arguments of the parent
+  ai_agent -f "$work/opencode-one.yaml" "$@" >"$work/oc-parent.yaml" || return 1
+  app_values "$work/oc-parent.yaml" coder "$work/oc-values.yaml" || return 1
+  helm template coder "$repo/charts/instance/agent" -f "$work/oc-values.yaml"
+}
 opencode_fails() { # name, expected text, helm arguments
   local name=$1 text=$2 out
   shift 2
-  out="$(helm template coder "$repo/charts/instance/agent" -f "$repo/tests/values/agent/opencode.yaml" "$@" 2>&1)"
-  [ $? -ne 0 ] && grep -q "$text" <<<"$out" && ! grep -q 'kind: Application' <<<"$out"
+  out="$(opencode_chart "$@" 2>&1)"
+  [ $? -ne 0 ] && grep -qE -- "$text" <<<"$out" && ! grep -q 'kind: Application' <<<"$out"
   is "$name" "$?" "$out"
 }
 helm template coder "$repo/charts/instance/agent" -f "$repo/tests/values/agent/opencode.yaml" >/dev/null
 is "the smallest opencode values render" "$?"
-opencode_fails "an opencode agent without the model gateway fails" 'needs agent.modelGateway.enabled' --set agent.modelGateway.enabled=false
-opencode_fails "an opencode agent without users fails" 'agent.opencode.users is empty' --set-json 'agent.opencode.users=[]'
-opencode_fails "an unknown connector fails" 'which is not in agent.opencode.connectors' --set-json 'agent.opencode.users=[{"name":"ann","email":"a@example.test","connectors":["other"]}]'
-opencode_fails "a connector over http fails the schema" "does not match pattern '\^https://'" --set-json 'agent.opencode.connectors.git.urls=["http://git.example.test"]'
-opencode_fails "two connectors on one host fail" 'One host cannot send two credentials' --set-json 'agent.opencode.connectors.wiki={"urls":["https://git.example.test"]}' --set-json 'agent.opencode.users=[{"name":"ann","email":"a@example.test","connectors":["git","wiki"]}]'
+opencode_fails "an opencode agent without the model gateway fails" "/agents/coder/modelGateway/enabled" --set agents.coder.modelGateway.enabled=false
+opencode_fails "an opencode agent without users fails" "/agents/coder/opencode/users" --set-json 'agents.coder.opencode.users=[]'
+opencode_fails "an unknown connector fails" "which is not in agents.coder.opencode.connectors|is not in agents.coder.opencode.connectors" --set-json 'agents.coder.opencode.users=[{"name":"ann","email":"a@example.test","connectors":["other"]}]'
+opencode_fails "a connector over http fails the schema" "does not match pattern '\\^https://" --set-json 'agents.coder.opencode.connectors.git.urls=["http://git.example.test"]'
+opencode_fails "two connectors on one host fail" 'One host cannot send two credentials' --set-json 'agents.coder.opencode.connectors.wiki={"urls":["https://git.example.test"]}' --set-json 'agents.coder.opencode.users=[{"name":"ann","email":"a@example.test","connectors":["git","wiki"]}]'
 # The actors of an opencode agent, from the opencode fixture and extra values, as JSON.
 opencode_actors() { # helm arguments
-  helm template coder "$repo/charts/instance/agent" -f "$repo/tests/values/agent/opencode.yaml" "$@" | python3 -c '
+  opencode_chart "$@" | python3 -c '
 import sys, json, yaml
 for d in yaml.safe_load_all(sys.stdin):
     if d and d["kind"] == "Application" and d["metadata"]["name"] == "coder-actor":
         print(json.dumps(d["spec"]["source"]["helm"]["valuesObject"]["actors"]))'
 }
 git_connectors='{"gitlab":{"git":true,"urls":["https://git.example.test:8443"],"credentials":[{"secretName":"git-{user}","key":"basic"},{"secretName":"api-{user}","key":"token","header":"PRIVATE-TOKEN","prefix":""}]},"api":{"urls":["https://api.example.test"],"credential":{"secretName":"api-{user}","key":"token"}},"plain":{"urls":["https://wiki.example.test"]}}'
-out="$(opencode_actors --set-json "agent.opencode.connectors=$git_connectors" --set-json 'agent.opencode.users=[{"name":"ann","email":"a@example.test","connectors":["gitlab","api"]},{"name":"bob","email":"b@example.test","connectors":["api","plain"]}]' | python3 -c '
+out="$(opencode_actors --set-json "agents.coder.opencode.connectors=$git_connectors" --set-json 'agents.coder.opencode.users=[{"name":"ann","email":"a@example.test","connectors":["gitlab","api"]},{"name":"bob","email":"b@example.test","connectors":["api","plain"]}]' | python3 -c '
 import sys, json
 ann, bob = json.load(sys.stdin)
 problems = []
@@ -787,24 +900,24 @@ if any(k.startswith("GIT_CONFIG") for k in bob["env"]):
 print(chr(10).join(problems))
 sys.exit(1 if problems else 0)')"
 is "a connector with a credentials list renders a two-header rule and the placeholder git config for its own host and port, the single credential keeps Bearer, and other users get no git config" "$?" "$out"
-opencode_fails "the schema refuses credential and credentials together" 'not' --set-json 'agent.opencode.connectors.git.credential={"secretName":"s","key":"k"}' --set-json 'agent.opencode.connectors.git.credentials=[{"secretName":"s","key":"k"}]'
-opencode_fails "a repeated header of a credentials list fails, in any case" 'sends the header' --set-json 'agent.opencode.connectors.git.credentials=[{"secretName":"s","key":"k"},{"secretName":"s","key":"k","header":"authorization"}]'
-opencode_fails "an empty credentials list fails the schema" 'minItems' --set-json 'agent.opencode.connectors.git.credentials=[]'
-opencode_fails "a credentials list of 17 entries fails the schema" 'maxItems' --set-json "agent.opencode.connectors.git.credentials=$(python3 -c 'import json; print(json.dumps([{"secretName": "s", "key": "k", "header": "H%d" % i} for i in range(17)]))')"
-opencode_fails "a git connector with a credential on another header only fails" 'no credential on the Authorization header' --set-json 'agent.opencode.connectors.git.git=true' --set-json 'agent.opencode.connectors.git.credentials=[{"secretName":"s","key":"k","header":"PRIVATE-TOKEN","prefix":""}]'
-out="$(opencode_actors --set-json 'agent.opencode.connectors.git.git=true' --set-json 'agent.opencode.connectors.git.credential={"secretName":"s","key":"k","prefix":"Token "}' | python3 -c '
+opencode_fails "the schema refuses credential and credentials together" 'not' --set-json 'agents.coder.opencode.connectors.git.credential={"secretName":"s","key":"k"}' --set-json 'agents.coder.opencode.connectors.git.credentials=[{"secretName":"s","key":"k"}]'
+opencode_fails "a repeated header of a credentials list fails, in any case" 'sends the header' --set-json 'agents.coder.opencode.connectors.git.credentials=[{"secretName":"s","key":"k"},{"secretName":"s","key":"k","header":"authorization"}]'
+opencode_fails "an empty credentials list fails the schema" 'minItems' --set-json 'agents.coder.opencode.connectors.git.credentials=[]'
+opencode_fails "a credentials list of 17 entries fails the schema" 'maxItems' --set-json "agents.coder.opencode.connectors.git.credentials=$(python3 -c 'import json; print(json.dumps([{"secretName": "s", "key": "k", "header": "H%d" % i} for i in range(17)]))')"
+opencode_fails "a git connector with a credential on another header only fails" "no credential on the Authorization header|needs a credential on the Authorization header" --set-json 'agents.coder.opencode.connectors.git.git=true' --set-json 'agents.coder.opencode.connectors.git.credentials=[{"secretName":"s","key":"k","header":"PRIVATE-TOKEN","prefix":""}]'
+out="$(opencode_actors --set-json 'agents.coder.opencode.connectors.git.git=true' --set-json 'agents.coder.opencode.connectors.git.credential={"secretName":"s","key":"k","prefix":"Token "}' | python3 -c '
 import sys, json
 actor = json.load(sys.stdin)[0]
 rule = next(r for r in actor["egress"] if r["hostnames"] == ["git.example.test"])
 assert rule["credential"]["prefix"] == "Token ", rule
 assert actor["env"]["GIT_CONFIG_KEY_0"] == "http.https://git.example.test/.extraHeader", actor["env"]')"
 is "a prefix that is set wins over the Basic default of a git connector, and a default port gives a URL without a port" "$?" "$out"
-opencode_fails "a git connector with no credential fails" 'no credential on the Authorization header' --set-json 'agent.opencode.connectors.git.git=true'
-opencode_fails "a user with an email and a group fails" 'oneOf' --set-json 'agent.opencode.users=[{"name":"ann","email":"a@example.test","group":"g"}]'
-opencode_fails "a connector name that is not an identifier fails" 'git-lab' --set-json 'agent.opencode.connectors.git-lab={"urls":["https://x.example.test"]}'
+opencode_fails "a git connector with no credential fails" "needs a credential on the Authorization header" --set-json 'agents.coder.opencode.connectors.git.git=true'
+opencode_fails "a user with an email and a group fails" 'oneOf' --set-json 'agents.coder.opencode.users=[{"name":"ann","email":"a@example.test","group":"g"}]'
+opencode_fails "a connector name that is not an identifier fails" 'git-lab' --set-json 'agents.coder.opencode.connectors.git-lab={"urls":["https://x.example.test"]}'
 env_connectors='{"gitlab":{"urls":["https://git.example.test"],"env":{"GITLAB_HOST":"git.example.test","GITLAB_TOKEN":"placeholder"}},"wiki":{"urls":["https://wiki.example.test"],"env":{"WIKI_HOST":"wiki.example.test"}}}'
 env_users='[{"name":"ann","email":"a@example.test","connectors":["gitlab","wiki","gitlab"],"env":{"GIT_AUTHOR_NAME":"Ann Example"}},{"name":"bob","email":"b@example.test","connectors":["wiki"]}]'
-out="$(opencode_actors --set-json "agent.opencode.connectors=$env_connectors" --set-json "agent.opencode.users=$env_users" | python3 -c '
+out="$(opencode_actors --set-json "agents.coder.opencode.connectors=$env_connectors" --set-json "agents.coder.opencode.users=$env_users" | python3 -c '
 import sys, json
 ann, bob = [a["env"] for a in json.load(sys.stdin)]
 names = ["GITLAB_HOST", "GITLAB_TOKEN", "WIKI_HOST", "GIT_AUTHOR_NAME"]
@@ -812,31 +925,25 @@ assert [ann.get(n) for n in names] == ["git.example.test", "placeholder", "wiki.
 assert [bob.get(n) for n in names] == [None, None, "wiki.example.test", None], bob
 assert ann["OPENCODE_PORT"] == "80", ann')"
 is "an actor gets the env of its connectors and of its user, and no other" "$?" "$out"
-opencode_fails "two connectors of a user that set one env name fail" 'connectors.wiki.env sets A, which agent.opencode.connectors.git.env sets too' --set-json 'agent.opencode.connectors.git.env={"A":"1"}' --set-json 'agent.opencode.connectors.wiki={"env":{"A":"1"}}' --set-json 'agent.opencode.users=[{"name":"ann","email":"a@example.test","connectors":["git","wiki"]}]'
-opencode_fails "a user and a connector that set one env name fail" 'users\[ann\].env sets A, which agent.opencode.connectors.git.env sets too' --set-json 'agent.opencode.connectors.git.env={"A":"1"}' --set-json 'agent.opencode.users=[{"name":"ann","email":"a@example.test","connectors":["git"],"env":{"A":"2"}}]'
-opencode_fails "a connector that sets an env name of the chart fails" 'sets OPENCODE_MCP_SERVERS, which the chart sets too' --set-json 'agent.opencode.connectors.git.env={"OPENCODE_MCP_SERVERS":"[]"}'
+opencode_fails "two connectors of a user that set one env name fail" "connectors.wiki.env sets A, which agents.coder.opencode.connectors.git.env sets too" --set-json 'agents.coder.opencode.connectors.git.env={"A":"1"}' --set-json 'agents.coder.opencode.connectors.wiki={"env":{"A":"1"}}' --set-json 'agents.coder.opencode.users=[{"name":"ann","email":"a@example.test","connectors":["git","wiki"]}]'
+opencode_fails "a user and a connector that set one env name fail" "users.0..env sets A, which agents.coder.opencode.connectors.git.env sets too" --set-json 'agents.coder.opencode.connectors.git.env={"A":"1"}' --set-json 'agents.coder.opencode.users=[{"name":"ann","email":"a@example.test","connectors":["git"],"env":{"A":"2"}}]'
+opencode_fails "a connector that sets an env name of the chart fails" 'sets OPENCODE_MCP_SERVERS, which the chart sets too' --set-json 'agents.coder.opencode.connectors.git.env={"OPENCODE_MCP_SERVERS":"[]"}'
 for name in GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_SSL_NO_VERIFY NODE_TLS_REJECT_UNAUTHORIZED CURL_CA_BUNDLE XDG_CONFIG_HOME   OPENCODE_PASSWORD OPENCODE_CONFIG OPENCODE_CONFIG_CONTENT OPENCODE_CONFIG_DIR HTTP_PROXY https_proxy NO_PROXY all_proxy; do
-  opencode_fails "a user without a git connector that sets $name fails" "sets $name, which no actor may set" --set-json "agent.opencode.users=[{\"name\":\"ann\",\"email\":\"a@example.test\",\"env\":{\"$name\":\"0\"}}]"
+  opencode_fails "a user without a git connector that sets $name fails" "users/0/env/$name': false schema" --set-json "agents.coder.opencode.users=[{\"name\":\"ann\",\"email\":\"a@example.test\",\"env\":{\"$name\":\"0\"}}]"
 done
-opencode_fails "a connector that sets a denied env name fails" 'connectors.git.env sets GIT_SSL_NO_VERIFY, which no actor may set' --set-json 'agent.opencode.connectors.git.env={"GIT_SSL_NO_VERIFY":"true"}'
-opencode_fails "an env value that is not a string fails the schema" 'want string' --set-json 'agent.opencode.connectors.git.env={"A":1}'
-opencode_fails "an env name that is not a variable name fails the schema" 'A-B' --set-json 'agent.opencode.users=[{"name":"ann","email":"a@example.test","env":{"A-B":"1"}}]'
-opencode_fails "an opencode agent without a base host fails" 'agent.opencode.baseHost is required' --set agent.opencode.baseHost=
-refuse "two opencode agents with one user host fail" 'two agents route the host' "agents:
-  - {name: a, type: opencode, opencode: {baseHost: h.example.test, users: [{name: ann, email: a@example.test}]}}
-  - {name: b, type: opencode, opencode: {baseHost: h.example.test, users: [{name: ann, email: a@example.test}]}}"
-refuse "two opencode agents with one user in one atespace fail" 'two agents use the actor' "agents:
-  - {name: a, type: opencode, atespace: s, opencode: {baseHost: a.example.test, users: [{name: ann, email: a@example.test}]}}
-  - {name: b, type: opencode, atespace: s, opencode: {baseHost: b.example.test, users: [{name: ann, email: a@example.test}]}}"
-
+opencode_fails "a connector that sets a denied env name fails" "connectors/git/env/GIT_SSL_NO_VERIFY': false schema" --set-json 'agents.coder.opencode.connectors.git.env={"GIT_SSL_NO_VERIFY":"true"}'
+opencode_fails "an env value that is not a string fails the schema" 'want string' --set-json 'agents.coder.opencode.connectors.git.env={"A":1}'
+opencode_fails "an env name that is not a variable name fails the schema" 'A-B' --set-json 'agents.coder.opencode.users=[{"name":"ann","email":"a@example.test","env":{"A-B":"1"}}]'
+opencode_fails "an opencode agent without a base host fails" "/agents/coder/opencode/baseHost" --set agents.coder.opencode.baseHost=
 
 # ---- the webhook and the registration -------------------------------------------------------
-out="$(agent_chart --set agent.webhook.port=8080 --set 'agent.webhook.allowFrom[0].podSelector.matchLabels.app=sender' --set agent.hopToken=custom-hop --set agent.webhook.hopToken=other --show-only templates/types/pr-agent/webhook.yaml)"
-grep -q 'hopToken: custom-hop' <<<"$out" && ! grep -q 'hopToken: other' <<<"$out" && grep -q 'name: a-webhook$' <<<"$out" && grep -q 'name: pr-agent$' <<<"$out"
-is "the shim gets its name, the actor and the hop token of the agent, whatever the webhook values say" "$?" "$out"
+out="$(agent_chart --set agents.a.webhook.port=8080 --set 'agents.a.webhook.allowFrom[0].podSelector.matchLabels.app=sender' --show-only templates/types/pr-agent/webhook.yaml)"
+grep -q 'hopToken: internal-hop-from-the-webhook-shim' <<<"$out" && grep -q 'name: a-webhook$' <<<"$out" && grep -q 'name: pr-agent$' <<<"$out"
+is "the shim gets its name, the actor and the generated hop token" "$?" "$out"
+agent_fails "the webhook takes no hop token of its own" 'hopToken' --set 'agents.a.webhook.allowFrom[0].podSelector.matchLabels.app=sender' --set agents.a.webhook.hopToken=other
 ! grep -q 'name: a-webhook' <<<"$(agent_chart)"
 is "an empty agent.webhook renders no shim" "$?"
-out="$(agent_chart --set agent.webhook.port=8080 --set 'agent.webhook.allowFrom[0].podSelector.matchLabels.app=sender' --set agent.webhook.pipeline.enabled=true --set agent.webhook.pipeline.issuer=https://gitlab.example.test --set agent.webhook.pipeline.jwksUri=https://gitlab.example.test/oauth/discovery/keys --set 'agent.webhook.pipeline.namespacePaths={team}' --show-only templates/types/pr-agent/webhook.yaml)"
+out="$(agent_chart --set agents.a.webhook.port=8080 --set 'agents.a.webhook.allowFrom[0].podSelector.matchLabels.app=sender' --set agents.a.webhook.pipeline.enabled=true --set agents.a.webhook.pipeline.issuer=https://gitlab.example.test --set agents.a.webhook.pipeline.jwksUri=https://gitlab.example.test/oauth/discovery/keys --set 'agents.a.webhook.pipeline.namespacePaths={team}' --show-only templates/types/pr-agent/webhook.yaml)"
 grep -q 'issuer: https://gitlab.example.test' <<<"$out" && grep -q 'jwksUri: https://gitlab.example.test/oauth/discovery/keys' <<<"$out" && grep -q -- '- team' <<<"$out"
 is "the pipeline route values pass through in full, with no defaulting" "$?" "$out"
 ! grep -q 'accessBindings' <<<"$(agent_chart --show-only templates/applications/registration.yaml)"
@@ -844,7 +951,7 @@ is "the registration has no access binding when idle suspend is off" "$?"
 out="$(agent_chart --show-only templates/applications/registration.yaml)"
 ! grep -q 'unregister' <<<"$out"
 is "the registration has no unregister value by default, so an older registration chart still renders" "$?"
-out="$(agent_chart --set agent.registration.unregister=true --show-only templates/applications/registration.yaml)"
+out="$(agent_chart --set agents.a.registration.unregister=true --show-only templates/applications/registration.yaml)"
 grep -A1 'unregister:' <<<"$out" | grep -q 'enabled: true'
 is "agent.registration.unregister turns on unregister.enabled in the registration chart" "$?" "$out"
 
@@ -856,12 +963,10 @@ is "the shim chart names its service account from the name value, not from the a
 echo
 python3 - "$repo" <<'PY'
 import json, sys
-root = sys.argv[1]
-chart = json.load(open(f"{root}/charts/instance/agent/values.schema.json"))["properties"]["agent"]
-parent = json.load(open(f"{root}/charts/stack/ai-agents/values.schema.json"))["definitions"]["agent"]
-sys.exit(0 if chart == parent else 1)
+agent = json.load(open(f"{sys.argv[1]}/charts/instance/agent/values.schema.json"))["properties"]["agent"]
+sys.exit(0 if set(agent) == {"type", "required"} and agent["required"] == ["name", "type"] else 1)
 PY
-is "the agent schema of the parent chart is the same as the schema of the agent chart" "$?"
+is "the agent chart checks the envelope only: the parent schema is the one definition of an instance" "$?"
 
 # A Python check: its message, if any, is the detail of the failure.
 py_check() { out="$(python3 - "$@" 2>&1)"; }

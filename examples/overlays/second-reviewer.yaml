@@ -1,0 +1,11 @@
+# Use this on top of examples/mixed.yaml. It adds one reviewer and changes one field of another. It does not
+# restate the other instances, and they do not change. It does not render on its own.
+agents:
+  reviewer:
+    memoryBytes: 6442450944
+  reviewer-infra:
+    type: pr-agent
+    model: openai/mock
+    modelGateway:
+      enabled: true
+    gitlabUrl: http://gitlab.example.test

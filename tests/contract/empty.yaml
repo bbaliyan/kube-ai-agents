@@ -1,0 +1,12 @@
+sources:
+  agents:
+    repoURL: https://github.com/bbaliyan/kube-ai-agents
+    revision: "a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5"
+  substrate:
+    repoURL: https://github.com/bbaliyan/kube-agent-substrate
+    revision: "f6e5d4c3b2f6e5d4c3b2f6e5d4c3b2f6e5d4c3b2"
+    installImageDigest: sha256:3333333333333333333333333333333333333333333333333333333333333333
+runtime:
+  storage:
+    endpoint: http://s3.example.test:9000
+agents: {}

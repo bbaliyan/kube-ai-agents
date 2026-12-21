@@ -1,12 +1,13 @@
-{{- range include "ai-agent.agents" . | fromJsonArray }}
+{{- $stack := include "ai-agent.stack" . | fromJson }}
+{{- range $stack.agents }}
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: {{ .name }}
+  name: {{ .name | quote }}
   namespace: argocd
   finalizers:
-    # Removing an agent from the list deletes its Applications and what they made.
+    # Removing an instance from the map deletes its Applications and what they made.
     - resources-finalizer.argocd.argoproj.io
   annotations:
     # After the control plane.
@@ -14,19 +15,23 @@ metadata:
 spec:
   project: ai-agents-stack
   source:
-    repoURL: {{ $.Values.self.repoURL | quote }}
-    targetRevision: {{ $.Values.self.revision | quote }}
+    repoURL: {{ $.Values.sources.agents.repoURL | quote }}
+    targetRevision: {{ $.Values.sources.agents.revision | quote }}
     path: charts/instance/agent
     helm:
-      releaseName: {{ .name }}
+      releaseName: {{ .name | quote }}
       valuesObject:
-        self:
-          {{- toYaml $.Values.self | nindent 10 }}
-        substrate:
-          {{- toYaml (pick $.Values.substrate "repoURL" "revision" "namespace" "bucket" "nodeSelector") | nindent 10 }}
-        project: ai-agent-{{ .name }}
-        agent:
-          {{- toYaml . | nindent 10 }}
+        {{- toYaml (dict
+          "self" (pick $.Values.sources.agents "repoURL" "revision")
+          "substrate" (dict
+            "repoURL" $.Values.sources.substrate.repoURL
+            "revision" $.Values.sources.substrate.revision
+            "namespace" $stack.runtime.namespace
+            "bucket" $stack.runtime.storage.bucket
+            "nodeSelector" $stack.runtime.nodeSelector)
+          "images" $stack.images
+          "project" (printf "ai-agent-%s" .name)
+          "agent" .) | nindent 8 }}
   destination:
     server: https://kubernetes.default.svc
     namespace: argocd

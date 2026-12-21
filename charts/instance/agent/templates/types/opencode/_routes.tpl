@@ -4,7 +4,7 @@ the entry points, and for each match of a route the Middlewares in order (userRo
 user (auths) and the target actor of each user (targets).
 */ -}}
 {{- define "agent.opencodeRoutes" -}}
-{{- $namespace := required "agent.namespace is required" .Values.agent.namespace -}}
+{{- $namespace := .Values.agent.namespace -}}
 {{- /*
 A user route goes through the Middlewares of the consumer, then the ForwardAuth and the target of that user and no
 other, as <namespace>/<name>. The route of a page load also has the sign-in Middlewares of the consumer. The ForwardAuth names that user, and the target names the actor of that user.
