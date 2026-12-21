@@ -389,11 +389,15 @@
         "namespace": {"type": "string", "enum": ["ate-system"], "description": "Upstream installs only there."},
         "storage": {
           "type": "object",
-          "required": ["endpoint"],
           "properties": {
+            "profile": {"enum": ["aws", "s3-compatible"]},
+            "region": {"$ref": "#/$defs/text"},
             "endpoint": {"$ref": "#/$defs/httpUrl"},
             "bucket": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]*[a-z0-9]$", "minLength": 3, "maxLength": 63}
           },
+          "if": {"required": ["profile"], "properties": {"profile": {"const": "aws"}}},
+          "then": {"required": ["region", "bucket"], "properties": {"endpoint": false}},
+          "else": {"required": ["endpoint"]},
           "unevaluatedProperties": false
         },
         "nodeSelector": {"$ref": "#/$defs/stringMap"},

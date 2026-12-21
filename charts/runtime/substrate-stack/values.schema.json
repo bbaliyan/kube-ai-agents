@@ -41,13 +41,70 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "profile": {
+              "enum": [
+                "aws",
+                "s3-compatible"
+              ]
+            },
+            "region": {
+              "type": "string",
+              "minLength": 1
+            },
             "endpoint": {
               "type": "string"
             },
             "bucket": {
               "type": "string"
             }
-          }
+          },
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "profile"
+                ],
+                "properties": {
+                  "profile": {
+                    "const": "aws"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "region",
+                  "bucket"
+                ],
+                "properties": {
+                  "endpoint": {
+                    "maxLength": 0
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "profile"
+                ],
+                "properties": {
+                  "profile": {
+                    "const": "s3-compatible"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "endpoint"
+                ],
+                "properties": {
+                  "endpoint": {
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          ]
         },
         "nodeSelector": {
           "type": "object",

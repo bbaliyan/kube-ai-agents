@@ -36,16 +36,21 @@ spec:
           "ateapi" (dict "authz" (dict "bootstrapOwners" (join "," $owners)))
           "atenet" (dict "egress" $egress) -}}
         {{- if $shims }}{{ $_ := set $config "ingressAllowedSPIFFEIDs" (join "," $shims) }}{{ end -}}
+        {{- /* aws uses the IAM role of the node: no endpoint and no keys. */ -}}
+        {{- $profile := $runtime.storage.profile | default "s3-compatible" -}}
+        {{- $storage := dict
+          "profile" $profile
+          "bucket" $runtime.storage.bucket
+          "region" ($runtime.storage.region | default "us-east-1") -}}
+        {{- if eq $profile "s3-compatible" }}
+        {{- $_ := set $storage "s3Compatible" (dict
+          "endpoint" $runtime.storage.endpoint
+          "pathStyle" true
+          "credentials" (dict "secretName" "snapshot-store-keys")) }}
+        {{- end }}
         {{- $install := dict
           "image" (dict "digest" .Values.substrate.installImageDigest)
-          "storage" (dict
-            "profile" "s3-compatible"
-            "bucket" $runtime.storage.bucket
-            "region" "us-east-1"
-            "s3Compatible" (dict
-              "endpoint" $runtime.storage.endpoint
-              "pathStyle" true
-              "credentials" (dict "secretName" "snapshot-store-keys")))
+          "storage" $storage
           "selinux" (dict "enabled" true "type" "container_engine_t" "level" $runtime.selinuxLevel)
           "config" $config
           "podMonitoringCrdStub" $runtime.monitoring.crdStub
