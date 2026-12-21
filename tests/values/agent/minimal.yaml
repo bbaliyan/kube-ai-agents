@@ -52,7 +52,7 @@ images:
 project: ai-agent-pr-agent
 self:
   repoURL: https://github.com/bbaliyan/kube-ai-agents
-  revision: 4a1706755dbb9aab05c9c810fe90e5c5543fc4da
+  revision: 57bff6351cdb5236df976982daf832f2df102561
 substrate:
   bucket: substrate-snapshots
   namespace: ate-system

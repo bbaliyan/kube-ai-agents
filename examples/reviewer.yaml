@@ -5,7 +5,7 @@
 sources:
   agents:
     repoURL: https://github.com/bbaliyan/kube-ai-agents
-    revision: "4a1706755dbb9aab05c9c810fe90e5c5543fc4da"
+    revision: "57bff6351cdb5236df976982daf832f2df102561"
   substrate:
     repoURL: https://github.com/bbaliyan/kube-agent-substrate
     revision: "0377f70be510e2e5c0600410d4f40d1421e441ec"
