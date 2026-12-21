@@ -113,7 +113,7 @@ Argo CD orders the waves only if it assesses the health of a child Application. 
 
 ## Snapshot store
 
-The control plane keeps actor snapshots in one bucket. You make the bucket.
+Create one bucket for the stack. The actor and registration charts both use `s3://<bucket>/actors`. The snapshot location contributes to the template name.
 
 For an S3-compatible store:
 
@@ -666,7 +666,7 @@ make test-commit
 
 - `make charts` finds every `Chart.yaml` under `charts/`, lints each chart and validates what it renders, with the test values in `tests/values/<directory of the chart>/`. A new chart needs no entry in the Makefile.
 - `make test-charts` runs the helm-unittest tests of every chart that has a `tests/*_test.yaml`, among them those of `substrate-idle-suspend`.
-- `make test-scripts` runs the unit tests of the patch (`tests/test_actor_patch.py`) and of the scripted mock (`tests/test_scripted_mock.py`), the idle suspend script against stubs of `kubectl-ate` and `curl` (`charts/services/idle-suspend/tests/idle_suspend_test.sh`, which needs bash and jq) and `tests/render.sh`. It renders the parent, the stack and each agent for both examples and for the stacks in `tests/values/ai-agents/` (pr-agent, OpenCode and both), and it checks the failures, the ownership of each agent and that every chart is reached by an Application. `tests/test_keyed_schema.py`, `tests/test_contract.py` and `tests/test_storage.py` check the values schema, the contract cases in `tests/contract/` and the storage profiles.
+- `make test-scripts` runs the unit tests of the patch (`tests/test_actor_patch.py`) and of the scripted mock (`tests/test_scripted_mock.py`), the idle suspend script against stubs of `kubectl-ate` and `curl` (`charts/services/idle-suspend/tests/idle_suspend_test.sh`, which needs bash and jq) and `tests/render.sh`. It renders the parent, the stack and each agent for the two GitLab examples and for the stacks in `tests/values/ai-agents/` (pr-agent, OpenCode and both), and it checks the failures, the ownership of each agent and that every chart is reached by an Application. `tests/test_keyed_schema.py`, `tests/test_contract.py` and `tests/test_storage.py` check the values schema, the contract cases in `tests/contract/` and the storage profiles.
 
 The charts are not applied to a cluster by these checks. To test an agent on a cluster without a model server, use the mock model: see [Test an agent without a model](#test-an-agent-without-a-model).
 

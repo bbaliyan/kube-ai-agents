@@ -31,10 +31,10 @@ All fields are required.
 | `storage.region` | `us-east-1` | Required for `aws`. |
 | `nodeSelector` | `{}` | The nodes of the workers, the session gate, the mock MCP server and the registration and idle suspend Jobs. |
 | `selinuxLevel` | `s0:c100,c200` | The SELinux level. It is the same on every node. |
-| `snapshotDetachDelay` | upstream | A duration such as `120h`. |
+| `snapshotDetachDelay` | upstream | Use whole minutes or hours with up to five digits, such as `120h`. The minimum is `5m`. |
 | `telemetry.enabled` | upstream | OpenTelemetry of the control plane. |
 | `trust.originRoots.configMap` | none | `name` and `key` of a ConfigMap in `runtime.namespace`. The egress gateway trusts only the roots in it, so it must hold the public roots too. |
-| `workers.replicas`, `workers.cpu`, `workers.memory` | `2`, `"2"`, `4Gi` | The worker pool. A worker must be larger than every actor. |
+| `workers.replicas`, `workers.cpu`, `workers.memory` | `2`, `"2"`, `4Gi` | Give memory as a positive quantity string such as `8Gi` or `"8589934592"`. A worker must exceed every actor in both CPU and memory. |
 | `monitoring.crdStub` | `true` | Make the CRD `PodMonitoring`, for a cluster without the GKE operator. |
 | `monitoring.podMonitorLabels` | `{release: prometheus}` | The labels that Prometheus selects PodMonitors by. |
 

@@ -7,6 +7,7 @@ This release breaks the values of the chart `ai-agents`. There is no upgrade pat
 - `agents` is a map, not a list. The key replaces `name`, `atespace` and `actorName`.
 - `sources`, `runtime` and `images` replace `self`, `substrate` and the image fields of an agent.
 - `runtime.trust.originRoots.configMap` replaces the inline CA PEM of the install.
+- Both actor and registration inputs now use `s3://<bucket>/actors` in place of `objectstore://<bucket>`. Existing snapshots are not migrated.
 - `runtime.storage.profile: aws` uses the IAM role of the node. It needs no Secret.
 - `idleSuspend.busySignal` replaces `idleSuspend.helmValues.busy.enabled`.
 - Every `helmValues` field, `actorHelmValues` and `opencode.serverPassword` are gone.
