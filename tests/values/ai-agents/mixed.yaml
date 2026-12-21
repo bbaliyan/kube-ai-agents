@@ -1,50 +1,59 @@
 # A pr-agent and an OpenCode agent in one stack: the case where two types share the control plane.
-substrate:
-  s3Endpoint: http://s3.example.test:9000
+sources:
+  agents:
+    repoURL: https://github.com/bbaliyan/kube-ai-agents
+    revision: "4a1706755dbb9aab05c9c810fe90e5c5543fc4da"
+  substrate:
+    repoURL: https://github.com/bbaliyan/kube-agent-substrate
+    revision: "849c209804075b8f5c108b2d161514a4e12b747a"
+    installImageDigest: sha256:6fda64191c633619c16ce8436ed7601b65115abd4b62fc37b64d3b7452414a58
+runtime:
+  storage:
+    endpoint: http://s3.example.test:9000
+
 agents:
-- name: reviewer
-  type: pr-agent
-  atespace: reviews
-  namespace: reviewer
-  model: ollama/example-model:30b
-  modelEndpoint: http://model.example.test:11434
-  gitlabUrl: http://gitlab.example.test
-  webhook:
-    port: 8080
-    allowFrom:
-    - namespaceSelector:
-        matchLabels:
-          kubernetes.io/metadata.name: gitlab
-      podSelector:
-        matchLabels:
-          app: sidekiq
-    ingressRoute:
+  reviewer:
+    type: pr-agent
+    namespace: reviewer
+    model: ollama/example-model:30b
+    modelEndpoint: http://model.example.test:11434
+    gitlabUrl: http://gitlab.example.test
+    webhook:
+      port: 8080
+      allowFrom:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: gitlab
+        podSelector:
+          matchLabels:
+            app: sidekiq
+      ingressRoute:
+        enabled: true
+        host: hooks.example.test
+    metricsCollector:
       enabled: true
-      host: hooks.example.test
-  metricsCollector:
-    enabled: true
-  dashboard:
-    enabled: true
-  idleSuspend:
-    enabled: true
-    prometheusUrl: http://prometheus.example.test:9090
-- name: coder
-  type: opencode
-  model: openai/mock-plan
-  modelGateway:
-    enabled: true
-  idleSuspend:
-    enabled: true
-  opencode:
-    baseHost: agents.example.test
-    mockMcp:
+    dashboard:
       enabled: true
-    users:
-    - name: ann
-      email: ann@example.test
-    - name: oncall
-      group: oncall
-    access:
-      forwardAuthUrl: http://oauth2-proxy.auth.svc:4180/oauth2/auth
-      signInMiddlewares:
-      - name: oauth2-sign-in
+    idleSuspend:
+      enabled: true
+      prometheusUrl: http://prometheus.example.test:9090
+  coder:
+    type: opencode
+    model: openai/mock-plan
+    modelGateway:
+      enabled: true
+    idleSuspend:
+      enabled: true
+    opencode:
+      baseHost: agents.example.test
+      mockMcp:
+        enabled: true
+      users:
+      - name: ann
+        email: ann@example.test
+      - name: oncall
+        group: oncall
+      access:
+        forwardAuthUrl: http://oauth2-proxy.auth.svc:4180/oauth2/auth
+        signInMiddlewares:
+        - name: oauth2-sign-in

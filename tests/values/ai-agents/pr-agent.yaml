@@ -1,11 +1,19 @@
 # One pr-agent: a webhook shim with a route, metrics, a dashboard and idle suspend.
-substrate:
-  s3Endpoint: http://s3.example.test:9000
+sources:
+  agents:
+    repoURL: https://github.com/bbaliyan/kube-ai-agents
+    revision: "4a1706755dbb9aab05c9c810fe90e5c5543fc4da"
+  substrate:
+    repoURL: https://github.com/bbaliyan/kube-agent-substrate
+    revision: "849c209804075b8f5c108b2d161514a4e12b747a"
+    installImageDigest: sha256:6fda64191c633619c16ce8436ed7601b65115abd4b62fc37b64d3b7452414a58
+runtime:
+  storage:
+    endpoint: http://s3.example.test:9000
 
 agents:
-  - name: reviewer
+  reviewer:
     type: pr-agent
-    atespace: reviews
     namespace: reviewer
     model: ollama/example-model:30b
     modelEndpoint: http://model.example.test:11434
