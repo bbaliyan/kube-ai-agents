@@ -264,8 +264,8 @@ done
 is "the external-gitlab example gives the install the ConfigMap with the roots of the private CA" "$?" "$(install_value "$work/external/stack.yaml" config.atenet.egress)"
 [ "$(install_value "$work/external/stack.yaml" storage.bucket) $(install_value "$work/external/stack.yaml" storage.s3Compatible.endpoint) $(install_value "$work/external/stack.yaml" image.digest)" \
   = 'agent-snapshots https://s3.example.test sha256:6fda64191c633619c16ce8436ed7601b65115abd4b62fc37b64d3b7452414a58' ] \
-  && grep -q 'snapshotStorageLocation: objectstore://agent-snapshots$' "$work/external/reviewer.yaml" \
-  && [ "$(grep -c 'snapshotStorageLocation: objectstore://agent-snapshots$' "$work/external/coder.yaml")" -eq 2 ]
+  && grep -q 'snapshotStorageLocation: s3://agent-snapshots/actors$' "$work/external/reviewer.yaml" \
+  && [ "$(grep -c 'snapshotStorageLocation: s3://agent-snapshots/actors$' "$work/external/coder.yaml")" -eq 2 ]
 is "the S3-compatible store of the runtime reaches the install, the actors and the registration, with the pinned install image" "$?"
 # Every host in a public example is a reserved example name, a cluster-internal name or a public code host.
 hosts="$(grep -ohE '(https?)://[A-Za-z0-9.-]+' "$external" | sed 's|^[a-z]*://||' | sort -u)"

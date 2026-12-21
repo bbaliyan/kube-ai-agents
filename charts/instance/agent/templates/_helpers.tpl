@@ -74,3 +74,9 @@ spec:
 server: https://kubernetes.default.svc
 namespace: {{ .namespace }}
 {{- end }}
+
+{{- /* The template name includes the snapshot location. Registration must hash exactly the same inputs. */ -}}
+{{- define "agent.actorValues" -}}
+{{- dict "snapshotStorageLocation" (printf "s3://%s/actors" .Values.substrate.bucket)
+         "actors" (include "agent.actors" . | fromJsonArray) | toJson -}}
+{{- end -}}

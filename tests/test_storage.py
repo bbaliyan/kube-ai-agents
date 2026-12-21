@@ -14,15 +14,6 @@ def values_of(rendered, application):
     return contract.documents(rendered)[("Application", application)]["spec"]["source"]["helm"]["valuesObject"]
 
 
-def found(node, key):
-    if isinstance(node, dict):
-        yield from ([node[key]] if key in node else [])
-        node = list(node.values())
-    if isinstance(node, list):
-        for item in node:
-            yield from found(item, key)
-
-
 class Storage(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -41,9 +32,14 @@ class Storage(unittest.TestCase):
 
     def assert_snapshots(self, result, bucket):
         documents = [d for child in result.children.values() for d in yaml.safe_load_all(child) if d]
-        locations = list(found(documents, "snapshotStorageLocation"))
-        # The actor and the registration.
-        self.assertEqual(locations, [f"objectstore://{bucket}"] * 2)
+        inputs = {doc["spec"]["source"]["path"]: doc["spec"]["source"]["helm"]["valuesObject"]
+                  for doc in documents if doc["kind"] == "Application" and
+                  doc["spec"]["source"]["path"] in ("charts/substrate-actor", "charts/substrate-registration")}
+        actor = inputs["charts/substrate-actor"]
+        registration = inputs["charts/substrate-registration"]
+        self.assertEqual(actor["snapshotStorageLocation"], f"s3://{bucket}/actors")
+        for key in ("actors", "snapshotStorageLocation"):
+            self.assertEqual(actor[key], registration[key])
 
     def test_s3_compatible(self):
         for given, region in [({}, "us-east-1"),

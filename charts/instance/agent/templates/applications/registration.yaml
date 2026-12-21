@@ -12,13 +12,11 @@ kind: Application
     helm:
       releaseName: {{ $a.name }}-registration
       valuesObject:
-        {{- $registration := dict
-          "snapshotStorageLocation" (printf "objectstore://%s" .Values.substrate.bucket)
-          "actors" (include "agent.actors" . | fromJsonArray)
+        {{- $registration := merge (include "agent.actorValues" . | fromJson) (dict
           "substrate" (dict "namespace" .Values.substrate.namespace)
           "serviceAccount" (dict "name" (printf "%s-registration" $a.name))
           "image" (dict "digest" .Values.images.registration)
-          "nodeSelector" .Values.substrate.nodeSelector -}}
+          "nodeSelector" .Values.substrate.nodeSelector) -}}
         {{- $bindings := list -}}
         {{- if $a.idleSuspend.enabled -}}
         {{- /* The idle suspend CronJob runs as <name>-idle-suspend, the service account that its Application sets. */ -}}
