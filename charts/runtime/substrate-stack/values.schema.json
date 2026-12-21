@@ -115,9 +115,7 @@
         "selinuxLevel": {
           "type": "string"
         },
-        "snapshotDetachDelay": {
-          "type": "string"
-        },
+        "snapshotDetachDelay": {"type": "string", "pattern": "^(([5-9]|[1-9][0-9]{1,4})m|[1-9][0-9]{0,4}h)$", "description": "Whole minutes or hours, at least 5m."},
         "telemetry": {
           "type": "object",
           "additionalProperties": false,
@@ -162,18 +160,8 @@
               "type": "integer",
               "minimum": 1
             },
-            "cpu": {
-              "type": [
-                "string",
-                "number"
-              ]
-            },
-            "memory": {
-              "type": [
-                "string",
-                "integer"
-              ]
-            }
+            "cpu": {"type": ["string", "number"], "pattern": "^([1-9][0-9]*m|[0-9]+(\\.[0-9]+)?)$", "not": {"type": "string", "pattern": "^0+(\\.0+)?$"}, "exclusiveMinimum": 0},
+            "memory": {"type": "string", "pattern": "^[1-9][0-9]*(Ki|Mi|Gi|Ti|k|M|G|T)?$"}
           }
         },
         "monitoring": {

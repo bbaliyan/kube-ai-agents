@@ -122,12 +122,8 @@ opencode:
 
 {{- /* A memory quantity in bytes. */ -}}
 {{- define "ai-agent.bytes" -}}
-{{- if not (kindIs "string" .) }}{{ int64 . -}}
-{{- else -}}
-{{- if not (regexMatch `^[0-9]+(\.[0-9]+)?(Ki|Mi|Gi|Ti|k|M|G|T)?$` .) }}{{ fail (printf "runtime.workers.memory %q is not a memory quantity" .) }}{{ end -}}
 {{- $units := dict "" 1 "k" 1000 "M" 1000000 "G" 1000000000 "T" 1000000000000 "Ki" 1024 "Mi" 1048576 "Gi" 1073741824 "Ti" 1099511627776 -}}
-{{- mulf (regexFind `^[0-9.]+` . | float64) (get $units (regexFind `[A-Za-z]*$` .)) | int64 -}}
-{{- end -}}
+{{- mul (regexFind `^[0-9]+` . | int64) (get $units (regexFind `[A-Za-z]*$` .)) -}}
 {{- end -}}
 
 {{- /*

@@ -17,7 +17,7 @@ spec:
           port: {{ $.Values.port }}
   {{- if .tlsSecretName }}
   tls:
-    secretName: {{ .tlsSecretName }}
+    secretName: {{ .tlsSecretName | quote }}
   {{- else }}
   tls: {}
   {{- end }}

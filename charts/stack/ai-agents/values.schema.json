@@ -402,7 +402,7 @@
         },
         "nodeSelector": {"$ref": "#/$defs/stringMap"},
         "selinuxLevel": {"$ref": "#/$defs/text"},
-        "snapshotDetachDelay": {"type": "string", "pattern": "^([0-9]+(ms|s|m|h))+$"},
+        "snapshotDetachDelay": {"type": "string", "pattern": "^(([5-9]|[1-9][0-9]{1,4})m|[1-9][0-9]{0,4}h)$", "description": "Whole minutes or hours, at least 5m."},
         "telemetry": {"type": "object", "properties": {"enabled": {"type": "boolean"}}, "unevaluatedProperties": false},
         "trust": {
           "type": "object",
@@ -420,8 +420,8 @@
           "type": "object",
           "properties": {
             "replicas": {"type": "integer", "minimum": 1},
-            "cpu": {"type": ["string", "integer", "number"], "pattern": "^[0-9]+([.][0-9]+)?m?$", "exclusiveMinimum": 0},
-            "memory": {"type": ["string", "integer"], "pattern": "^[0-9]+(Ki|Mi|Gi)?$", "minimum": 1}
+            "cpu": {"type": ["string", "integer", "number"], "pattern": "^([1-9][0-9]*m|[0-9]+(\\.[0-9]+)?)$", "not": {"type": "string", "pattern": "^0+(\\.0+)?$"}, "exclusiveMinimum": 0},
+            "memory": {"type": "string", "pattern": "^[1-9][0-9]*(Ki|Mi|Gi|Ti|k|M|G|T)?$"}
           },
           "unevaluatedProperties": false
         },

@@ -67,12 +67,12 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: {{ .wave | quote }}
 spec:
-  project: {{ .root.Values.project }}
+  project: {{ .root.Values.project | quote }}
 {{- end }}
 
 {{- define "agent.destination" -}}
 server: https://kubernetes.default.svc
-namespace: {{ .namespace }}
+namespace: {{ .namespace | quote }}
 {{- end }}
 
 {{- /* The template name includes the snapshot location. Registration must hash exactly the same inputs. */ -}}

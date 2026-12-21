@@ -2,7 +2,7 @@
 apiVersion: generators.external-secrets.io/v1alpha1
 kind: Password
 metadata:
-  name: {{ .Values.key.name }}
+  name: {{ .Values.key.name | quote }}
 spec:
   length: 40
   digits: 8
@@ -13,20 +13,20 @@ spec:
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
-  name: {{ .Values.key.name }}
+  name: {{ .Values.key.name | quote }}
 spec:
   # CreatedOnce: a later sync does not change the key. The gateway reads it only at start.
   refreshPolicy: CreatedOnce
   target:
-    name: {{ .Values.key.name }}
+    name: {{ .Values.key.name | quote }}
     creationPolicy: Owner
     template:
       data:
         # LiteLLM refuses a master key that does not look like an API key.
-        {{ .Values.key.key }}: "sk-{{ "{{" }} .password {{ "}}" }}"
+        {{ .Values.key.key | quote }}: "sk-{{ "{{" }} .password {{ "}}" }}"
   dataFrom:
     - sourceRef:
         generatorRef:
           apiVersion: generators.external-secrets.io/v1alpha1
           kind: Password
-          name: {{ .Values.key.name }}
+          name: {{ .Values.key.name | quote }}

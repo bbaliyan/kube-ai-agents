@@ -12,7 +12,7 @@
 
 {{- define "substrate-idle-suspend.labels" -}}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
-app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/instance: {{ .Release.Name | quote }}
 app.kubernetes.io/part-of: substrate-idle-suspend
 {{- end -}}
 

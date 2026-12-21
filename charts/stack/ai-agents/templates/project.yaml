@@ -25,7 +25,7 @@ spec:
     {{- range $stack.agents }}{{ $namespaces = append $namespaces .namespace }}{{ end }}
     {{- range $namespaces | uniq }}
     - server: https://kubernetes.default.svc
-      namespace: {{ . }}
+      namespace: {{ . | quote }}
     {{- end }}
   # The cluster-scoped kinds that the child charts make. The install Job makes the rest of the control plane itself,
   # outside Argo CD. The list is fixed: an input would widen what the project may create.
@@ -66,10 +66,10 @@ spec:
     {{- end }}
   destinations:
     - server: https://kubernetes.default.svc
-      namespace: {{ .namespace }}
+      namespace: {{ .namespace | quote }}
     # The registration and idle suspend charts put a Role and a RoleBinding here, so the Job and the CronJob can reach the control plane.
     - server: https://kubernetes.default.svc
-      namespace: {{ $stack.runtime.namespace }}
+      namespace: {{ $stack.runtime.namespace | quote }}
   # With application sync impersonation on, Argo CD deploys every Application of this project with this account,
   # wherever the Application points. The chart agent makes the account and its rights.
   destinationServiceAccounts:

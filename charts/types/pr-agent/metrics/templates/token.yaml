@@ -3,7 +3,7 @@
 apiVersion: generators.external-secrets.io/v1alpha1
 kind: Password
 metadata:
-  name: {{ .Values.secret.name }}
+  name: {{ .Values.secret.name | quote }}
 spec:
   length: 48
   digits: 8
@@ -14,17 +14,17 @@ spec:
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
-  name: {{ .Values.secret.name }}
+  name: {{ .Values.secret.name | quote }}
 spec:
   # CreatedOnce: a later sync does not change the token, so the actor and the collector keep agreeing.
   refreshPolicy: CreatedOnce
   target:
-    name: {{ .Values.secret.name }}
+    name: {{ .Values.secret.name | quote }}
     creationPolicy: Owner
   dataFrom:
     - sourceRef:
         generatorRef:
           apiVersion: generators.external-secrets.io/v1alpha1
           kind: Password
-          name: {{ .Values.secret.name }}
+          name: {{ .Values.secret.name | quote }}
 {{- end }}

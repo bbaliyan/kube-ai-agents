@@ -42,8 +42,8 @@ spec:
           configMap: {name: {{ $name }}}
         - name: secret
           secret:
-            secretName: {{ .Values.secret.name }}
-            items: [{key: {{ .Values.secret.key }}, path: token}]
+            secretName: {{ .Values.secret.name | quote }}
+            items: [{key: {{ .Values.secret.key | quote }}, path: token}]
 ---
 apiVersion: v1
 kind: Service

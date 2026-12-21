@@ -29,7 +29,7 @@ spec:
         {{- toYaml $workers | nindent 8 }}
   destination:
     server: https://kubernetes.default.svc
-    namespace: {{ .Values.runtime.namespace }}
+    namespace: {{ .Values.runtime.namespace | quote }}
   syncPolicy:
     automated:
       prune: true

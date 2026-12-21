@@ -28,7 +28,7 @@ spec:
             {{- include "substrate-idle-suspend.labels" . | nindent 12 }}
         spec:
           restartPolicy: Never
-          serviceAccountName: {{ include "substrate-idle-suspend.serviceAccountName" . }}
+          serviceAccountName: {{ include "substrate-idle-suspend.serviceAccountName" . | quote }}
           securityContext:
             runAsNonRoot: true
             runAsUser: 65532
@@ -99,16 +99,16 @@ spec:
             {{- if .Values.prometheus.bearerTokenSecret.name }}
             - name: prometheus-token
               secret:
-                secretName: {{ .Values.prometheus.bearerTokenSecret.name }}
+                secretName: {{ .Values.prometheus.bearerTokenSecret.name | quote }}
             {{- end }}
             {{- if and .Values.busyProbe.enabled .Values.busyProbe.basicAuthSecret.name }}
             - name: probe-password
               secret:
-                secretName: {{ .Values.busyProbe.basicAuthSecret.name }}
+                secretName: {{ .Values.busyProbe.basicAuthSecret.name | quote }}
             {{- end }}
             {{- if .Values.prometheus.caSecret.name }}
             - name: prometheus-ca
               secret:
-                secretName: {{ .Values.prometheus.caSecret.name }}
+                secretName: {{ .Values.prometheus.caSecret.name | quote }}
             {{- end }}
 {{- end }}

@@ -4,7 +4,7 @@
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: {{ .name }}
+  name: {{ .name | quote }}
   namespace: argocd
   finalizers:
     # Removing an instance from the map deletes its Applications and what they made.
@@ -19,7 +19,7 @@ spec:
     targetRevision: {{ $.Values.sources.agents.revision | quote }}
     path: charts/instance/agent
     helm:
-      releaseName: {{ .name }}
+      releaseName: {{ .name | quote }}
       valuesObject:
         {{- toYaml (dict
           "self" (pick $.Values.sources.agents "repoURL" "revision")

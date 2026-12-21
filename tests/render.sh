@@ -46,7 +46,7 @@ for doc in yaml.safe_load_all(open(sys.argv[1])):
         print("" if value is None else value)
 PY
 }
-app_names() { grep -A3 '^kind: Application' "$1" | grep -E '^  name: ' | sed 's/^  name: //'; }
+app_names() { grep -A3 '^kind: Application' "$1" | grep -E '^  name: ' | sed -e 's/^  name: //' -e 's/"//g'; }
 # The sync wave of one document, by kind and name.
 wave_of() { python3 - "$@" <<'PY'
 import sys, yaml
@@ -56,7 +56,7 @@ for d in yaml.safe_load_all(open(sys.argv[1])):
 PY
 }
 # The lines of one Application, from its name to the next document.
-application() { awk -v name="$2" '/^kind:/ {kind = $2} $0 == "  name: " name && kind == "Application" {on = 1} on && /^---/ {exit} on' "$1"; }
+application() { awk -v name="$2" '/^kind:/ {kind = $2} {line = $0; gsub(/"/, "", line)} line == "  name: " name && kind == "Application" {on = 1} on && /^---/ {exit} on' "$1"; }
 
 ai_agent() { helm template p "$repo/charts/stack/ai-agents" "$@"; }
 # The chain for one fixture: the parent, the substrate stack, the credential policy and each agent.
@@ -121,7 +121,7 @@ grep -q 'credentialProvider: .{"name":"k8s.io"}.' "$stack"
 is "the credential provider is on when an agent exists" "$?"
 [ "$(wave_of "$stack" Application substrate-credential-policy) $(wave_of "$stack" Application substrate-install) $(wave_of "$stack" Application substrate-workers)" = '0 1 2' ]
 is "the stack syncs the credential policy, then the install, then the workers" "$?"
-grep -q 'atespace: pr-agent' "$work/incluster/policy.yaml" && grep -q '  - pr-agent$' "$work/incluster/policy.yaml"
+grep -q 'atespace: "pr-agent"$' "$work/incluster/policy.yaml" && grep -q '  - "pr-agent"$' "$work/incluster/policy.yaml"
 is "the credential policy allows the namespace of the agent in its atespace" "$?"
 [ "$(install_value "$stack" podMonitoringCrdStub)" = True ] && ! grep -q 'kind: CustomResourceDefinition' "$work/incluster/policy.yaml"
 is "the install makes the PodMonitoring CRD stub, and the credential policy chart does not" "$?"
@@ -150,7 +150,7 @@ for suffix in actor registration idle-suspend webhook metrics; do
 done
 [ "$(app_names "$agent" | wc -l)" -eq 5 ] && [ "$(app_names "$agent" | sort -u | wc -l)" -eq 5 ]
 is "the agent chart renders five Applications with unique names" "$?"
-[ "$(grep -c '^  project: ai-agent-pr-agent$' "$agent")" -eq 5 ]
+[ "$(grep -c '^  project: "ai-agent-pr-agent"$' "$agent")" -eq 5 ]
 is "every child Application uses the project of the agent" "$?"
 for suffix in actor registration idle-suspend webhook metrics; do
   grep -q "releaseName: pr-agent-$suffix\$" "$agent"
@@ -182,7 +182,7 @@ grep -q 'system:serviceaccount:reviewer:reviewer-registration' <<<"$owners" && g
 is "the install owners list the registration account of both agents" "$?" "$owners"
 [ "$(install_value "$work/external/stack.yaml" config.ingressAllowedSPIFFEIDs)" = 'spiffe://cluster.local/ns/coder/sa/coder-session-gate,spiffe://cluster.local/ns/reviewer/sa/reviewer-webhook' ]
 is "only the agent with a webhook and the session gate of the opencode agent are on the router allow-list" "$?"
-grep -q 'atespace: reviewer-docs' "$work/external/policy.yaml" && grep -q '  - reviewer-docs-agent$' "$work/external/policy.yaml"
+grep -q 'atespace: "reviewer-docs"$' "$work/external/policy.yaml" && grep -q '  - "reviewer-docs-agent"$' "$work/external/policy.yaml"
 is "the credential policy has one entry for each agent, and the atespace defaults to the name" "$?"
 grep -q 'egressTrustBundle: true' "$work/external/reviewer.yaml" && grep -q 'ate-secret://k8s.io/default/reviewer/model-key/api-key' "$work/external/reviewer.yaml"
 is "the https agent trusts the egress CA and sends the model key from its Secret" "$?"
@@ -607,13 +607,13 @@ is "the deployment account of the agent may write the network policy of the gate
 gateway() { helm template g "$repo/charts/services/model-gateway" "$@"; }
 out="$(gateway -f "$repo/tests/values/model-gateway/routes.yaml")"
 grep -q 'model: "ollama/small"' <<<"$out" && grep -q 'model: "openai/vendor/large"' <<<"$out" && grep -q 'api_key: "os.environ/ROUTE_KEY_1"' <<<"$out" \
-  && grep -A4 'name: ROUTE_KEY_1' <<<"$out" | grep -q 'name: llm-key' && grep -q 'timeout: 290' <<<"$out" && grep -q 'num_retries: 0' <<<"$out"
+  && grep -A4 'name: ROUTE_KEY_1' <<<"$out" | grep -q 'name: "llm-key"' && grep -q 'timeout: 290' <<<"$out" && grep -q 'num_retries: 0' <<<"$out"
 is "a route names its provider and model, reads its key from the Secret, ends a call after the timeout and retries nothing" "$?" "$out"
 grep -q 'name: ca-bundle' <<<"$out" && grep -q '/etc/ssl/certs/ca-certificates.crt /config/trusted-ca.pem' <<<"$out" && grep -A1 'name: SSL_CERT_FILE' <<<"$out" | grep -q '/ca/ca-bundle.pem'
 is "a private CA joins the public roots in the file that the gateway trusts" "$?" "$out"
 out="$(gateway)"
 grep -q 'mock_response: "review:' <<<"$out" && ! grep -q 'name: ca-bundle' <<<"$out" && ! grep -q 'SSL_CERT_FILE' <<<"$out" \
-  && grep -q 'refreshPolicy: CreatedOnce' <<<"$out" && grep -qF 'key: "sk-{{ .password }}"' <<<"$out"
+  && grep -q 'refreshPolicy: CreatedOnce' <<<"$out" && grep -qF '"key": "sk-{{ .password }}"' <<<"$out"
 is "by default the gateway serves the pr-agent mock, trusts the public roots only and makes its key once" "$?" "$out"
 out="$(gateway --set mock.enabled=false 2>&1)"
 [ $? -ne 0 ] && grep -q 'the gateway has no model' <<<"$out"

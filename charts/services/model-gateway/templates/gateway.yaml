@@ -37,7 +37,7 @@ spec:
           env:
             - name: LITELLM_MASTER_KEY
               valueFrom:
-                secretKeyRef: {name: {{ .Values.key.name }}, key: {{ .Values.key.key }}}
+                secretKeyRef: {name: {{ .Values.key.name | quote }}, key: {{ .Values.key.key | quote }}}
             # The model cost map of the image, not a download from GitHub at start.
             - {name: LITELLM_LOCAL_MODEL_COST_MAP, value: "True"}
             {{- range $index, $route := .Values.routes }}
@@ -45,8 +45,8 @@ spec:
             - name: ROUTE_KEY_{{ $index }}
               valueFrom:
                 secretKeyRef:
-                  name: {{ required (printf "the apiKeySecret of the route %q needs a name" $route.name) .name }}
-                  key: {{ required (printf "the apiKeySecret of the route %q needs a key" $route.name) .key }}
+                  name: {{ required (printf "the apiKeySecret of the route %q needs a name" $route.name) .name | quote }}
+                  key: {{ required (printf "the apiKeySecret of the route %q needs a key" $route.name) .key | quote }}
             {{- end }}
             {{- end }}
             {{- if .Values.trustedCaPem }}

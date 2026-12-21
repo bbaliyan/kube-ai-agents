@@ -23,7 +23,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: {{ $name }}
-  namespace: {{ $namespace }}
+  namespace: {{ $namespace | quote }}
   annotations:
     argocd.argoproj.io/sync-wave: "-1"
 rules:
@@ -60,14 +60,14 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: {{ $name }}
-  namespace: {{ .Values.substrate.namespace }}
+  namespace: {{ .Values.substrate.namespace | quote }}
   annotations:
     argocd.argoproj.io/sync-wave: "-1"
 rules:
   # Argo CD applies a Role with kubectl auth reconcile, which reads the namespace first.
   - apiGroups: [""]
     resources: [namespaces]
-    resourceNames: [{{ .Values.substrate.namespace }}]
+    resourceNames: [{{ .Values.substrate.namespace | quote }}]
     verbs: [get]
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [roles, rolebindings]
@@ -92,7 +92,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: {{ $name }}
-  namespace: {{ . }}
+  namespace: {{ . | quote }}
   annotations:
     argocd.argoproj.io/sync-wave: "-1"
 roleRef:
