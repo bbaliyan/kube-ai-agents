@@ -1,0 +1,31 @@
+# One pr-agent: a webhook shim with a route, metrics, a dashboard and idle suspend.
+substrate:
+  s3Endpoint: http://s3.example.test:9000
+
+agents:
+  - name: reviewer
+    type: pr-agent
+    atespace: reviews
+    namespace: reviewer
+    model: ollama/example-model:30b
+    modelEndpoint: http://model.example.test:11434
+    gitlabUrl: http://gitlab.example.test
+    webhook:
+      port: 8080
+      allowFrom:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gitlab
+          podSelector:
+            matchLabels:
+              app: sidekiq
+      ingressRoute:
+        enabled: true
+        host: hooks.example.test
+    metricsCollector:
+      enabled: true
+    dashboard:
+      enabled: true
+    idleSuspend:
+      enabled: true
+      prometheusUrl: http://prometheus.example.test:9090

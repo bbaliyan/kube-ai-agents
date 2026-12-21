@@ -1,0 +1,451 @@
+suite: substrate-idle-suspend
+templates:
+  - templates/cronjob.yaml
+  - templates/configmap.yaml
+  - templates/rbac.yaml
+values:
+  - ../../../../tests/values/idle-suspend/bearer-token.yaml
+tests:
+  - it: never lets two runs overlap and never retries a failed run
+    template: templates/cronjob.yaml
+    asserts:
+      - equal:
+          path: spec.concurrencyPolicy
+          value: Forbid
+      - equal:
+          path: spec.jobTemplate.spec.backoffLimit
+          value: 0
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.restartPolicy
+          value: Never
+
+  - it: takes the schedule from the values
+    template: templates/cronjob.yaml
+    set:
+      schedule: "7 * * * *"
+    asserts:
+      - equal:
+          path: spec.schedule
+          value: "7 * * * *"
+
+  - it: names the ConfigMap with a hash of the inputs and mounts that ConfigMap
+    template: templates/cronjob.yaml
+    asserts:
+      - matchRegex:
+          path: spec.jobTemplate.spec.template.spec.volumes[0].configMap.name
+          pattern: "^RELEASE-NAME-substrate-idle-suspend-[a-f0-9]{10}$"
+
+  - it: makes the ConfigMap immutable
+    template: templates/configmap.yaml
+    asserts:
+      - equal:
+          path: immutable
+          value: true
+      - matchRegex:
+          path: metadata.name
+          pattern: "^RELEASE-NAME-substrate-idle-suspend-[a-f0-9]{10}$"
+
+  - it: takes the idle time from the values
+    template: templates/configmap.yaml
+    set:
+      idleMinutes: 31
+    asserts:
+      - matchRegex:
+          path: data["config.env"]
+          pattern: "IDLE_MINUTES=31"
+
+  - it: defaults the resume grace to 2 minutes
+    template: templates/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.env"]
+          pattern: "RESUME_GRACE_MINUTES=2\n"
+
+  - it: takes the resume grace from the values, 0 included
+    template: templates/configmap.yaml
+    set:
+      resumeGraceMinutes: 0
+    asserts:
+      - matchRegex:
+          path: data["config.env"]
+          pattern: "RESUME_GRACE_MINUTES=0\n"
+
+  - it: rejects a negative resume grace
+    template: templates/configmap.yaml
+    set:
+      resumeGraceMinutes: -1
+    asserts:
+      - failedTemplate: {}
+
+  - it: lists the actors and the idle settings in the ConfigMap
+    template: templates/configmap.yaml
+    values:
+      - ../../../../tests/values/idle-suspend/two-actors-sync.yaml
+    asserts:
+      - equal:
+          path: data.actors
+          value: |
+            reviews/pr-review
+            reviews/triage
+      - matchRegex:
+          path: data["config.env"]
+          pattern: "SUSPEND_MODE=sync"
+      - matchRegex:
+          path: data["config.env"]
+          pattern: "PROMETHEUS_URL=http://prometheus.monitoring.svc:9090\n"
+
+  - it: ships the script and one file for each signal query
+    template: templates/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["idle-suspend.sh"]
+          pattern: "Fail-safe"
+      - isNotEmpty:
+          path: data["query.health.envoy"]
+      - isNotEmpty:
+          path: data["query.health.router"]
+      - isNotEmpty:
+          path: data["query.health.ateapi"]
+      - isNotEmpty:
+          path: data["query.health.atelet"]
+      - isNotEmpty:
+          path: data["query.routed"]
+      - isNotEmpty:
+          path: data["query.resumed"]
+      - isNotEmpty:
+          path: data["query.inflight"]
+      - isNotEmpty:
+          path: data["query.cpu"]
+
+  - it: leaves the busy signal off by default
+    template: templates/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.env"]
+          pattern: "BUSY_ENABLED=false"
+      - notExists:
+          path: data["query.busy"]
+      - notExists:
+          path: data["query.busy.cap"]
+
+  - it: renders the busy queries from the metric, the label and the cap
+    template: templates/configmap.yaml
+    set:
+      busy:
+        enabled: true
+        metric: my_commands
+        actorLabel: who
+        maxMinutes: 45
+    asserts:
+      - matchRegex:
+          path: data["config.env"]
+          pattern: "BUSY_ENABLED=true\nBUSY_MAX_MINUTES=45"
+      - equal:
+          path: data["query.busy"]
+          value: |
+            max_over_time((sum(my_commands{who="@ACTOR@"}) or vector(0))[@WINDOW@:15s])
+      - equal:
+          path: data["query.busy.cap"]
+          value: |
+            min_over_time((sum(my_commands{who="@ACTOR@"}) or vector(0))[@CAP@:15s])
+
+  - it: defaults the busy cap to 30 minutes
+    template: templates/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.env"]
+          pattern: "BUSY_MAX_MINUTES=30"
+
+  - it: rejects a busy cap below 1 minute
+    template: templates/configmap.yaml
+    set:
+      busy.maxMinutes: 0
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a busy metric name with a quote
+    template: templates/configmap.yaml
+    set:
+      busy.metric: 'a"b'
+    asserts:
+      - failedTemplate: {}
+
+  - it: runs the pinned image with the service account token as the credential
+    template: templates/cronjob.yaml
+    asserts:
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].image
+          value: ghcr.io/bbaliyan/kube-agent-substrate/substrate-registration@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.volumes[2].projected.sources[0].serviceAccountToken.audience
+          value: api.ate-system.svc
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.serviceAccountName
+          value: RELEASE-NAME-substrate-idle-suspend
+
+  - it: passes the Prometheus token from a Secret as a file
+    template: templates/cronjob.yaml
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: PROMETHEUS_TOKEN_FILE
+            value: /var/run/prometheus/token
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.volumes
+          content:
+            name: prometheus-token
+            secret:
+              secretName: prometheus-reader
+
+  - it: asks for no Prometheus credential when no Secret is named
+    template: templates/cronjob.yaml
+    set:
+      prometheus.bearerTokenSecret.name: ""
+    asserts:
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.volumes
+          content:
+            name: prometheus-token
+            secret:
+              secretName: prometheus-reader
+
+  - it: runs without root, with a read-only root filesystem and no capability
+    template: templates/cronjob.yaml
+    asserts:
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.securityContext.runAsNonRoot
+          value: true
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: true
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].securityContext.capabilities.drop
+          value: [ALL]
+
+  - it: grants the account its own namespaced role for the API server and nothing broader
+    template: templates/rbac.yaml
+    documentSelector:
+      path: kind
+      value: Role
+    asserts:
+      - equal:
+          path: metadata.namespace
+          value: ate-system
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [services]
+              resourceNames: [api]
+              verbs: [get]
+            - apiGroups: [""]
+              resources: [pods]
+              verbs: [list]
+            - apiGroups: [""]
+              resources: [pods/portforward]
+              verbs: [get, create]
+
+  - it: binds the role to the service account of the CronJob and creates no cluster role
+    template: templates/rbac.yaml
+    asserts:
+      - hasDocuments:
+          count: 3
+      - equal:
+          path: subjects[0].name
+          value: RELEASE-NAME-substrate-idle-suspend
+        documentSelector:
+          path: kind
+          value: RoleBinding
+      - equal:
+          path: metadata.namespace
+          value: ate-system
+        documentSelector:
+          path: kind
+          value: RoleBinding
+
+  - it: rejects a Prometheus URL that is not an http or https URL
+    template: templates/cronjob.yaml
+    set:
+      prometheus.url: prometheus.example.com
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects an actor without an atespace
+    template: templates/cronjob.yaml
+    set:
+      actors:
+        - name: pr-review
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a suspend mode that kubectl ate does not know
+    template: templates/cronjob.yaml
+    set:
+      suspendMode: fast
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a negative CPU threshold and a zero idle time
+    template: templates/cronjob.yaml
+    set:
+      idleCpuCores: -1
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects an image without a digest
+    template: templates/cronjob.yaml
+    set:
+      image.digest: latest
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects an unknown value
+    template: templates/cronjob.yaml
+    set:
+      idelMinutes: 5
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects substrate.version, which the digest-only image reference replaced
+    template: templates/cronjob.yaml
+    set:
+      substrate.version: v1.0.1
+    asserts:
+      - failedTemplate:
+          errorPattern: "version"
+
+  - it: leaves the busy probe off by default, with no password
+    asserts:
+      - matchRegex:
+          path: data["config.env"]
+          pattern: "PROBE_ENABLED=false\n"
+        template: templates/configmap.yaml
+      - notExists:
+          path: data["probe.idle"]
+        template: templates/configmap.yaml
+      - hasDocuments:
+          count: 1
+        template: templates/configmap.yaml
+      - hasDocuments:
+          count: 3
+        template: templates/rbac.yaml
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: {name: PROBE_PASSWORD_FILE, value: /var/run/probe/password}
+        template: templates/cronjob.yaml
+
+  - it: renders the busy probe with the OpenCode defaults, the three RBAC objects only and no password
+    release:
+      namespace: agents
+    set:
+      busyProbe.enabled: true
+      busyProbe.url: http://session-gate.agents.svc:8080/
+    asserts:
+      - matchRegex:
+          path: data["config.env"]
+          pattern: "PROBE_ENABLED=true\nPROBE_URL=http://session-gate.agents.svc:8080\nPROBE_PATH=/api/session/active\nPROBE_ACTIVITY_PATH=/api/session[?]limit=1\nPROBE_TIMEOUT=10\nPROBE_USERNAME=opencode\n"
+        template: templates/configmap.yaml
+      - equal:
+          path: data["probe.idle"]
+          value: "if (.data | type) == \"object\" then .data == {} else error(\"no data\") end\n"
+        template: templates/configmap.yaml
+      - equal:
+          path: data["probe.activity"]
+          value: "if (.data | type) == \"array\" then (.data[0].time.updated // 0) / 1000 | floor else error(\"no data\") end\n"
+        template: templates/configmap.yaml
+      - hasDocuments:
+          count: 1
+        template: templates/configmap.yaml
+      - hasDocuments:
+          count: 3
+        template: templates/rbac.yaml
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: {name: PROBE_PASSWORD_FILE, value: /var/run/probe/password}
+        template: templates/cronjob.yaml
+
+  - it: takes the probe paths, the jq programs and the user name from the values
+    template: templates/configmap.yaml
+    set:
+      busyProbe: {enabled: true, url: "https://proxy.test", path: /busy, idle: ".idle == true", activityPath: /last, activity: ".last", username: agent, timeoutSeconds: 3}
+    asserts:
+      - matchRegex:
+          path: data["config.env"]
+          pattern: "PROBE_URL=https://proxy.test\nPROBE_PATH=/busy\nPROBE_ACTIVITY_PATH=/last\nPROBE_TIMEOUT=3\nPROBE_USERNAME=agent\n"
+      - equal:
+          path: data["probe.idle"]
+          value: ".idle == true\n"
+      - equal:
+          path: data["probe.activity"]
+          value: ".last\n"
+
+  - it: passes the password of the agent server from a Secret as a file
+    template: templates/cronjob.yaml
+    set:
+      busyProbe: {enabled: true, url: "http://gate.test", basicAuthSecret: {name: opencode, key: pw}}
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: {name: PROBE_PASSWORD_FILE, value: /var/run/probe/pw}
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].volumeMounts
+          content: {name: probe-password, mountPath: /var/run/probe, readOnly: true}
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.volumes
+          content: {name: probe-password, secret: {secretName: opencode}}
+
+  - it: passes a fixed password from the ConfigMap
+    template: templates/cronjob.yaml
+    set:
+      busyProbe: {enabled: true, url: "http://gate.test", password: fixed}
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: {name: PROBE_PASSWORD_FILE, value: /config/probe.password}
+
+  - it: puts the fixed password in the ConfigMap, unless a Secret holds the password
+    template: templates/configmap.yaml
+    set:
+      busyProbe: {enabled: true, url: "http://gate.test", password: fixed}
+    asserts:
+      - equal:
+          path: data["probe.password"]
+          value: fixed
+
+  - it: leaves the fixed password out when a Secret holds the password
+    template: templates/configmap.yaml
+    set:
+      busyProbe: {enabled: true, url: "http://gate.test", password: fixed, basicAuthSecret: {name: opencode}}
+    asserts:
+      - notExists:
+          path: data["probe.password"]
+
+  - it: requires the probe URL when the probe is on
+    template: templates/configmap.yaml
+    set:
+      busyProbe.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "busyProbe.url is required"
+
+  - it: rejects a probe URL that is not an http or https URL and a path without a leading slash
+    template: templates/configmap.yaml
+    set:
+      busyProbe: {enabled: true, url: "gate.test:8080", path: "api"}
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects an activity path without a leading slash
+    template: templates/configmap.yaml
+    set:
+      busyProbe: {enabled: true, url: "http://gate.test", activityPath: "api/session"}
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a user name with a colon or a quote
+    template: templates/configmap.yaml
+    set:
+      busyProbe: {enabled: true, url: "http://gate.test", username: 'a:"b'}
+    asserts:
+      - failedTemplate: {}

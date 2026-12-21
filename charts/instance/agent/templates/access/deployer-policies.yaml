@@ -1,0 +1,99 @@
+{{- /*
+RBAC cannot say what a Role may hold within the rights of its writer, whom a binding may name, or where a route may
+point, and it cannot say what a Service or a ServiceMonitor may hold. The policies say it, for this account only. Each one allows the shape that the charts of an agent make, and no
+other. A chart that makes another shape needs a change here, or its sync fails.
+*/ -}}
+{{- /* The Roles and the bindings that these policies limit are in deployer-rbac.yaml. */ -}}
+{{- $name := include "agent.deployerName" . -}}
+{{- $namespace := required "agent.namespace is required" .Values.agent.namespace -}}
+{{- $controlPlaneRoles := include "agent.controlPlaneRoles" . | fromJsonArray -}}
+{{- /* The routes of an agent: the host of its webhook shim, and the host of each user of an opencode agent. Without them, the account makes no route. */ -}}
+{{- $webhook := include "agent.webhookRoute" . | fromJson -}}
+{{- $host := $webhook.host -}}
+{{- $entryPoints := $webhook.entryPoints -}}
+{{- $roleRules := "!has(object.rules) || object.rules.all(r, !has(r.nonResourceURLs) && has(r.apiGroups) && r.apiGroups == [''] && has(r.resources) && ((r.resources == ['services'] && has(r.resourceNames) && r.resourceNames == ['api'] && r.verbs.all(v, v == 'get')) || (r.resources == ['pods'] && r.verbs.all(v, v == 'list')) || (r.resources == ['pods/portforward'] && r.verbs.all(v, v in ['get', 'create']))))" -}}
+{{- $userRoutes := dict -}}
+{{- $auths := dict -}}
+{{- $targets := dict -}}
+{{- if eq .Values.agent.type "opencode" -}}
+{{- $opencode := include "agent.opencodeRoutes" . | fromJson -}}
+{{- $entryPoints = concat $entryPoints $opencode.entryPoints | uniq -}}
+{{- $userRoutes = $opencode.userRoutes -}}
+{{- $auths = $opencode.auths -}}
+{{- $targets = $opencode.targets -}}
+{{- end -}}
+{{- $matches := list -}}
+{{- if $host }}{{ $matches = append $matches (printf "(r.match == 'Host(`%s`)' && !has(r.middlewares))" $host) }}{{ end -}}
+{{- if $userRoutes }}{{ $matches = append $matches (printf "(r.match in %s && has(r.middlewares) && r.middlewares.map(m, (has(m.namespace) ? m.namespace : object.metadata.namespace) + '/' + m.name) == %s[r.match])" (toRawJson $userRoutes) (toRawJson $userRoutes)) }}{{ end -}}
+{{- $route := "false" -}}
+{{- if $matches -}}
+{{- $route = printf "object.spec.routes.all(r, (%s) && !has(r.priority) && !has(r.syntax) && !has(r.observability) && has(r.services) && r.services.all(s, (!has(s.kind) || s.kind == 'Service') && (!has(s.namespace) || s.namespace == object.metadata.namespace) && !s.name.contains('@') && !has(s.middlewares) && !has(s.serversTransport)))" (join " || " $matches) -}}
+{{- end -}}
+{{- /* A Middleware of an opencode agent is the ForwardAuth of one user, or sets the actor of one user and the password. */ -}}
+{{- $middleware := "false" -}}
+{{- if $auths -}}
+{{- $middleware = printf "size(object.spec) == 1 && ((object.metadata.name in %s && has(object.spec.forwardAuth) && object.spec.forwardAuth.all(k, k == 'address') && object.spec.forwardAuth.address == %s[object.metadata.name]) || (object.metadata.name in %s && has(object.spec.headers) && object.spec.headers.all(k, k == 'customRequestHeaders') && object.spec.headers.customRequestHeaders.all(h, h in ['ate-target-actor', 'Authorization']) && 'ate-target-actor' in object.spec.headers.customRequestHeaders && object.spec.headers.customRequestHeaders['ate-target-actor'] == %s[object.metadata.name]))" (toJson $auths) (toJson $auths) (toJson $targets) (toJson $targets) -}}
+{{- end -}}
+{{- /* Network policies add up, so one broad policy would undo the policy of the shim. */ -}}
+{{- $networkPolicies := list (printf "%s-webhook" .Values.agent.name) "pr-agent-metrics" "model-gateway" (printf "%s-session-gate" .Values.agent.name) "mock-mcp" -}}
+{{- $selects := "(!has(p.%[1]s) || (has(p.%[1]s.matchLabels) && size(p.%[1]s.matchLabels) > 0) || (has(p.%[1]s.matchExpressions) && size(p.%[1]s.matchExpressions) > 0))" -}}
+{{- $peers := printf "!has(object.spec.ingress) || object.spec.ingress.all(r, has(r.from) && size(r.from) > 0 && r.from.all(p, (has(p.ipBlock) ? !p.ipBlock.cidr.endsWith('/0') : has(p.podSelector) || has(p.namespaceSelector)) && %s && %s))" (printf $selects "podSelector") (printf $selects "namespaceSelector") -}}
+{{- $policies := list
+  (dict "name" "roles" "group" "rbac.authorization.k8s.io" "resource" "roles" "validations" (list
+    (dict "expression" (printf "object.metadata.name in %s" (toJson $controlPlaneRoles)) "message" "the deployment account of an agent writes only the two Roles of the agent")
+    (dict "expression" $roleRules "message" "a Role of an agent only reads the Service api, lists Pods and forwards a port")))
+  (dict "name" "bindings" "group" "rbac.authorization.k8s.io" "resource" "rolebindings" "validations" (list
+    (dict "expression" (printf "object.roleRef.kind == 'Role' && object.roleRef.name in %s" (toJson $controlPlaneRoles)) "message" "the deployment account of an agent binds only the two Roles of the agent")
+    (dict "expression" (printf "has(object.subjects) && object.subjects.all(s, s.kind == 'ServiceAccount' && has(s.namespace) && s.namespace == '%s')" $namespace) "message" "the deployment account of an agent binds only to service accounts of the namespace of the agent")))
+  (dict "name" "routes" "group" "traefik.io" "resource" "ingressroutes" "validations" (list
+    (dict "expression" $route "message" "a route of an agent matches only the host of its webhook or of a user, with only the Middlewares of that user, and uses only Services of its namespace")
+    (dict "expression" (printf "has(object.spec.entryPoints) && object.spec.entryPoints.all(e, e in %s)" (toJson $entryPoints)) "message" "a route of an agent uses only the entry points of its webhook or of its users")
+    (dict "expression" "!has(object.spec.parentRefs) && !has(object.spec.ingressClassName) && (!has(object.spec.tls) || (!has(object.spec.tls.options) && !has(object.spec.tls.store) && !has(object.spec.tls.certResolver) && !has(object.spec.tls.domains)))" "message" "a route of an agent has no parent route, class or TLS setting other than the name of a Secret")))
+  (dict "name" "middlewares" "group" "traefik.io" "resource" "middlewares" "validations" (list
+    (dict "expression" $middleware "message" "a Middleware of an agent is the ForwardAuth of a user to oauth2-proxy, or sets only ate-target-actor and Authorization")))
+  (dict "name" "services" "group" "" "resource" "services" "validations" (list
+    (dict "expression" "(!has(object.spec.type) || object.spec.type == 'ClusterIP') && !has(object.spec.externalIPs)" "message" "a Service of an agent is a ClusterIP Service with no external IP")))
+  (dict "name" "monitors" "group" "monitoring.coreos.com" "resource" "servicemonitors" "validations" (list
+    (dict "expression" "!has(object.spec.namespaceSelector) && !has(object.spec.attachMetadata) && !has(object.spec.scrapeClass)" "message" "a ServiceMonitor of an agent selects only Services of its own namespace")
+    (dict "expression" "!has(object.spec.endpoints) || object.spec.endpoints.all(e, !has(e.bearerTokenFile) && !has(e.bearerTokenSecret) && !has(e.authorization) && !has(e.basicAuth) && !has(e.oauth2) && !has(e.tlsConfig) && !has(e.proxyUrl) && !has(e.params) && !has(e.relabelings))" "message" "a ServiceMonitor of an agent sends no credential and changes no target address")))
+  (dict "name" "networkpolicies" "group" "networking.k8s.io" "resource" "networkpolicies" "validations" (list
+    (dict "expression" (printf "object.metadata.name in %s" (toJson $networkPolicies)) "message" "the deployment account of an agent writes only the network policies of the shim, the metrics collector, the model gateway, the session gate and the mock MCP server")
+    (dict "expression" "has(object.spec.podSelector.matchLabels) && object.spec.podSelector.matchLabels == {'app.kubernetes.io/name': object.metadata.name}" "message" "a network policy of an agent selects only the Pods that have its own name")
+    (dict "expression" "!has(object.spec.egress) && (!has(object.spec.policyTypes) || ('Ingress' in object.spec.policyTypes && !('Egress' in object.spec.policyTypes)))" "message" "a network policy of an agent covers only incoming traffic")
+    (dict "expression" $peers "message" "a network policy of an agent allows incoming traffic only from named senders"))) -}}
+{{- $user := printf "system:serviceaccount:argocd:%s" $name }}
+{{- range $policies }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}-{{ .name }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [{{ .group | quote }}]
+        apiVersions: ["*"]
+        resources: [{{ .resource }}]
+        operations: [CREATE, UPDATE]
+  matchConditions:
+    - name: the-deployment-account
+      expression: {{ printf "request.userInfo.username == '%s'" $user | quote }}
+  validations:
+    {{- range .validations }}
+    - expression: {{ .expression | quote }}
+      message: {{ .message }}
+    {{- end }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}-{{ .name }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  policyName: {{ $name }}-{{ .name }}
+  validationActions: [Deny]
+{{- end }}

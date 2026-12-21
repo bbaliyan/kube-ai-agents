@@ -1,4 +1,4 @@
-"""Unit tests for charts/model-gateway/files/scripted_mock.py, without LiteLLM.
+"""Unit tests for charts/services/model-gateway/files/scripted_mock.py, without LiteLLM.
 
 Run: python3 -m unittest discover -s tests
 """
@@ -7,7 +7,7 @@ import json
 import unittest
 from pathlib import Path
 
-HANDLER = Path(__file__).resolve().parent.parent / "charts" / "model-gateway" / "files" / "scripted_mock.py"
+HANDLER = Path(__file__).resolve().parent.parent / "charts" / "services" / "model-gateway" / "files" / "scripted_mock.py"
 spec = importlib.util.spec_from_file_location("scripted_mock", HANDLER)
 scripted_mock = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(scripted_mock)

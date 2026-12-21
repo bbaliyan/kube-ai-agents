@@ -31,35 +31,40 @@ test-fast: secrets
 hooks:
 	git config core.hooksPath .githooks
 
-YAML_FILES := $(wildcard charts/*/Chart.yaml charts/*/values.yaml charts/*/tests/*.yaml tests/values/*/*.yaml)
+# The charts are found on disk, at any depth, so a chart that is added or moved cannot be left out of a check.
+# The layout and the reason for each directory are in the README, "Charts".
+PARENT_CHART := charts/stack/ai-agents
+CHARTS       := $(sort $(patsubst %/Chart.yaml,%,$(shell find charts -name Chart.yaml)))
+UNIT_CHARTS  := $(foreach chart,$(CHARTS),$(if $(wildcard $(chart)/tests/*_test.yaml),$(chart)))
+YAML_FILES   := $(shell find charts \( -name Chart.yaml -o -name values.yaml -o -path '*/tests/*.yaml' \) | sort) $(wildcard tests/values/*/*.yaml)
 
 lint-yaml:
 	yamllint -d '{extends: relaxed, rules: {line-length: disable}}' .github/workflows renovate.json examples $(YAML_FILES)
 
 # Lint every chart and validate what it renders. Argo CD, External Secrets and Prometheus own most of the
 # kinds, and no catalog has a schema for all of them, so a missing schema is skipped.
-# The test values of each chart are in tests/values/<chart>/ (HELM_VALUES_ROOT, an absolute path because the script runs
-# in the chart directory). The chart agent needs the values that ai-agent gives it, and ai-agent is rendered with each example.
+# The tool finds every Chart.yaml under charts/. The test values of each chart are in tests/values/<chart directory>/
+# (HELM_VALUES_ROOT, an absolute path because the script runs in the chart directory). The chart agent needs the values
+# that the parent gives it, so tests/render.sh also renders each child with the values of its Application. The parent is
+# rendered with each example too.
 charts: export KUBECONFORM_IGNORE_MISSING_SCHEMAS = 1
 charts: export HELM_VALUES_ROOT = $(CURDIR)/tests/values
 charts:
-	for chart in agent substrate-stack substrate-credential-policy substrate-idle-suspend pr-agent-webhook pr-agent-metrics model-gateway mock-mcp session-gate; do \
-		$(CHECKS)/helm-kubeconform.sh charts/$$chart; \
-	done
+	$(CHECKS)/helm-kubeconform.sh charts
 	for example in examples/*.yaml; do \
-		helm lint charts/ai-agent --values $$example; \
-		helm template charts/ai-agent --values $$example | kubeconform -strict -summary -ignore-missing-schemas; \
+		helm lint $(PARENT_CHART) --values $$example; \
+		helm template $(PARENT_CHART) --values $$example | kubeconform -strict -summary -ignore-missing-schemas; \
 	done
 
 # What the charts render, as declared tests (helm-unittest).
 test-charts:
-	helm unittest charts/pr-agent-metrics charts/pr-agent-webhook charts/substrate-credential-policy charts/substrate-idle-suspend charts/mock-mcp charts/session-gate
+	helm unittest $(UNIT_CHARTS)
 
 # What the charts hand to each other: the parent, the stack and the agents. The idle suspend script runs
 # against stubs of kubectl-ate and curl (bash and jq are in the kube-devenv image).
 test-scripts:
 	python3 -m unittest discover -s tests
-	bash charts/substrate-idle-suspend/tests/idle_suspend_test.sh
+	bash charts/services/idle-suspend/tests/idle_suspend_test.sh
 	tests/render.sh
 
 lint-pipelines:
