@@ -11,8 +11,14 @@ kind: Application
     helm:
       releaseName: {{ $a.name }}-webhook
       valuesObject:
-        {{- /* The name, the actor and the hop token come last, so the shim always sends what the actor expects. The router allow-list names the service account <name>-webhook. */ -}}
-        {{- mergeOverwrite (deepCopy $a.webhook) (dict "name" (printf "%s-webhook" $a.name) "actor" (dict "atespace" $a.atespace "name" $a.actorName) "hopToken" $a.hopToken) | toYaml | nindent 8 }}
+        {{- /* The options that an instance may set. The name, the actor and the hop token are generated, so the shim
+        always sends what the actor expects. The router allow-list names the service account <name>-webhook. */ -}}
+        {{- $shim := pick $a.webhook "port" "allowFrom" "ingressRoute" "accessLog" "retries" "perTryTimeoutSeconds" "timeoutSeconds" -}}
+        {{- with $a.webhook.pipeline }}{{ $_ := set $shim "pipeline" (omit . "path" "jwksCacheSeconds") }}{{ end -}}
+        {{- $_ := set $shim "name" (printf "%s-webhook" $a.name) -}}
+        {{- $_ := set $shim "actor" (dict "atespace" $a.atespace "name" (include "agent.prAgentActorName" .)) -}}
+        {{- $_ := set $shim "hopToken" (include "agent.hopToken" .) }}
+        {{- toYaml $shim | nindent 8 }}
   destination:
     {{- include "agent.destination" $a | nindent 4 }}
   syncPolicy:

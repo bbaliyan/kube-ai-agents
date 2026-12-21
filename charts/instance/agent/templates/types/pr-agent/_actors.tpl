@@ -6,30 +6,26 @@ inline command, as JSON. The shared checks and helpers are in templates/_helpers
 {{- define "agent.providerSettings" -}}
 {{- $providers := dict "ollama" (dict "base" "OLLAMA__API_BASE" "key" "OLLAMA__API_KEY") "openai" (dict "base" "OPENAI__API_BASE" "key" "OPENAI__KEY") -}}
 {{- $prefix := index (splitList "/" .) 0 -}}
-{{- if not (hasKey $providers $prefix) }}{{ fail (printf "agent.model must start with one of: %s. Got %q" (keys $providers | sortAlpha | join "/, " | printf "%s/") .) }}{{ end -}}
+{{- if not (hasKey $providers $prefix) }}{{ fail (printf "the model must start with one of: %s. Got %q" (keys $providers | sortAlpha | join "/, " | printf "%s/") .) }}{{ end -}}
 {{- toJson (get $providers $prefix) -}}
 {{- end -}}
 
 {{- define "agent.prAgentActors" -}}
 {{- $p := deepCopy .Values.agent -}}
 {{- $p = mergeOverwrite $p (include "agent.gatewayModel" . | fromYaml) -}}
-{{- $_ := required "agent.namespace is required" $p.namespace -}}
-{{- $_ := required "agent.atespace is required" $p.atespace -}}
-{{- $_ := required "agent.gitlabUrl is required, the GitLab address that the actor calls, for example http://gitlab.example.test" $p.gitlabUrl -}}
-{{- if not $p.modelEndpoint }}{{ fail "agent.modelEndpoint is required, the base URL of the model server, for example http://model.example.test:11434" }}{{ end -}}
-{{- $model := include "agent.checkedAddress" (dict "address" $p.modelEndpoint "name" "agent.modelEndpoint") | fromJson -}}
+{{- $model := include "agent.checkedAddress" (dict "address" $p.modelEndpoint "name" (printf "agents.%s.modelEndpoint" $p.name)) | fromJson -}}
 {{- $provider := include "agent.providerSettings" $p.model | fromJson -}}
-{{- range $p.fallbackModels | default list }}
-{{- if ne (index (splitList "/" .) 0) (index (splitList "/" $p.model) 0) }}{{ fail (printf "agent.fallbackModels must use the same prefix as agent.model, because they share one model server. Got %q" .) }}{{ end }}
+{{- range $i, $fallback := $p.fallbackModels }}
+{{- if ne (index (splitList "/" $fallback) 0) (index (splitList "/" $p.model) 0) }}{{ fail (printf "agents.%s.fallbackModels[%d] must use the same prefix as model, because they share one model server. Got %q" $p.name $i $fallback) }}{{ end }}
 {{- end -}}
 {{- $gitlabRules := list -}}
 {{- $gitlabHttps := false -}}
 {{- $gitlabHosts := list -}}
 {{- range $index, $url := concat (list $p.gitlabUrl) (default (list) $p.gitlabExtraUrls) }}
-{{- $name := ternary "agent.gitlabUrl" "agent.gitlabExtraUrls" (eq $index 0) -}}
+{{- $name := ternary (printf "agents.%s.gitlabUrl" $p.name) (printf "agents.%s.gitlabExtraUrls[%d]" $p.name (sub $index 1)) (eq $index 0) -}}
 {{- $address := include "agent.checkedAddress" (dict "address" $url "name" $name) | fromJson -}}
-{{- if has $address.host $gitlabHosts }}{{ fail (printf "%s repeats the GitLab host %q, which is already in agent.gitlabUrl or agent.gitlabExtraUrls" $name $address.host) }}{{ end -}}
-{{- if eq $address.host $model.host }}{{ fail (printf "%s has the same host as agent.modelEndpoint, %q. One host cannot send two different credentials" $name $address.host) }}{{ end -}}
+{{- if has $address.host $gitlabHosts }}{{ fail (printf "%s repeats the GitLab host %q" $name $address.host) }}{{ end -}}
+{{- if eq $address.host $model.host }}{{ fail (printf "%s has the same host as the model server, %q. One host cannot send two different credentials" $name $address.host) }}{{ end -}}
 {{- $gitlabHosts = append $gitlabHosts $address.host -}}
 {{- if eq $address.protocol "https" }}{{ $gitlabHttps = true }}{{ end -}}
 {{- $gitlabRules = append $gitlabRules (dict
@@ -49,7 +45,7 @@ inline command, as JSON. The shared checks and helpers are in templates/_helpers
 {{- $limits := $p.modelContextLengths | default dict -}}
 {{- $cap := int $p.contextLength -}}
 {{- range $name, $length := $limits }}
-{{- if not (has $name (concat (list $p.model) ($p.fallbackModels | default list))) }}{{ fail (printf "agent.modelContextLengths names %q, which is not agent.model or one of agent.fallbackModels" $name) }}{{ end -}}
+{{- if not (has $name (concat (list $p.model) ($p.fallbackModels | default list))) }}{{ fail (printf "agents.%s.modelContextLengths names %q, which is not model or one of fallbackModels" $p.name $name) }}{{ end -}}
 {{- $cap = max $cap (int $length) -}}
 {{- end -}}
 {{- /* The router reaches an actor on port 80 and ignores the Host port, so the app must listen there. */ -}}
@@ -64,9 +60,9 @@ inline command, as JSON. The shared checks and helpers are in templates/_helpers
   "GITLAB__URL" $p.gitlabUrl
   "GITLAB__AUTH_TYPE" "oauth_token"
   "GITLAB__PERSONAL_ACCESS_TOKEN" "replaced-by-the-egress-proxy"
-  "GITLAB__SHARED_SECRET" $p.hopToken -}}
+  "GITLAB__SHARED_SECRET" (include "agent.hopToken" .) -}}
 {{- $_ := set $env $provider.base $p.modelEndpoint -}}
-{{- if and $p.useGroupSettingsFile (not $p.globalSettingsRepo) }}{{ fail "agent.useGroupSettingsFile needs agent.globalSettingsRepo, the name of the settings project" }}{{ end -}}
+{{- if and $p.useGroupSettingsFile (not $p.globalSettingsRepo) }}{{ fail (printf "agents.%s.useGroupSettingsFile needs globalSettingsRepo, the name of the settings project" $p.name) }}{{ end -}}
 {{- if $p.globalSettingsRepo }}{{ $_ := set $env "CONFIG__GLOBAL_SETTINGS_REPO" $p.globalSettingsRepo }}{{ end -}}
 {{- if $p.useGroupSettingsFile }}{{ $_ := set $env "CONFIG__USE_GROUP_SETTINGS_FILE" "true" }}{{ end -}}
 {{- /* Metrics: pr-agent pushes its OpenTelemetry counters (commands, tokens, model calls) over OTLP/HTTP to a collector. With agent.metricsCollector.enabled the collector is the chart pr-agent-metrics. The egress proxy adds the bearer token of agent.metricsApiKeySecret, so the actor never holds it. */ -}}
@@ -77,8 +73,8 @@ inline command, as JSON. The shared checks and helpers are in templates/_helpers
 {{- if and $p.metricsCollector.enabled (not $metricsSecret) }}{{ $metricsSecret = dict "name" "pr-agent-metrics" "key" "password" }}{{ end -}}
 {{- $metricsRules := list -}}
 {{- if $metricsEndpoint }}
-{{- $metrics := include "agent.checkedAddress" (dict "address" $metricsEndpoint "name" "agent.metricsEndpoint") | fromJson -}}
-{{- if or (eq $metrics.host $model.host) (has $metrics.host $gitlabHosts) }}{{ fail (printf "agent.metricsEndpoint has the same host as the model server or GitLab, %q. Use a separate host" $metrics.host) }}{{ end -}}
+{{- $metrics := include "agent.checkedAddress" (dict "address" $metricsEndpoint "name" (printf "agents.%s.metricsEndpoint" $p.name)) | fromJson -}}
+{{- if or (eq $metrics.host $model.host) (has $metrics.host $gitlabHosts) }}{{ fail (printf "agents.%s.metricsEndpoint has the same host as the model server or GitLab, %q. Use a separate host" $p.name $metrics.host) }}{{ end -}}
 {{- $_ := set $env "OTEL__IS_ENABLED" "true" -}}
 {{- $_ := set $env "OTEL__EXPORTER_TYPE" "otlp" -}}
 {{- $_ := set $env "OTEL__OTLP_ENDPOINT" $metricsEndpoint -}}
@@ -90,7 +86,7 @@ inline command, as JSON. The shared checks and helpers are in templates/_helpers
 {{- $_ := set $metricsRule "credential" (dict
   "header" "Authorization"
   "prefix" "Bearer "
-  "credentialUri" (printf "ate-secret://k8s.io/default/%s/%s/%s" $p.namespace (required "agent.metricsApiKeySecret needs a name" $metricsSecret.name) (required "agent.metricsApiKeySecret needs a key" $metricsSecret.key))) -}}
+  "credentialUri" (printf "ate-secret://k8s.io/default/%s/%s/%s" $p.namespace $metricsSecret.name $metricsSecret.key)) -}}
 {{- end }}
 {{- $metricsRules = list $metricsRule -}}
 {{- end -}}
@@ -99,7 +95,7 @@ inline command, as JSON. The shared checks and helpers are in templates/_helpers
 {{- $_ := set $env "CONFIG__AI_TIMEOUT" ($timeout | toString) -}}
 {{- /* pr-agent has no setting that only says "stream". It streams a call when the provider that is set and the base URL of the call both match, so all three settings are needed. */ -}}
 {{- if $p.modelStreaming }}
-{{- if ne (index (splitList "/" $p.model) 0) "openai" }}{{ fail (printf "agent.modelStreaming needs a model name that starts with openai/. Got %q" $p.model) }}{{ end -}}
+{{- if ne (index (splitList "/" $p.model) 0) "openai" }}{{ fail (printf "agents.%s.modelStreaming needs a model that starts with openai/. Got %q" $p.name $p.model) }}{{ end -}}
 {{- $_ := set $env "LITELLM__CUSTOM_LLM_PROVIDER" "openai" -}}
 {{- $_ := set $env "LITELLM__FORCE_STREAMING_CUSTOM_LLM_PROVIDER" "openai" -}}
 {{- $_ := set $env "LITELLM__FORCE_STREAMING_API_BASE_SUBSTRINGS" (list (lower $p.modelEndpoint) | toJson) -}}
@@ -128,8 +124,8 @@ inline command, as JSON. The shared checks and helpers are in templates/_helpers
 {{- $_ := set $env "PR_REVIEWER__MAX_NUMBER_OF_CALLS" ($calls | toString) -}}
 {{- end -}}
 {{- /* The egress gateway ends TLS and starts it again, so the actor must trust the gateway CA for every https rule. */ -}}
-{{- $https := or (eq $model.protocol "https") $gitlabHttps -}}
-{{- if and $https (not $p.egressTrustBundle) }}{{ fail "The agent uses an https address (agent.gitlabUrl, agent.gitlabExtraUrls or agent.modelEndpoint), so the actor must trust the egress gateway CA. Set agent.egressTrustBundle to true, or use an http address." }}{{ end -}}
+{{- $https := or (eq $model.protocol "https") $gitlabHttps (hasPrefix "https:" (lower $metricsEndpoint)) -}}
+{{- if and $https (not $p.egressTrustBundle) }}{{ fail (printf "agents.%s.egressTrustBundle must be true because an address is https: the actor must trust the egress gateway CA" $p.name) }}{{ end -}}
 {{- if $https }}
 {{- $bundle := "/run/ate/egress-trust-bundle/trust-bundle.pem" -}}
 {{- $_ := set $env "SSL_CERT_FILE" $bundle -}}
@@ -137,12 +133,10 @@ inline command, as JSON. The shared checks and helpers are in templates/_helpers
 {{- $_ := set $env "GITLAB__SSL_VERIFY" $bundle -}}
 {{- end -}}
 {{- if $p.modelApiKeySecret }}
-{{- $secretName := required "agent.modelApiKeySecret needs a name, the name of the Secret that holds the key of the model server" $p.modelApiKeySecret.name -}}
-{{- $secretKey := required "agent.modelApiKeySecret needs a key, the key in the Secret that holds the key of the model server" $p.modelApiKeySecret.key -}}
 {{- $_ := set $modelRule "credential" (dict
   "header" "Authorization"
   "prefix" "Bearer "
-  "credentialUri" (printf "ate-secret://k8s.io/default/%s/%s/%s" $p.namespace $secretName $secretKey)) -}}
+  "credentialUri" (printf "ate-secret://k8s.io/default/%s/%s/%s" $p.namespace $p.modelApiKeySecret.name $p.modelApiKeySecret.key)) -}}
 {{- $_ := set $env $provider.key "replaced-by-the-egress-proxy" -}}
 {{- end -}}
 {{- /*
@@ -162,7 +156,7 @@ its contents, which include this env.
 {{- if $metricsEndpoint }}
 {{- /* Agent Substrate refuses an inline command of more than 4096 characters, so the comment lines of the file stay out of it. */ -}}
 {{- $patch = regexReplaceAll `(?m)^[ \t]*#[^\n]*\n` (.Files.Get "files/pr-agent/actor_patch.py") "" -}}
-{{- $_ := set $env "OTEL_RESOURCE_ATTRIBUTES" (printf "ate.actor=%s/%s" $p.atespace $p.actorName) -}}
+{{- $_ := set $env "OTEL_RESOURCE_ATTRIBUTES" (printf "ate.actor=%s/%s" $p.atespace (include "agent.prAgentActorName" .)) -}}
 {{- end -}}
 {{- /*
 pr-agent has one setting for the limit of a model that its table does not know, so two such models cannot have
@@ -173,11 +167,11 @@ after v0.51.0 has the setting.
 {{- $limitPatch := "" -}}
 {{- if $limits }}{{ $limitPatch = printf "from pr_agent.algo import MAX_TOKENS; MAX_TOKENS.update(%s)\n" (toJson $limits) }}{{ end -}}
 {{- $script := printf "%s\n%s%s\n%s" `import functools, runpy, gitlab; gitlab.Gitlab.__init__ = functools.partialmethod(gitlab.Gitlab.__init__, keep_base_url=True)` $limitPatch $patch `runpy.run_module("gunicorn", run_name="__main__", alter_sys=True)` -}}
-{{- if gt (len $script) 4096 }}{{ fail (printf "the inline command of the actor has %d characters, and Agent Substrate refuses more than 4096. Use fewer entries in agent.modelContextLengths" (len $script)) }}{{ end -}}
+{{- if gt (len $script) 4096 }}{{ fail (printf "agents.%s.modelContextLengths: the inline command of the actor has %d characters, and Agent Substrate refuses more than 4096. Use fewer entries" $p.name (len $script)) }}{{ end -}}
 {{- $actor := dict
-  "name" $p.actorName
+  "name" (include "agent.prAgentActorName" .)
   "atespace" $p.atespace
-  "image" $p.image
+  "image" .Values.images.prAgent
   "command" (list "python" "-c" $script)
   "args" (list "-k" "uvicorn_worker.UvicornWorker" "-c" "pr_agent/servers/gunicorn_config.py" "--forwarded-allow-ips" "*" "pr_agent.servers.gitlab_webhook:app")
   "env" $env

@@ -6,7 +6,7 @@ and Argo CD removes it after them, because their finalizers delete with this acc
 */ -}}
 {{- /* The Roles and the bindings only. The admission policies that limit them are in deployer-policies.yaml. */ -}}
 {{- $name := include "agent.deployerName" . -}}
-{{- $namespace := required "agent.namespace is required" .Values.agent.namespace -}}
+{{- $namespace := .Values.agent.namespace -}}
 {{- $controlPlaneRoles := include "agent.controlPlaneRoles" . | fromJsonArray -}}
 {{- $manage := list "get" "list" "watch" "create" "update" "patch" "delete" -}}
 apiVersion: v1

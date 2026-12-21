@@ -1,3 +1,14 @@
+{{- $stack := include "ai-agent.stack" . | fromJson }}
+{{- $agents := list }}
+{{- range $stack.agents }}
+{{- $agents = append $agents (dict
+  "name" .name
+  "namespace" .namespace
+  "atespace" .atespace
+  "webhook" (hasKey . "webhook")
+  "sessionGate" (eq .type "opencode")
+  "idleSuspend" .idleSuspend.enabled) }}
+{{- end }}
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -12,24 +23,16 @@ metadata:
 spec:
   project: ai-agents-stack
   source:
-    repoURL: {{ .Values.self.repoURL | quote }}
-    targetRevision: {{ .Values.self.revision | quote }}
+    repoURL: {{ .Values.sources.agents.repoURL | quote }}
+    targetRevision: {{ .Values.sources.agents.revision | quote }}
     path: charts/runtime/substrate-stack
     helm:
       valuesObject:
-        self:
-          {{- toYaml .Values.self | nindent 10 }}
-        substrate:
-          {{- toYaml .Values.substrate | nindent 10 }}
-        agents:
-          {{- range include "ai-agent.agents" . | fromJsonArray }}
-          - name: {{ .name }}
-            namespace: {{ .namespace }}
-            atespace: {{ .atespace }}
-            webhook: {{ not (empty .webhook) }}
-            sessionGate: {{ eq .type "opencode" }}
-            idleSuspend: {{ dig "idleSuspend" "enabled" false . }}
-          {{- end }}
+        {{- toYaml (dict
+          "self" (pick .Values.sources.agents "repoURL" "revision")
+          "substrate" (pick .Values.sources.substrate "repoURL" "revision" "installImageDigest")
+          "runtime" $stack.runtime
+          "agents" $agents) | nindent 8 }}
   destination:
     server: https://kubernetes.default.svc
     namespace: argocd

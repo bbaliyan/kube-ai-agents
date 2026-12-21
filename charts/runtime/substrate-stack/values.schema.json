@@ -27,18 +27,27 @@
         },
         "installImageDigest": {
           "type": "string"
-        },
+        }
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
         "namespace": {
           "type": "string"
         },
-        "bucket": {
-          "type": "string"
-        },
-        "s3Endpoint": {
-          "type": "string"
-        },
-        "selinuxLevel": {
-          "type": "string"
+        "storage": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "endpoint": {
+              "type": "string"
+            },
+            "bucket": {
+              "type": "string"
+            }
+          }
         },
         "nodeSelector": {
           "type": "object",
@@ -46,21 +55,45 @@
             "type": "string"
           }
         },
-        "podMonitoringCrdStub": {
-          "type": "boolean"
+        "selinuxLevel": {
+          "type": "string"
         },
-        "podMonitorLabels": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          }
+        "snapshotDetachDelay": {
+          "type": "string"
         },
-        "install": {
+        "telemetry": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "helmValues": {
-              "type": "object"
+            "enabled": {
+              "type": "boolean"
+            }
+          }
+        },
+        "trust": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "originRoots": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "configMap": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "key": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ]
+                }
+              }
             }
           }
         },
@@ -75,14 +108,29 @@
             "cpu": {
               "type": [
                 "string",
-                "integer"
+                "number"
               ]
             },
             "memory": {
-              "type": "string"
+              "type": [
+                "string",
+                "integer"
+              ]
+            }
+          }
+        },
+        "monitoring": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "crdStub": {
+              "type": "boolean"
             },
-            "helmValues": {
-              "type": "object"
+            "podMonitorLabels": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
             }
           }
         }

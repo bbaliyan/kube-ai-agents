@@ -1,3 +1,10 @@
+{{- /* Values that the chart generates. Neither is a secret: each is shared between an actor and the one service that
+reaches it. */ -}}
+{{- define "agent.hopToken" -}}internal-hop-from-the-webhook-shim{{- end -}}
+{{- define "agent.serverPassword" -}}internal-hop-from-the-session-gate{{- end -}}
+{{- /* The actor of a pr-agent instance. An opencode instance has one actor for each user, with the name of the user. */ -}}
+{{- define "agent.prAgentActorName" -}}pr-agent{{- end -}}
+
 {{- /* The scheme, host name and port of an address. The port comes from the address, or from the scheme. */ -}}
 {{- define "agent.endpoint" -}}
 {{- $url := urlParse . -}}
@@ -17,10 +24,10 @@
 
 {{- /* The models that the model gateway serves, as a JSON list. With the mock, an opencode agent also gets the scripted mocks of its profiles (charts/services/model-gateway/files/scripts/opencode.yaml). */ -}}
 {{- define "agent.gatewayServed" -}}
-{{- $g := .Values.agent.modelGateway | default dict -}}
+{{- $g := .Values.agent.modelGateway -}}
 {{- $served := list -}}
-{{- range $g.routes | default list }}{{ $served = append $served .name }}{{ end -}}
-{{- if dig "mock" "enabled" true $g }}
+{{- range $g.routes }}{{ $served = append $served .name }}{{ end -}}
+{{- if $g.mock.enabled }}
 {{- $served = append $served "mock" -}}
 {{- if eq .Values.agent.type "opencode" }}{{ $served = concat $served (list "mock-plan" "mock-build") }}{{ end -}}
 {{- end -}}
@@ -30,16 +37,17 @@
 {{- /* With the model gateway on: the modelEndpoint and modelApiKeySecret of the gateway, as YAML. Otherwise nothing. */ -}}
 {{- define "agent.gatewayModel" -}}
 {{- $p := .Values.agent -}}
-{{- $g := $p.modelGateway | default dict -}}
-{{- if $g.enabled }}
-{{- if or $p.modelEndpoint $p.modelApiKeySecret }}{{ fail "agent.modelGateway.enabled sets the model server: leave agent.modelEndpoint and agent.modelApiKeySecret empty" }}{{ end -}}
+{{- if $p.modelGateway.enabled }}
+{{- if $p.modelEndpoint }}{{ fail (printf "agents.%s.modelEndpoint must be left out: modelGateway.enabled sets the model server" $p.name) }}{{ end -}}
+{{- if $p.modelApiKeySecret }}{{ fail (printf "agents.%s.modelApiKeySecret must be left out: modelGateway.enabled sets the model server" $p.name) }}{{ end -}}
 {{- $served := include "agent.gatewayServed" . | fromJsonArray -}}
-{{- range concat (list $p.model) ($p.fallbackModels | default list) }}
-{{- if not (hasPrefix "openai/" .) }}{{ fail (printf "With agent.modelGateway, agent.model and agent.fallbackModels start with openai/. Got %q" .) }}{{ end -}}
-{{- if not (has (trimPrefix "openai/" .) $served) }}{{ fail (printf "agent.modelGateway serves no model %q. It serves: %s" (trimPrefix "openai/" .) (join ", " $served)) }}{{ end -}}
+{{- range $i, $model := concat (list $p.model) ($p.fallbackModels | default list) }}
+{{- $field := ternary "model" (printf "fallbackModels[%d]" (sub $i 1)) (eq $i 0) -}}
+{{- if not (hasPrefix "openai/" $model) }}{{ fail (printf "agents.%s.%s must start with openai/ with modelGateway.enabled, got %q" $p.name $field $model) }}{{ end -}}
+{{- if not (has (trimPrefix "openai/" $model) $served) }}{{ fail (printf "agents.%s.%s: the model gateway serves no model %q. It serves: %s" $p.name $field (trimPrefix "openai/" $model) (join ", " $served)) }}{{ end -}}
 {{- end -}}
 {{- toYaml (dict
-  "modelEndpoint" (printf "http://model-gateway.%s.svc.cluster.local:4000/v1" (required "agent.namespace is required" $p.namespace))
+  "modelEndpoint" (printf "http://model-gateway.%s.svc.cluster.local:4000/v1" $p.namespace)
   "modelApiKeySecret" (dict "name" "model-gateway" "key" "key")) -}}
 {{- end -}}
 {{- end -}}
@@ -59,7 +67,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: {{ .wave | quote }}
 spec:
-  project: {{ required "project is required: the parent chart passes the project of the agent" .root.Values.project }}
+  project: {{ .root.Values.project }}
 {{- end }}
 
 {{- define "agent.destination" -}}

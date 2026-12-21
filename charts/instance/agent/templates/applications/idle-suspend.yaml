@@ -11,23 +11,24 @@ kind: Application
       releaseName: {{ $a.name }}-idle-suspend
       valuesObject:
         {{- $idle := dict
-          "actors" (list (dict "atespace" $a.atespace "name" $a.actorName))
+          "actors" (list (dict "atespace" $a.atespace "name" (include "agent.prAgentActorName" .)))
           "idleMinutes" $a.idleSuspend.idleMinutes
           "schedule" $a.idleSuspend.schedule
           "serviceAccount" (dict "name" (printf "%s-idle-suspend" $a.name))
           "substrate" (dict "namespace" .Values.substrate.namespace)
-          "image" (dict "digest" $a.registration.digest)
+          "image" (dict "digest" .Values.images.registration)
           "nodeSelector" .Values.substrate.nodeSelector -}}
         {{- if eq $a.type "opencode" -}}
         {{- /* An open tab keeps the router busy, so the probe asks each actor through the session gate whether a turn runs. */ -}}
         {{- $actors := list -}}
         {{- range $a.opencode.users }}{{ $actors = append $actors (dict "atespace" $a.atespace "name" .name) }}{{ end -}}
         {{- $_ := set $idle "actors" $actors -}}
-        {{- $_ := set $idle "busyProbe" (dict "enabled" true "url" (printf "http://%s-session-gate.%s.svc:8080" $a.name $a.namespace) "password" $a.opencode.serverPassword) -}}
+        {{- $_ := set $idle "busyProbe" (dict "enabled" true "url" (printf "http://%s-session-gate.%s.svc:8080" $a.name $a.namespace) "password" (include "agent.serverPassword" .)) -}}
         {{- else -}}
-        {{- $_ := set $idle "prometheus" (dict "url" (required "agent.idleSuspend.prometheusUrl is required when idle suspend is enabled" $a.idleSuspend.prometheusUrl)) -}}
+        {{- $_ := set $idle "prometheus" (dict "url" $a.idleSuspend.prometheusUrl) -}}
+        {{- if $a.idleSuspend.busySignal }}{{ $_ := set $idle "busy" (dict "enabled" true) }}{{ end -}}
         {{- end }}
-        {{- mergeOverwrite $idle $a.idleSuspend.helmValues | toYaml | nindent 8 }}
+        {{- toYaml $idle | nindent 8 }}
   destination:
     {{- include "agent.destination" $a | nindent 4 }}
   syncPolicy:

@@ -14,7 +14,7 @@ kind: Application
       releaseName: {{ $gate }}
       valuesObject:
         {{- $s := .Values.substrate.namespace -}}
-        {{- $baseHost := required "agent.opencode.baseHost is required, the host under which each user gets <name>.<baseHost>" $o.baseHost -}}
+        {{- $baseHost := $o.baseHost -}}
         {{- $users := list -}}
         {{- range $o.users }}
         {{- $user := dict "name" .name "host" (printf "%s.%s" .name $baseHost) "actor" (printf "%s/%s" $a.atespace .name) -}}
@@ -27,20 +27,20 @@ kind: Application
         {{- if $a.idleSuspend.enabled }}{{ $from = append $from (dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/instance" (printf "%s-idle-suspend" $a.name)))) }}{{ end -}}
         {{- $given := dict
           "name" $gate
-          "image" $o.sessionGate.image
+          "image" .Values.images.sessionGate
           "router" (printf "atenet-router.%s.svc:443" $s)
           "api" (printf "api.%s.svc:443" $s)
           "allowFrom" $from
           "nodeSelector" .Values.substrate.nodeSelector
           "routes" (dict
-            "forwardAuthUrl" (required "agent.opencode.access.forwardAuthUrl is required, the /oauth2/auth address of oauth2-proxy" $o.access.forwardAuthUrl)
+            "forwardAuthUrl" $o.access.forwardAuthUrl
             "middlewares" $o.access.middlewares
             "signInMiddlewares" $o.access.signInMiddlewares
             "entryPoints" $o.access.entryPoints
             "tlsSecretName" $o.access.tlsSecretName
-            "headers" (dict "Authorization" (printf "Basic %s" (printf "opencode:%s" $o.serverPassword | b64enc)))
+            "headers" (dict "Authorization" (printf "Basic %s" (printf "opencode:%s" (include "agent.serverPassword" .) | b64enc)))
             "users" $users) -}}
-        {{- mergeOverwrite (deepCopy $o.sessionGate.helmValues) $given | toYaml | nindent 8 }}
+        {{- toYaml $given | nindent 8 }}
   destination:
     {{- include "agent.destination" $a | nindent 4 }}
   syncPolicy:

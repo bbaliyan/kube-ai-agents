@@ -1,42 +1,228 @@
-{{- /* The agents with their defaults, as JSON. It fails on a name, a namespace or an actor that two agents share. A name must also not make an Application name that another agent or the substrate stack already has: each agent makes <name>-actor, <name>-registration and more. */ -}}
-{{- define "ai-agent.agents" -}}
-{{- $names := list -}}
-{{- $namespaces := list -}}
-{{- $actors := list -}}
-{{- $hosts := list -}}
-{{- $resolved := list -}}
-{{- $applications := list "substrate" "substrate-credential-policy" "substrate-install" "substrate-workers" -}}
-{{- range .Values.agents -}}
-{{- $name := required "every entry of agents needs a name" .name -}}
-{{- if not (has (default "" .type) (list "pr-agent" "opencode")) }}{{ fail (printf "agents[%s].type must be pr-agent or opencode, got %q" $name (default "" .type)) }}{{ end -}}
-{{- $agent := mergeOverwrite (dict "atespace" $name "namespace" $name) (deepCopy .) -}}
-{{- if has $name $names }}{{ fail (printf "two agents are named %q. Names must be unique" $name) }}{{ end -}}
-{{- if has $agent.namespace (list "argocd" $.Values.substrate.namespace) }}{{ fail (printf "agents[%s].namespace must not be argocd or the namespace of the control plane, got %q. The deployment account of an agent has broad rights in the namespace of the agent" $name $agent.namespace) }}{{ end -}}
-{{- if has $agent.namespace $namespaces }}{{ fail (printf "two agents use the namespace %q. Each agent needs its own namespace" $agent.namespace) }}{{ end -}}
-{{- /* An opencode agent has one actor for each user. */ -}}
-{{- $own := list (default "pr-agent" $agent.actorName) -}}
-{{- if eq $agent.type "opencode" }}
-{{- $own = list -}}
-{{- range dig "opencode" "users" list $agent }}
-{{- $own = append $own .name -}}
-{{- $host := printf "%s.%s" .name (dig "opencode" "baseHost" "" $agent) -}}
-{{- if has $host $hosts }}{{ fail (printf "two agents route the host %q. Each user host must be unique" $host) }}{{ end -}}
-{{- $hosts = append $hosts $host -}}
+{{- /* The defaults of the shared control plane. */ -}}
+{{- define "ai-agent.runtimeDefaults" -}}
+namespace: ate-system
+storage:
+  bucket: substrate-snapshots
+nodeSelector: {}
+# Any fixed level works. It is the same on every node.
+selinuxLevel: "s0:c100,c200"
+# A worker must be larger than the actor it runs.
+workers:
+  replicas: 2
+  cpu: "2"
+  memory: 4Gi
+monitoring:
+  # A cluster without the GKE operator needs the stub of its PodMonitoring CRD.
+  crdStub: true
+  # The label that Prometheus selects PodMonitors by.
+  podMonitorLabels:
+    release: prometheus
+{{- end -}}
+
+{{- /* The image pins of the release. registration is the digest of the registration image, which the idle suspend uses too. */ -}}
+{{- define "ai-agent.imageDefaults" -}}
+prAgent: pragent/pr-agent:0.51.0-gitlab_webhook@sha256:b86902d057a6729cb45fe6f1a04370e3d000439d801aac7a7c9bcae5acd9ee1e
+opencodeAgent: ghcr.io/bbaliyan/kube-ai-agents/opencode-agent:main-c12f74e@sha256:a9766222eb7d06640732ff9dcb2060be64823ad8b23070e0d926591b3def856f
+sessionGate: ghcr.io/bbaliyan/kube-ai-agents/session-gate:main-c12f74e@sha256:dff45f88e8dd07be98f1b0268828546e5539986920335d01628eb0c445a2c9b9
+registration: sha256:850b5ef7b1767d6dde7d4dc258316f9db13a19098ca08716bc231b35fb5df204
+{{- end -}}
+
+{{- /* The defaults of an instance of both types. */ -}}
+{{- define "ai-agent.instanceDefaults" -}}
+cpuMillicores: 1000
+memoryBytes: 2147483648
+modelTimeoutSeconds: 300
+modelGateway:
+  enabled: false
+  routes: []
+  mock:
+    enabled: true
+  trustedCaPem: ""
+idleSuspend:
+  enabled: false
+  idleMinutes: 10
+  schedule: "*/1 * * * *"
+registration:
+  unregister: false
+{{- end -}}
+
+{{- define "ai-agent.prAgentDefaults" -}}
+modelEndpoint: ""
+modelApiKeySecret: {}
+fallbackModels: []
+idleSuspend:
+  prometheusUrl: ""
+  busySignal: false
+metricsEndpoint: ""
+metricsApiKeySecret: {}
+metricsCollector:
+  enabled: false
+dashboard:
+  enabled: false
+metricsEnvironment: production
+contextLength: 16000
+modelContextLengths: {}
+runDetails: true
+largeReviews: true
+maxReviewCalls: 20
+modelStreaming: false
+gitlabExtraUrls: []
+globalSettingsRepo: ""
+useGroupSettingsFile: false
+egressTrustBundle: false
+{{- end -}}
+
+{{- define "ai-agent.webhookDefaults" -}}
+port: 8080
+retries: 2
+perTryTimeoutSeconds: 60
+timeoutSeconds: 190
+accessLog:
+  enabled: true
+{{- end -}}
+
+{{- define "ai-agent.opencodeDefaults" -}}
+opencode:
+  objectStoreUrl: ""
+  connectors: {}
+  mockMcp:
+    enabled: false
+  access:
+    middlewares: []
+    signInMiddlewares: []
+    entryPoints: [websecure]
+    tlsSecretName: ""
+    ingressFrom:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: traefik
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/name: traefik
+{{- end -}}
+
+{{- /* Sets in the first map every key of the second that it does not have. A false or a 0 that is set stays. */ -}}
+{{- define "ai-agent.default" -}}
+{{- $into := index . 0 -}}
+{{- range $key, $value := index . 1 -}}
+{{- if not (hasKey $into $key) }}{{ $_ := set $into $key $value -}}
+{{- else if and (kindIs "map" $value) (kindIs "map" (get $into $key)) }}{{ include "ai-agent.default" (list (get $into $key) $value) -}}
 {{- end -}}
 {{- end -}}
-{{- range $own }}
-{{- $actor := printf "%s/%s" $agent.atespace . -}}
-{{- if has $actor $actors }}{{ fail (printf "two agents use the actor %q. An actor name must be unique in its atespace" $actor) }}{{ end -}}
-{{- $actors = append $actors $actor -}}
 {{- end -}}
-{{- range $suffix := list "" "-actor" "-registration" "-idle-suspend" "-webhook" "-metrics" "-model-gateway" "-session-gate" "-mock-mcp" -}}
-{{- $application := printf "%s%s" $name $suffix -}}
-{{- if has $application $applications }}{{ fail (printf "agents[%s] would make an Application named %q, which another agent or the substrate stack already has. Choose a name that is not another name plus -actor, -registration, -idle-suspend, -webhook, -metrics, -model-gateway, -session-gate or -mock-mcp" $name $application) }}{{ end -}}
-{{- $applications = append $applications $application -}}
+
+{{- /* A CPU quantity in millicores. */ -}}
+{{- define "ai-agent.millicores" -}}
+{{- $q := toString . -}}
+{{- if regexMatch `^[0-9]+m$` $q }}{{ trimSuffix "m" $q | int64 -}}
+{{- else if regexMatch `^[0-9]+(\.[0-9]+)?$` $q }}{{ mulf (float64 $q) 1000 | int64 -}}
+{{- else }}{{ fail (printf "runtime.workers.cpu %q is not a CPU quantity" $q) -}}
 {{- end -}}
-{{- $names = append $names $name -}}
-{{- $namespaces = append $namespaces $agent.namespace -}}
-{{- $resolved = append $resolved $agent -}}
 {{- end -}}
-{{- toJson $resolved -}}
+
+{{- /* A memory quantity in bytes. */ -}}
+{{- define "ai-agent.bytes" -}}
+{{- if not (kindIs "string" .) }}{{ int64 . -}}
+{{- else -}}
+{{- if not (regexMatch `^[0-9]+(\.[0-9]+)?(Ki|Mi|Gi|Ti|k|M|G|T)?$` .) }}{{ fail (printf "runtime.workers.memory %q is not a memory quantity" .) }}{{ end -}}
+{{- $units := dict "" 1 "k" 1000 "M" 1000000 "G" 1000000000 "T" 1000000000000 "Ki" 1024 "Mi" 1048576 "Gi" 1073741824 "Ti" 1099511627776 -}}
+{{- mulf (regexFind `^[0-9.]+` . | float64) (get $units (regexFind `[A-Za-z]*$` .)) | int64 -}}
+{{- end -}}
+{{- end -}}
+
+{{- /*
+The stack with its defaults, as JSON: runtime, images and agents, a list in the order of the keys. Every derived list
+comes from it, so the order of a values file changes nothing. It fails on every rule that compares instances or that
+reads a resolved value. The chart of an instance checks the rules that read two fields of one instance.
+*/ -}}
+{{- define "ai-agent.stack" -}}
+{{- $runtime := deepCopy (.Values.runtime | default dict) -}}
+{{- include "ai-agent.default" (list $runtime (include "ai-agent.runtimeDefaults" . | fromYaml)) -}}
+{{- $images := deepCopy (.Values.images | default dict) -}}
+{{- include "ai-agent.default" (list $images (include "ai-agent.imageDefaults" . | fromYaml)) -}}
+{{- $given := .Values.agents | default dict -}}
+{{- $workerCPU := include "ai-agent.millicores" $runtime.workers.cpu | int64 -}}
+{{- $workerMemory := include "ai-agent.bytes" $runtime.workers.memory | int64 -}}
+{{- $stackApplications := list "substrate" "substrate-credential-policy" "substrate-install" "substrate-workers" -}}
+{{- $applications := dict -}}
+{{- $namespaces := dict -}}
+{{- $agents := list -}}
+{{- range $key := keys $given | sortAlpha -}}
+{{- $raw := get $given $key -}}
+{{- $a := deepCopy $raw -}}
+{{- $_ := set $a "name" $key -}}
+{{- $_ := set $a "atespace" $key -}}
+{{- if not (hasKey $a "namespace") }}{{ $_ := set $a "namespace" $key }}{{ end -}}
+{{- include "ai-agent.default" (list $a (include "ai-agent.instanceDefaults" $ | fromYaml)) -}}
+{{- $typeDefaults := ternary "ai-agent.opencodeDefaults" "ai-agent.prAgentDefaults" (eq $a.type "opencode") -}}
+{{- include "ai-agent.default" (list $a (include $typeDefaults $ | fromYaml)) -}}
+{{- if hasKey $a "webhook" }}{{ include "ai-agent.default" (list $a.webhook (include "ai-agent.webhookDefaults" $ | fromYaml)) }}{{ end -}}
+{{- /* The Applications that the instance makes, or that the bootstrap makes for it. */ -}}
+{{- $suffixes := list "" "-actor" "-registration" "-idle-suspend" "-webhook" "-metrics" "-model-gateway" "-session-gate" "-mock-mcp" -}}
+{{- if eq $a.type "opencode" }}{{ $suffixes = append $suffixes "-oauth2-proxy" }}{{ end -}}
+{{- range $suffix := $suffixes -}}
+{{- $application := printf "%s%s" $key $suffix -}}
+{{- if has $application $stackApplications }}{{ fail (printf "agents.%s makes the Application %q, which the stack makes" $key $application) }}{{ end -}}
+{{- if hasKey $applications $application }}{{ fail (printf "agents.%s makes the Application %q, which agents.%s already makes" $key $application (get $applications $application)) }}{{ end -}}
+{{- $_ := set $applications $application $key -}}
+{{- end -}}
+{{- /* The deployment account of an instance has broad rights in its namespace. */ -}}
+{{- if or (has $a.namespace (list "argocd" "default" $runtime.namespace)) (hasPrefix "kube-" $a.namespace) }}{{ fail (printf "agents.%s.namespace %q is reserved" $key $a.namespace) }}{{ end -}}
+{{- if hasKey $namespaces $a.namespace }}{{ fail (printf "agents.%s.namespace %q is also the namespace of agents.%s" $key $a.namespace (get $namespaces $a.namespace)) }}{{ end -}}
+{{- $_ := set $namespaces $a.namespace $key -}}
+{{- if ge (int64 $a.cpuMillicores) $workerCPU }}{{ fail (printf "runtime.workers.cpu %q is not larger than the CPU of agents.%s (%dm)" (toString $runtime.workers.cpu) $key (int64 $a.cpuMillicores)) }}{{ end -}}
+{{- if ge (int64 $a.memoryBytes) $workerMemory }}{{ fail (printf "runtime.workers.memory %q is not larger than the memory of agents.%s (%d bytes)" (toString $runtime.workers.memory) $key (int64 $a.memoryBytes)) }}{{ end -}}
+{{- /* The gateway ends its call before the caller gives up and retries. */ -}}
+{{- $explicit := hasKey ($raw.modelGateway | default dict) "timeoutSeconds" -}}
+{{- if not $explicit }}{{ $_ := set $a.modelGateway "timeoutSeconds" (sub (int $a.modelTimeoutSeconds) 10) }}{{ end -}}
+{{- if $a.modelGateway.enabled -}}
+{{- if lt (int $a.modelGateway.timeoutSeconds) 1 -}}
+{{- if $explicit }}{{ fail (printf "agents.%s.modelGateway.timeoutSeconds must be at least 1" $key) }}{{ end -}}
+{{- fail (printf "agents.%s.modelTimeoutSeconds (%d) is too short: the default modelGateway.timeoutSeconds is below 1" $key (int $a.modelTimeoutSeconds)) -}}
+{{- end -}}
+{{- if ge (int $a.modelGateway.timeoutSeconds) (int $a.modelTimeoutSeconds) }}{{ fail (printf "agents.%s.modelGateway.timeoutSeconds (%d) must be below modelTimeoutSeconds (%d)" $key (int $a.modelGateway.timeoutSeconds) (int $a.modelTimeoutSeconds)) }}{{ end -}}
+{{- end -}}
+{{- with $a.webhook -}}
+{{- /* Envoy waits at most 5 seconds before a retry, so the tries and the waits must fit in the total. */ -}}
+{{- $needed := add (mul (add1 (int .retries)) (int .perTryTimeoutSeconds)) (mul (int .retries) 5) -}}
+{{- if lt (int .timeoutSeconds) (int $needed) }}{{ fail (printf "agents.%s.webhook.timeoutSeconds (%d) is too short for the tries and the back-off, which need %d" $key (int .timeoutSeconds) (int $needed)) }}{{ end -}}
+{{- end -}}
+{{- if eq $a.type "opencode" -}}
+{{- $users := dict -}}
+{{- range $i, $user := $a.opencode.users -}}
+{{- if hasKey $users $user.name }}{{ fail (printf "agents.%s.opencode.users[%d].name %q is also the name of users[%d]" $key $i $user.name (int (get $users $user.name))) }}{{ end -}}
+{{- $_ := set $users $user.name $i -}}
+{{- end -}}
+{{- end -}}
+{{- $agents = append $agents $a -}}
+{{- end -}}
+{{- include "ai-agent.hosts" $agents -}}
+{{- toJson (dict "runtime" $runtime "images" $images "agents" $agents) -}}
+{{- end -}}
+
+{{- /* Fails when two instances would route one host. The login host of an opencode instance is auth.<baseHost>. */ -}}
+{{- define "ai-agent.hosts" -}}
+{{- $baseHosts := dict -}}
+{{- $logins := dict -}}
+{{- $hosts := dict -}}
+{{- range $a := . -}}
+{{- if eq $a.type "opencode" -}}
+{{- $base := lower $a.opencode.baseHost -}}
+{{- if hasKey $baseHosts $base }}{{ fail (printf "agents.%s.opencode.baseHost %q is also the baseHost of agents.%s" $a.name $base (get $baseHosts $base)) }}{{ end -}}
+{{- $_ := set $baseHosts $base $a.name -}}
+{{- $_ := set $logins (printf "auth.%s" $base) $a.name -}}
+{{- range $i, $user := $a.opencode.users -}}
+{{- if eq $user.name "auth" }}{{ fail (printf "agents.%s.opencode.users[%d].name \"auth\" is the login host auth.%s" $a.name $i $base) }}{{ end -}}
+{{- $_ := set $hosts (lower (printf "%s.%s" $user.name $base)) $a.name -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- range $a := . -}}
+{{- if dig "ingressRoute" "enabled" false ($a.webhook | default dict) -}}
+{{- $host := dig "ingressRoute" "host" "" $a.webhook | lower -}}
+{{- if hasKey $logins $host }}{{ fail (printf "agents.%s.webhook.ingressRoute.host %q is also the login host of agents.%s" $a.name $host (get $logins $host)) }}{{ end -}}
+{{- if hasKey $hosts $host }}{{ fail (printf "agents.%s.webhook.ingressRoute.host %q is also used by agents.%s" $a.name $host (get $hosts $host)) }}{{ end -}}
+{{- $_ := set $hosts $host $a.name -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}

@@ -1,5 +1,6 @@
 {{- $a := .Values.agent }}
-{{- if and $a.dashboard.enabled (not $a.metricsCollector.enabled) }}{{ fail "agent.dashboard.enabled needs agent.metricsCollector.enabled: the dashboard reads the metrics of the collector" }}{{ end }}
+{{- if eq $a.type "pr-agent" }}
+{{- if and $a.dashboard.enabled (not $a.metricsCollector.enabled) }}{{ fail (printf "agents.%s.dashboard.enabled needs agents.%s.metricsCollector.enabled: the dashboard reads the metrics of the collector" $a.name $a.name) }}{{ end }}
 {{- if $a.metricsCollector.enabled }}
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -13,8 +14,8 @@ kind: Application
       valuesObject:
         {{- $given := $a.metricsApiKeySecret -}}
         {{- $secret := dict "generateToken" (not $given) "secret" (dict "name" (default "pr-agent-metrics" $given.name) "key" (default "password" $given.key)) -}}
-        {{- $dashboard := dict "dashboard" (dict "enabled" $a.dashboard.enabled "name" $a.name "actor" (printf "%s/%s" $a.atespace $a.actorName) "substrateNamespace" .Values.substrate.namespace) -}}
-        {{- mergeOverwrite (deepCopy $a.metricsCollector.helmValues) $secret $dashboard | toYaml | nindent 8 }}
+        {{- $dashboard := dict "dashboard" (dict "enabled" $a.dashboard.enabled "name" $a.name "actor" (printf "%s/%s" $a.atespace (include "agent.prAgentActorName" .)) "substrateNamespace" .Values.substrate.namespace) -}}
+        {{- toYaml (merge $secret $dashboard) | nindent 8 }}
   destination:
     {{- include "agent.destination" $a | nindent 4 }}
   syncPolicy:
@@ -27,4 +28,5 @@ kind: Application
       backoff:
         duration: 1m
         maxDuration: 10m
+{{- end }}
 {{- end }}

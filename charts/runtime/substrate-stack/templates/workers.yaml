@@ -16,19 +16,20 @@ spec:
     path: charts/substrate-workers
     helm:
       valuesObject:
+        {{- $runtime := .Values.runtime -}}
         {{- $workers := dict
-          "pool" (dict "name" "gvisor" "nodeSelector" .Values.substrate.nodeSelector)
+          "pool" (dict "name" "gvisor" "nodeSelector" $runtime.nodeSelector)
           "workers" (dict
-            "replicas" .Values.substrate.workers.replicas
-            "cpu" (.Values.substrate.workers.cpu | toString)
-            "memory" .Values.substrate.workers.memory)
+            "replicas" $runtime.workers.replicas
+            "cpu" ($runtime.workers.cpu | toString)
+            "memory" $runtime.workers.memory)
           "selinux" (dict "enabled" true "type" "container_engine_t") -}}
         {{- /* The idle suspend reads the metrics of the control plane, which upstream scrapes only on GKE. */ -}}
-        {{- range .Values.agents }}{{ if .idleSuspend }}{{ $_ := set $workers "observability" (dict "enabled" true "podMonitorLabels" $.Values.substrate.podMonitorLabels) }}{{ end }}{{ end }}
-        {{- mergeOverwrite $workers .Values.substrate.workers.helmValues | toYaml | nindent 8 }}
+        {{- range .Values.agents }}{{ if .idleSuspend }}{{ $_ := set $workers "observability" (dict "enabled" true "podMonitorLabels" $runtime.monitoring.podMonitorLabels) }}{{ end }}{{ end }}
+        {{- toYaml $workers | nindent 8 }}
   destination:
     server: https://kubernetes.default.svc
-    namespace: {{ .Values.substrate.namespace }}
+    namespace: {{ .Values.runtime.namespace }}
   syncPolicy:
     automated:
       prune: true

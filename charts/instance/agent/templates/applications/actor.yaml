@@ -12,7 +12,7 @@ kind: Application
         {{- $actors := dict
           "snapshotStorageLocation" (printf "objectstore://%s" .Values.substrate.bucket)
           "actors" (include "agent.actors" . | fromJsonArray) -}}
-        {{- mergeOverwrite $actors $a.actorHelmValues | toYaml | nindent 8 }}
+        {{- toYaml $actors | nindent 8 }}
   destination:
     {{- include "agent.destination" $a | nindent 4 }}
   syncPolicy:
