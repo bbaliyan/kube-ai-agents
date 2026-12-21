@@ -6,8 +6,8 @@ sources:
     revision: "4a1706755dbb9aab05c9c810fe90e5c5543fc4da"
   substrate:
     repoURL: https://github.com/bbaliyan/kube-agent-substrate
-    revision: "849c209804075b8f5c108b2d161514a4e12b747a"
-    installImageDigest: sha256:6fda64191c633619c16ce8436ed7601b65115abd4b62fc37b64d3b7452414a58
+    revision: "0377f70be510e2e5c0600410d4f40d1421e441ec"
+    installImageDigest: sha256:b30132d0a37a197df3a9bb71de348ad7f479b00b00c6e271c5cf02526bd6e757
 runtime:
   storage:
     endpoint: http://s3.example.test:9000

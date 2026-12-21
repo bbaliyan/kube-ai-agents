@@ -263,7 +263,7 @@ done
 [ "$(install_value "$work/external/stack.yaml" config.atenet.egress.upstreamCABundleConfigMap)" = agent-trust-roots/roots.pem ]
 is "the external-gitlab example gives the install the ConfigMap with the roots of the private CA" "$?" "$(install_value "$work/external/stack.yaml" config.atenet.egress)"
 [ "$(install_value "$work/external/stack.yaml" storage.bucket) $(install_value "$work/external/stack.yaml" storage.s3Compatible.endpoint) $(install_value "$work/external/stack.yaml" image.digest)" \
-  = 'agent-snapshots https://s3.example.test sha256:6fda64191c633619c16ce8436ed7601b65115abd4b62fc37b64d3b7452414a58' ] \
+  = 'agent-snapshots https://s3.example.test sha256:b30132d0a37a197df3a9bb71de348ad7f479b00b00c6e271c5cf02526bd6e757' ] \
   && grep -q 'snapshotStorageLocation: s3://agent-snapshots/actors$' "$work/external/reviewer.yaml" \
   && [ "$(grep -c 'snapshotStorageLocation: s3://agent-snapshots/actors$' "$work/external/coder.yaml")" -eq 2 ]
 is "the S3-compatible store of the runtime reaches the install, the actors and the registration, with the pinned install image" "$?"

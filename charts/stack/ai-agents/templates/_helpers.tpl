@@ -24,7 +24,7 @@ monitoring:
 prAgent: pragent/pr-agent:0.51.0-gitlab_webhook@sha256:b86902d057a6729cb45fe6f1a04370e3d000439d801aac7a7c9bcae5acd9ee1e
 opencodeAgent: ghcr.io/bbaliyan/kube-ai-agents/opencode-agent:main-c12f74e@sha256:a9766222eb7d06640732ff9dcb2060be64823ad8b23070e0d926591b3def856f
 sessionGate: ghcr.io/bbaliyan/kube-ai-agents/session-gate:main-c12f74e@sha256:dff45f88e8dd07be98f1b0268828546e5539986920335d01628eb0c445a2c9b9
-registration: sha256:850b5ef7b1767d6dde7d4dc258316f9db13a19098ca08716bc231b35fb5df204
+registration: sha256:1dd73ddaaacc8fd8f6e88cd6efb64b31dae8e907759522a2885396f884abeee9
 {{- end -}}
 
 {{- /* The defaults of an instance of both types. */ -}}
