@@ -71,7 +71,12 @@ The code of the inline patch of pr-agent is `files/pr-agent/actor_patch.py`.
 7. Check the places that switch on the type, and add the type where it differs: `agent.gatewayServed` in `_helpers.tpl`, the access bindings in `applications/registration.yaml`, the probe in `applications/idle-suspend.yaml`, the flags in `charts/stack/ai-agents/templates/substrate.yaml` and the `agentType` values of `charts/services/model-gateway` (the enum in its schema and the files in `files/mock/` and `files/scripts/`).
 8. Add the keys of the type to `values.yaml` and to both schemas.
 9. Add `tests/values/ai-agents/<type>.yaml`, and add the type to `tests/values/ai-agents/mixed.yaml`.
-10. Run `make test-commit`. The check `tests/render.sh` fails if a chart is not reached by an Application, if two charts share a directory name, or if one agent renders differently beside another agent.
+10. Extend the four explicit cases in `tests/render.sh`. Adding a fixture alone does not run these checks.
+    - Add the deployment to the `deployed` loop for RBAC and admission checks.
+    - Add the fixture to the `stack` loop to render its child Applications.
+    - Compare the agent alone and in the mixed stack. Check isolation against each other agent.
+    - Add the agent to `namespaces` and check its identity, project and sync waves.
+11. Run `make test-commit`. Verify that the new cases run and that every chart is reached.
 
 The Applications `substrate` and one for each agent use the shared project `ai-agents-stack`. It allows this repository, the Agent Substrate repository, and the namespaces `argocd`, of the control plane and of each agent. Each agent also has its own project, named `ai-agent-<name>`. The project allows the same repositories, the namespace of the agent and of the control plane, and no cluster-scoped kind. Every child Application of the agent uses that project. The parent passes its name to the `agent` chart in the value `project`.
 
