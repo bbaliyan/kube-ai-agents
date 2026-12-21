@@ -1,4 +1,4 @@
-"""The values schemas of the parent chart and of the chart of one instance. Offline: it needs helm and Python only.
+"""The values schemas of the parent chart and of the chart of one instance. Offline: it needs Helm and Python with PyYAML.
 
 helm-unittest cannot assert the path of a schema error, and a render of the real charts would mix template errors into
 the result. So each case runs `helm template` on a temporary chart that holds one schema and no template.
@@ -11,7 +11,9 @@ import subprocess
 import tempfile
 import unittest
 
-CHARTS = pathlib.Path(__file__).resolve().parents[2] / "charts"
+import yaml
+
+CHARTS = pathlib.Path(__file__).resolve().parents[1] / "charts"
 PARENT = CHARTS / "stack" / "ai-agents"
 CHILD = CHARTS / "instance" / "agent"
 DIGEST = "sha256:" + "3" * 64
@@ -82,6 +84,11 @@ class SchemaCase(unittest.TestCase):
 
 class Parent(SchemaCase):
     chart = PARENT
+
+    def test_parent_defaults_cannot_hide_null_overrides(self):
+        # Helm removes nulls over chart defaults before validating the schema.
+        # Keep optional defaults in the resolver so explicit nulls remain visible.
+        self.assertEqual(yaml.safe_load((PARENT / "values.yaml").read_text()), {"agents": {}})
 
     def test_valid_stacks(self):
         self.accepts(STACK)
