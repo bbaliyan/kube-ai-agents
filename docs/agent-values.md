@@ -93,7 +93,7 @@ Each pin has a default in the chart. Set one to use your own image.
 |---|---|---|
 | `allowFrom` | required | One or more NetworkPolicy senders: `namespaceSelector`, `podSelector`, or `ipBlock` with `cidr` and `except`. |
 | `port` | `8080` | The port of the shim. |
-| `retries`, `perTryTimeoutSeconds`, `timeoutSeconds` | `2`, `60`, `190` | The retry policy. The total must hold every try and 5 seconds of wait between tries. |
+| `retries`, `perTryTimeoutSeconds`, `timeoutSeconds` | `5`, `60`, `385` | The retry policy between the shim and the agent. GitLab does not wait for it. The total must hold every try and 5 seconds of wait between tries. |
 | `accessLog.enabled` | `true` | One log line for each request. |
 | `ingressRoute` | off | `enabled`, `host` (required when on), `entryPoints` (`[websecure]`), `tlsSecretName`. |
 | `pipeline` | off | `enabled`, `issuer`, `jwksUri`, `namespacePaths` (required when on), `audiences` (`[pr-agent]`), `jwksCa` (`name`, `key`, default `ca.crt`). |

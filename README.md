@@ -400,14 +400,30 @@ What the policy does not do:
 Also:
 
 - Probes need no entry. They come from the node of the shim.
-- The shim has no metrics port, so Prometheus needs no entry.
+- Prometheus needs no entry. With `metricsCollector.enabled`, the chart adds the metrics port for the Prometheus in the namespace `prometheus`.
 - The registration and idle suspend Jobs do not call the shim.
 - Your CNI must enforce NetworkPolicy. Without that, the policy has no effect.
 - On some CNIs, such as Cilium, an `ipBlock` matches no pod and no node. Use selectors for pods. A controller on the host network can need a policy of your CNI.
 
+## A lost review request
+
+GitLab waits 10 seconds for the answer to a webhook and never sends it again. The wake of a suspended agent takes about 1 second, but 15 to 25 seconds when the node has dropped the image of the agent. So the shim answers GitLab with 202 as soon as the token is right. Then it delivers the request and tries again up to `webhook.retries` times. In GitLab, a 202 means only that the shim has the request.
+
+A CI job that calls the pipeline route does not have this limit. It waits for the agent and gets its answer.
+
+If every try fails, the request is lost. The access log has a line with the final status. With `metricsCollector.enabled`, the shim also has a metric and a ServiceMonitor. This expression finds a lost request:
+
+```
+sum by (namespace, service) (increase(envoy_http_downstream_rq_xx{envoy_http_conn_manager_prefix="delivery", envoy_response_code_class!="2"}[15m])) > 0
+```
+
+To get the review, write the comment again.
+
+An update of the shim gives the old pod 60 seconds to deliver what it accepted. A shim that is killed loses what it did not deliver yet.
+
 ## Webhook access log
 
-The shim writes one JSON line to stdout for each request, but not for the probes. A line holds the time, the method, the route (`webhook` or `pipeline`), the path without the query, the status, the Envoy response flags, the duration in milliseconds, the number of tries, the router address, and the headers `X-Gitlab-Event` and `X-Gitlab-Event-UUID`. It never holds `X-Gitlab-Token` or an auth header. To turn it off, set `webhook.accessLog.enabled: false`.
+The shim writes one JSON line to stdout for each request, but not for the probes. The line of an accepted webhook comes when its delivery ends, with the final status. A line holds the time, the method, the route (`webhook` or `pipeline`), the path without the query, the status, the Envoy response flags, the duration in milliseconds, the number of tries, the router address, and the headers `X-Gitlab-Event` and `X-Gitlab-Event-UUID`. It never holds `X-Gitlab-Token` or an auth header. To turn it off, set `webhook.accessLog.enabled: false`.
 
 ## Names
 
@@ -680,6 +696,8 @@ make test-commit
 - `make charts` finds every `Chart.yaml` under `charts/`, lints each chart and validates what it renders, with the test values in `tests/values/<directory of the chart>/`. A new chart needs no entry in the Makefile.
 - `make test-charts` runs the helm-unittest tests of every chart that has a `tests/*_test.yaml`, among them those of `substrate-idle-suspend`.
 - `make test-scripts` runs the unit tests of the patch (`tests/test_actor_patch.py`) and of the scripted mock (`tests/test_scripted_mock.py`), the idle suspend script against stubs of `kubectl-ate` and `curl` (`charts/services/idle-suspend/tests/idle_suspend_test.sh`, which needs bash and jq) and `tests/render.sh`. It renders the parent, the stack and each agent for the two GitLab examples and for the stacks in `tests/values/ai-agents/` (pr-agent, OpenCode and both), and it checks the failures, the ownership of each agent and that every chart is reached by an Application. `tests/test_examples.py` renders every file in `examples/` through every chart of this repository below the parent. `tests/test_keyed_schema.py`, `tests/test_contract.py` and `tests/test_storage.py` check the values schema, the contract cases in `tests/contract/` and the storage profiles.
+
+`make test-shim` needs Docker. It runs the webhook shim with the config of the chart against a router that is slow or fails. `make test-images` includes it.
 
 The charts are not applied to a cluster by these checks. To test an agent on a cluster without a model server, use the mock model: see [Test an agent without a model](#test-an-agent-without-a-model).
 

@@ -99,6 +99,17 @@
       "additionalProperties": false,
       "properties": { "enabled": { "type": "boolean" } }
     },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "port", "allowScrapeFrom"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "port": { "$ref": "#/definitions/port" },
+        "allowScrapeFrom": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/networkPolicyPeer" } },
+        "serviceMonitorLabels": { "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    },
     "resources": { "type": "object" },
     "allowFrom": { "type": "array", "items": { "$ref": "#/definitions/networkPolicyPeer" } },
     "pipeline": {

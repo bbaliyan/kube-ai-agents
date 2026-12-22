@@ -12,7 +12,7 @@ app.kubernetes.io/part-of: pr-agent
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end -}}
 
-{{- /* The Envoy config. The Lua filter reads the real secret from a file on every request, so a rotated Secret takes effect at once. LuaJIT has no ~ or | operators, so the compare uses the bit library. The compare checks every byte and does not stop at the first difference. The filter removes trailing white space from the file, so a Secret that ends in a new line still matches. A retry can deliver one webhook twice, and a cold start makes that likely. The actor tolerates that: a second review is a smaller loss than a lost review. */ -}}
+{{- /* The Envoy config. The Lua filter reads the real secret from a file on every request, so a rotated Secret takes effect at once. LuaJIT has no ~ or | operators, so the compare uses the bit library. The compare checks every byte and does not stop at the first difference. The filter removes trailing white space from the file, so a Secret that ends in a new line still matches. GitLab waits 10 seconds for an answer and never sends a webhook again, and a wake of the actor can take longer. So the filter answers 202 at once and hands the request to the listener delivery, which has the time to try again. Nobody waits for that result: the access log and the metric of the listener show it. A retry can deliver one webhook twice, and a cold start makes that likely. The actor tolerates that: a second review is a smaller loss than a lost review. */ -}}
 {{- define "pr-agent-webhook.envoy" -}}
 {{- $v := .Values -}}
 {{- $retries := $v.retries | int -}}
@@ -23,11 +23,18 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- fail (printf "timeoutSeconds (%d) is too short for %d tries of %d seconds plus up to 5 seconds of back-off between them" $total (add1 $retries) $perTry) -}}
 {{- end -}}
 node: {id: webhook-shim, cluster: webhook-shim}
+{{- if $v.metrics.enabled }}
+admin:
+  address:
+    pipe: {path: /tmp/admin.sock}
+{{- end }}
 static_resources:
   listeners:
     - name: webhook
       address:
         socket_address: {address: 0.0.0.0, port_value: {{ $v.port }}}
+      # The filter holds the whole body, and answers 413 to a larger one. A comment in GitLab can have a million characters.
+      per_connection_buffer_limit_bytes: 8388608
       filter_chains:
         - filters:
             - name: envoy.filters.network.http_connection_manager
@@ -36,7 +43,7 @@ static_resources:
                 stat_prefix: webhook
 {{- if dig "accessLog" "enabled" true .Values.AsMap }}
                 access_log:
-                  {{- include "pr-agent-webhook.accessLog" . | nindent 18 }}
+                  {{- include "pr-agent-webhook.accessLog" (list . "accepted") | nindent 18 }}
 {{- end }}
                 route_config:
                   virtual_hosts:
@@ -48,10 +55,10 @@ static_resources:
 {{- if $v.pipeline.enabled }}
                         {{- include "pr-agent-webhook.pipelineRoute" . | nindent 24 }}
 {{- end }}
+                        # The Lua filter answers every request of this route. If it ever fails, nothing passes.
                         - name: webhook
                           match: {prefix: /}
-                          route:
-                            {{- include "pr-agent-webhook.routeAction" . | nindent 28 }}
+                          direct_response: {status: 500}
                 http_filters:
 {{- if $v.pipeline.enabled }}
                   {{- include "pr-agent-webhook.pipelineFilters" . | nindent 18 }}
@@ -81,11 +88,71 @@ static_resources:
                             end
                             h:headers():replace("x-gitlab-token", {{ $v.hopToken | quote }})
                             h:headers():replace("ate-target-actor", {{ printf "%s/%s" $v.actor.atespace $v.actor.name | quote }})
+                            local headers = {}
+                            for key, value in pairs(h:headers()) do headers[key] = value end
+                            headers["content-length"] = nil
+                            headers["transfer-encoding"] = nil
+                            local body = h:body()
+                            h:httpCall("delivery", headers, body and body:getBytes(0, body:length()) or "", {asynchronous = true, timeout_ms = {{ mul (add $total 5) 1000 }}})
+                            h:respond({[":status"] = "202"}, "accepted\n")
                           end
                   - name: envoy.filters.http.router
                     typed_config:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+    # An accepted webhook on its way to the actor. Only this Envoy can open the socket.
+    - name: delivery
+      address:
+        pipe: {path: /tmp/delivery.sock}
+      per_connection_buffer_limit_bytes: 8388608
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: delivery
+                # The default ends a request that waits for 5 minutes. The timeout of the route is the limit here.
+                stream_idle_timeout: 0s
+{{- if dig "accessLog" "enabled" true .Values.AsMap }}
+                access_log:
+                  {{- include "pr-agent-webhook.accessLog" (list . "") | nindent 18 }}
+{{- end }}
+                route_config:
+                  virtual_hosts:
+                    - name: delivery
+                      domains: ["*"]
+                      routes:
+                        - name: webhook
+                          match: {prefix: /}
+                          route:
+                            {{- include "pr-agent-webhook.routeAction" . | nindent 28 }}
+                http_filters:
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+{{- if $v.metrics.enabled }}
+    {{- include "pr-agent-webhook.metricsListener" . | nindent 4 }}
+{{- end }}
   clusters:
+    - name: delivery
+      type: STATIC
+      load_assignment:
+        cluster_name: delivery
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    pipe: {path: /tmp/delivery.sock}
+{{- if $v.metrics.enabled }}
+    - name: admin
+      type: STATIC
+      load_assignment:
+        cluster_name: admin
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    pipe: {path: /tmp/admin.sock}
+{{- end }}
 {{- if $v.pipeline.enabled }}
     {{- include "pr-agent-webhook.jwksCluster" . | nindent 4 }}
 {{- end }}
@@ -141,10 +208,21 @@ resources:
 
 {{- /* The format names each field, so a header that holds a secret (X-Gitlab-Token, Authorization) never reaches the log. path is the path after a rewrite: the original path would come from x-envoy-original-path, which a caller can set, so route names the route. The caps keep a caller from writing long lines without the secret. */ -}}
 {{- define "pr-agent-webhook.accessLog" -}}
+{{- $handedOver := index . 1 -}}
 - name: envoy.access_loggers.stdout
   filter:
+{{- if $handedOver }}
+    # An accepted webhook gets its line from the listener delivery, with the final status.
+    and_filter:
+      filters:
+        - header_filter:
+            header: {name: ":path", string_match: {exact: /healthz}, invert_match: true}
+        - status_code_filter:
+            comparison: {op: NE, value: {default_value: 202, runtime_key: webhook.accepted_status}}
+{{- else }}
     header_filter:
       header: {name: ":path", string_match: {exact: /healthz}, invert_match: true}
+{{- end }}
   typed_config:
     "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
     log_format:
@@ -160,6 +238,34 @@ resources:
         upstream_host: "%UPSTREAM_HOST%"
         gitlab_event: "%REQ(X-GITLAB-EVENT):64%"
         gitlab_event_uuid: "%REQ(X-GITLAB-EVENT-UUID):64%"
+{{- end -}}
+
+{{- /* One page for Prometheus: the requests of the listener delivery, by class of the final status. The admin page has more, and actions too, so nothing else of it is reachable. */ -}}
+{{- define "pr-agent-webhook.metricsListener" -}}
+- name: metrics
+  address:
+    socket_address: {address: 0.0.0.0, port_value: {{ .Values.metrics.port }}}
+  filter_chains:
+    - filters:
+        - name: envoy.filters.network.http_connection_manager
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+            stat_prefix: metrics
+            route_config:
+              virtual_hosts:
+                - name: metrics
+                  domains: ["*"]
+                  routes:
+                    - match:
+                        path: /metrics
+                        headers: [{name: ":method", string_match: {exact: GET}}]
+                      route:
+                        cluster: admin
+                        regex_rewrite: {pattern: {regex: "^.*$"}, substitution: "/stats/prometheus?filter=^http[.]delivery[.]downstream_rq_[1-5]xx$"}
+            http_filters:
+              - name: envoy.filters.http.router
+                typed_config:
+                  "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
 {{- end -}}
 
 {{- /* Where the shim sends an accepted request: the router, with the retry policy. */ -}}
