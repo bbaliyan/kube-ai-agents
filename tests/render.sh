@@ -522,6 +522,9 @@ is "the image pins reach the actors, the session gate, the registration and idle
 out="$(ai_agent -f "$incluster" --set images.prAgent=pragent/pr-agent:latest 2>&1)"
 [ $? -ne 0 ] && grep -q 'prAgent' <<<"$out"
 is "an image without a digest fails" "$?" "$out"
+out="$(ai_agent -f "$incluster" --set "images.prAgent=@sha256:$(printf '%064d' 1)" 2>&1)"
+[[ $? -ne 0 && "$out" == *prAgent* ]]
+is "an image without a name fails" "$?" "$out"
 
 # ---- the checks of one agent ------------------------------------------------------------
 # The parent resolves the instance "a" and checks its fields. The agent chart then renders from that resolved input, so
