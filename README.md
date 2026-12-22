@@ -741,8 +741,9 @@ An actor that was registered before this chart had the two directories cannot ta
 2. If the user needs a session later, run `opencode session export <session id>` in the actor, and store the output outside the actor.
 3. Suspend the actor with `kubectl ate suspend actor <user> -a <atespace> --mode=sync`.
 4. Delete it with `kubectl ate delete actor <user> -a <atespace>`.
-5. Sync the Application `<name>-registration`. Its Job creates the actor again.
-6. If you stored a session, run `opencode session import <file>` in the new actor.
+5. If a sync of `<name>-registration` is running, run `argocd app terminate-op <name>-registration`.
+6. Run `argocd app sync <name>-registration`. Its Job creates the actor again.
+7. If you stored a session, run `opencode session import <file>` in the new actor.
 
 ## An update that does not finish
 
