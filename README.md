@@ -709,6 +709,18 @@ The entrypoint of `opencode-agent` writes the OpenCode config from these variabl
 
 To build an image and run its smoke test, run `make test-image-<name>` on a host with Docker. `make test-images` does it for each image.
 
+## An update that does not finish
+
+If the new image of an agent cannot start, the agent keeps working on its old version. The Application `<name>-registration` fails, and the log of its Job gives the reason.
+
+1. Correct the values and push the commit. The new sync starts when the old one ends, after about 10 minutes.
+2. If you do not want to wait, run `argocd app terminate-op <name>-registration`.
+3. Verify that the Application is `Synced` and that its last sync succeeded.
+
+Do not delete the Job. Its finalizer keeps it until the sync ends.
+
+An agent that is new has no old version. It works after you correct the values.
+
 ## Remove an instance
 
 > **Warning:** with `registration.unregister: true`, this deletes the actors and their state. You cannot undo this.

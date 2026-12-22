@@ -39,7 +39,9 @@ kind: Application
       prune: true
       selfHeal: true
     retry:
-      limit: 5
+      # Every retry uses the values of the first try, and corrected values wait for the last one. So there are only two,
+      # after 2 and 4 minutes: Argo CD doubles the duration before the first wait too. The Job has its own tries.
+      limit: 2
       backoff:
-        duration: 2m
-        maxDuration: 10m
+        duration: 1m
+        maxDuration: 4m
