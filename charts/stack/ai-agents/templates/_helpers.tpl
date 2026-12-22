@@ -74,9 +74,9 @@ egressTrustBundle: false
 
 {{- define "ai-agent.webhookDefaults" -}}
 port: 8080
-retries: 2
+retries: 5
 perTryTimeoutSeconds: 60
-timeoutSeconds: 190
+timeoutSeconds: 385
 accessLog:
   enabled: true
 {{- end -}}

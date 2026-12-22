@@ -41,13 +41,22 @@ spec:
     spec:
       serviceAccountName: {{ $name }}
       automountServiceAccountToken: false
+      # GitLab does not send an accepted webhook again, so a pod that must go first gets the time to deliver it.
+      terminationGracePeriodSeconds: 70
       containers:
         - name: envoy
+          lifecycle:
+            preStop:
+              sleep: {seconds: 60}
           image: {{ .Values.image }}
           args: ["-c", "/etc/envoy/envoy.yaml", "--disable-hot-restart"]
           ports:
             - name: http
               containerPort: {{ .Values.port }}
+            {{- if .Values.metrics.enabled }}
+            - name: metrics
+              containerPort: {{ .Values.metrics.port }}
+            {{- end }}
           readinessProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 5
@@ -124,3 +133,8 @@ spec:
     - name: http
       port: {{ .Values.port }}
       targetPort: http
+    {{- if .Values.metrics.enabled }}
+    - name: metrics
+      port: {{ .Values.metrics.port }}
+      targetPort: metrics
+    {{- end }}

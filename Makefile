@@ -8,7 +8,7 @@
 #   TAG       tag of publish-<name>
 #
 # <name> is a directory of images/. The targets image-<name>, test-image-<name>,
-# test-images and publish-<name> need Docker. Run them on the host, or with the
+# test-images, test-shim and publish-<name> need Docker. Run them on the host, or with the
 # Docker of the Dev box.
 
 SHELL := bash
@@ -22,7 +22,7 @@ TAG      ?=
 IMAGES   := $(notdir $(wildcard images/*))
 export REQUIRE_SIGNOFF := 0
 
-.PHONY: test-commit test-fast hooks lint-yaml lint-pipelines lint-renovate lint-images secrets commit-messages charts test-charts test-scripts test-images publish
+.PHONY: test-commit test-fast hooks lint-yaml lint-pipelines lint-renovate lint-images secrets commit-messages charts test-charts test-scripts test-images test-shim publish
 
 test-commit: test-fast lint-yaml lint-pipelines lint-renovate lint-images charts test-charts test-scripts commit-messages
 
@@ -76,7 +76,7 @@ lint-renovate:
 # The entrypoint runs in the busybox sh of Alpine, so it must parse as POSIX sh.
 lint-images:
 	sh -n images/opencode-agent/entrypoint.sh
-	shellcheck images/opencode-agent/entrypoint.sh tests/images/*.sh
+	shellcheck images/opencode-agent/entrypoint.sh tests/images/*.sh tests/shim.sh
 
 # Builds one image for the platform of this host, or for PLATFORM. Nothing is pushed.
 image-%:
@@ -86,7 +86,11 @@ image-%:
 test-image-%: image-%
 	IMAGE="$*:local" bash tests/images/$*.sh
 
-test-images: $(addprefix test-image-,$(IMAGES))
+test-images: $(addprefix test-image-,$(IMAGES)) test-shim
+
+# Runs the webhook shim in Docker with the config of the chart. Needs helm too.
+test-shim:
+	tests/shim.sh
 
 publish: $(addprefix publish-,$(IMAGES))
 

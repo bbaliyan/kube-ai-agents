@@ -943,6 +943,11 @@ opencode_fails "an opencode agent without a base host fails" "/agents/coder/open
 out="$(agent_chart --set agents.a.webhook.port=8080 --set 'agents.a.webhook.allowFrom[0].podSelector.matchLabels.app=sender' --show-only templates/types/pr-agent/webhook.yaml)"
 grep -q 'hopToken: internal-hop-from-the-webhook-shim' <<<"$out" && grep -q 'name: a-webhook$' <<<"$out" && grep -q 'name: pr-agent$' <<<"$out"
 is "the shim gets its name, the actor and the generated hop token" "$?" "$out"
+! grep -q 'metrics:' <<<"$out"
+is "the shim has no metrics without the metrics collector" "$?" "$out"
+out="$(agent_chart --set agents.a.webhook.port=8080 --set 'agents.a.webhook.allowFrom[0].podSelector.matchLabels.app=sender' --set agents.a.metricsCollector.enabled=true --show-only templates/types/pr-agent/webhook.yaml)"
+grep -A1 'metrics:' <<<"$out" | grep -q 'enabled: true'
+is "the metrics collector turns on the metrics of the shim" "$?" "$out"
 agent_fails "the webhook takes no hop token of its own" 'hopToken' --set 'agents.a.webhook.allowFrom[0].podSelector.matchLabels.app=sender' --set agents.a.webhook.hopToken=other
 ! grep -q 'name: a-webhook' <<<"$(agent_chart)"
 is "an empty agent.webhook renders no shim" "$?"

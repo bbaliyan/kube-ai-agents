@@ -23,17 +23,35 @@ secret:
 # The port of the shim and its Service.
 port: 8080
 
-# The retry policy. A cold start of the actor can take a while, so the shim tries again after a refused
-# connection, a reset before the request, a 502, a 503, a 504 and a try that runs out of time. 0 turns
-# the retries off. timeoutSeconds is the time for all tries together. It must hold every try and up to
+# The retry policy. The router holds a request for about 9 seconds while the actor wakes, and then answers 503. A wake
+# takes longer when the node must pull the image, so the shim tries again after a refused connection, a reset before
+# the request, a 502, a 503, a 504 and a try that runs out of time. 0 turns the retries off. GitLab does not wait for
+# this: the shim has answered it before. timeoutSeconds is the time for all tries together. It must hold every try and up to
 # 5 seconds of back-off between them: (retries + 1) x perTryTimeoutSeconds + retries x 5.
-retries: 2
+retries: 5
 perTryTimeoutSeconds: 60
-timeoutSeconds: 190
+timeoutSeconds: 385
 
 # One JSON line on stdout for each request but the probes. See the README, "Webhook access log".
 accessLog:
   enabled: true
+
+# The page /metrics on its own port, with a ServiceMonitor. It shows what became of the accepted webhooks:
+# envoy_http_downstream_rq_xx by envoy_response_code_class. See the README, "A lost review request".
+metrics:
+  enabled: false
+  port: 9102
+  # Who may reach the port. The default is Prometheus.
+  allowScrapeFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: prometheus
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: prometheus
+  # The labels the Prometheus of the cluster selects monitors by (kube-prometheus-stack: its release name).
+  serviceMonitorLabels:
+    release: prometheus
 
 # renovate: datasource=docker depName=envoyproxy/envoy
 image: docker.io/envoyproxy/envoy:v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb
