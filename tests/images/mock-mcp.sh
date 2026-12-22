@@ -22,5 +22,6 @@ for _ in $(seq 30); do
   initialize >/dev/null 2>&1 && break
   sleep 1
 done
-initialize | grep -q '"serverInfo"' || { echo "FAIL: no answer to initialize" >&2; exit 1; }
+answer=$(initialize) || true
+grep -q '"serverInfo"' <<<"$answer" || { echo "FAIL: no answer to initialize" >&2; exit 1; }
 echo "mock-mcp: ok"
