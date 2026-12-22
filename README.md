@@ -727,6 +727,24 @@ The entrypoint of `opencode-agent` writes the OpenCode config from these variabl
 
 To build an image and run its smoke test, run `make test-image-<name>` on a host with Docker. `make test-images` does it for each image.
 
+## What an update keeps for an OpenCode user
+
+A new image, or another change of the values of an actor, moves the actor of each user to a new template. The actor keeps `/home/opencode` and `/workspace`: the sessions with their history, the files, the clones and the changes that are not committed. Everything outside these two directories starts again from the image, and running processes end.
+
+`sources.substrate.revision` must name a revision whose `substrate-actor` chart has `durableDirs`.
+
+An actor that was registered before this chart had the two directories cannot take them over. Agent Substrate refuses to move it, so it keeps working on its old version, and the Application `<name>-registration` fails. Recreate each such actor once:
+
+> **Warning:** deleting an actor deletes its sessions and files. You cannot undo this.
+
+1. Ask the user to push the work that must stay.
+2. If the user needs a session later, run `opencode session export <session id>` in the actor, and store the output outside the actor.
+3. Suspend the actor with `kubectl ate suspend actor <user> -a <atespace> --mode=sync`.
+4. Delete it with `kubectl ate delete actor <user> -a <atespace>`.
+5. If a sync of `<name>-registration` is running, run `argocd app terminate-op <name>-registration`.
+6. Run `argocd app sync <name>-registration`. Its Job creates the actor again.
+7. If you stored a session, run `opencode session import <file>` in the new actor.
+
 ## An update that does not finish
 
 If the new image of an agent cannot start, the agent keeps working on its old version. The Application `<name>-registration` fails, and the log of its Job gives the reason.

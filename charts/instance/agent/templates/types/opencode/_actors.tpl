@@ -1,6 +1,8 @@
 {{- /*
 The actors of an opencode agent, one for each user, as JSON. Each actor reaches the model gateway, the mock MCP server
 and the object store, and the connectors of its user. The egress proxy adds every credential, so no actor holds one.
+A new image or value moves an actor to a new template, which keeps its durable directories only. The home holds the
+sessions of OpenCode. Agent Substrate refuses the move when these directories change, so do not change them.
 */ -}}
 {{- define "agent.opencodeActors" -}}
 {{- $p := .Values.agent -}}
@@ -88,12 +90,12 @@ GIT_CONFIG_ prefix and the proxy names in any case are denied too. */ -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- /* The egress proxy replaces a header only when the request carries it, and git sends no Authorization header on its own. */ -}}
-{{- $gitEnv := dict -}}
-{{- if $gitScopes }}{{ $_ := set $gitEnv "GIT_CONFIG_COUNT" (len $gitScopes | toString) }}{{ end -}}
+{{- /* A durable directory belongs to root, and git refuses a repository in a directory of another user.
+The egress proxy replaces a header only when the request carries it, and git sends no Authorization header on its own. */ -}}
+{{- $gitEnv := dict "GIT_CONFIG_COUNT" (add 1 (len $gitScopes) | toString) "GIT_CONFIG_KEY_0" "safe.directory" "GIT_CONFIG_VALUE_0" "/workspace" -}}
 {{- range $i, $scope := $gitScopes }}
-{{- $_ := set $gitEnv (printf "GIT_CONFIG_KEY_%d" $i) (printf "http.%s/.extraHeader" $scope) -}}
-{{- $_ := set $gitEnv (printf "GIT_CONFIG_VALUE_%d" $i) "Authorization: placeholder" -}}
+{{- $_ := set $gitEnv (printf "GIT_CONFIG_KEY_%d" (add1 $i)) (printf "http.%s/.extraHeader" $scope) -}}
+{{- $_ := set $gitEnv (printf "GIT_CONFIG_VALUE_%d" (add1 $i)) "Authorization: placeholder" -}}
 {{- end -}}
 {{- $actorEnv := merge (dict "OPENCODE_MCP_SERVERS" (toJson $mcp)) $gitEnv $env -}}
 {{- $setBy := dict -}}
@@ -120,6 +122,7 @@ GIT_CONFIG_ prefix and the proxy names in any case are denied too. */ -}}
   "wakeupProbe" (dict "path" "/" "port" 80)
   "warm" false
   "egressTrustBundle" true
+  "durableDirs" (dict "home" "/home/opencode" "workspace" "/workspace")
   "egress" $rules) -}}
 {{- end -}}
 {{- toJson $actors -}}

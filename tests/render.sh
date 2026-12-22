@@ -811,6 +811,7 @@ for a in actors:
     env = a["env"]
     check(all(env[v] == bundle for v in ("NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "GIT_SSL_CAINFO")), "the three CA variables")
     check(a["egressTrustBundle"] and not a["warm"] and env["OPENCODE_PORT"] == "80" and a["wakeupProbe"]["port"] == 80, "port 80, cold, the trust bundle")
+    check(a["durableDirs"] == {"home": "/home/opencode", "workspace": "/workspace"}, "the home and the workspace stay when the actor moves to a new template")
     check(env["OPENCODE_MODEL"] == "mock-plan" and json.loads(env["OPENCODE_MODELS"]) == ["mock", "mock-build"], "the models of the gateway")
     check(json.loads(env["OPENCODE_MCP_SERVERS"]) == [{"name": "mock", "url": "http://mock-mcp.coder.svc.cluster.local:3001/mcp"}], "the mock MCP server")
     check(hosts(a) == [gateway, ("http", "mock-mcp.coder.svc.cluster.local", 3001, None)], "the base egress: the gateway and the mock MCP server")
@@ -895,14 +896,15 @@ git = rule(ann, "git.example.test")
 want_list = [{"header": "Authorization", "prefix": "Basic ", "credentialUri": "ate-secret://k8s.io/default/coder/git-ann/basic"}, {"header": "PRIVATE-TOKEN", "prefix": "", "credentialUri": "ate-secret://k8s.io/default/coder/api-ann/token"}]
 if git["ports"] != [8443] or git["credentials"] != want_list or "credential" in git:
     problems.append("the git rule is not a two-header list with its port: %s" % git)
-want = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.https://git.example.test:8443/.extraHeader", "GIT_CONFIG_VALUE_0": "Authorization: placeholder"}
+safe = {"GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": "/workspace"}
+want = {"GIT_CONFIG_COUNT": "2", **safe, "GIT_CONFIG_KEY_1": "http.https://git.example.test:8443/.extraHeader", "GIT_CONFIG_VALUE_1": "Authorization: placeholder"}
 if {k: v for k, v in ann["env"].items() if k.startswith("GIT_CONFIG")} != want:
     problems.append("the git config of ann is wrong: %s" % ann["env"])
-if any(k.startswith("GIT_CONFIG") for k in bob["env"]):
-    problems.append("a user with no git connector has git config")
+if {k: v for k, v in bob["env"].items() if k.startswith("GIT_CONFIG")} != {"GIT_CONFIG_COUNT": "1", **safe}:
+    problems.append("a user with no git connector has more git config than the safe directory: %s" % bob["env"])
 print(chr(10).join(problems))
 sys.exit(1 if problems else 0)')"
-is "a connector with a credentials list renders a two-header rule and the placeholder git config for its own host and port, the single credential keeps Bearer, and other users get no git config" "$?" "$out"
+is "a connector with a credentials list renders a two-header rule and the placeholder git config for its own host and port, the single credential keeps Bearer, and other users get no placeholder" "$?" "$out"
 opencode_fails "the schema refuses credential and credentials together" 'not' --set-json 'agents.coder.opencode.connectors.git.credential={"secretName":"s","key":"k"}' --set-json 'agents.coder.opencode.connectors.git.credentials=[{"secretName":"s","key":"k"}]'
 opencode_fails "a repeated header of a credentials list fails, in any case" 'sends the header' --set-json 'agents.coder.opencode.connectors.git.credentials=[{"secretName":"s","key":"k"},{"secretName":"s","key":"k","header":"authorization"}]'
 opencode_fails "an empty credentials list fails the schema" 'minItems' --set-json 'agents.coder.opencode.connectors.git.credentials=[]'
@@ -913,7 +915,7 @@ import sys, json
 actor = json.load(sys.stdin)[0]
 rule = next(r for r in actor["egress"] if r["hostnames"] == ["git.example.test"])
 assert rule["credential"]["prefix"] == "Token ", rule
-assert actor["env"]["GIT_CONFIG_KEY_0"] == "http.https://git.example.test/.extraHeader", actor["env"]')"
+assert actor["env"]["GIT_CONFIG_KEY_1"] == "http.https://git.example.test/.extraHeader", actor["env"]')"
 is "a prefix that is set wins over the Basic default of a git connector, and a default port gives a URL without a port" "$?" "$out"
 opencode_fails "a git connector with no credential fails" "needs a credential on the Authorization header" --set-json 'agents.coder.opencode.connectors.git.git=true'
 opencode_fails "a user with an email and a group fails" 'oneOf' --set-json 'agents.coder.opencode.users=[{"name":"ann","email":"a@example.test","group":"g"}]'
