@@ -159,7 +159,8 @@ other="$(grep -vE '^(#.*|envoy_http_downstream_rq_xx\{envoy_response_code_class=
 [ -z "$other" ] || fail "the metrics page has more than the deliveries: $(head -3 <<<"$other")"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$(port 9102)/quitquitquit" -X POST)" = 404 ] || fail "the metrics port reaches the admin page"
 echo "ok: the metrics port serves one page only"
-! docker logs "$net-shim" 2>&1 | grep -q 'the-real-secret' || fail "the secret is in the log"
+shim_log=$(docker logs "$net-shim" 2>&1) || fail "cannot read the log of the shim"
+! grep -q 'the-real-secret' <<<"$shim_log" || fail "the secret is in the log"
 
 docker restart -t 1 "$net-shim" >/dev/null
 wait_ready
