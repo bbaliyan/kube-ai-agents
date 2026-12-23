@@ -345,6 +345,8 @@ The gate sits between the ingress and atenet-router. For each request, it reads 
 
 The gate reads the state from ate-api-server (`GetActor`) and caches a suspended state for `cacheSeconds`. It never caches a running state: a stale "running" would let the reconnect after a suspend through. The gate keeps no session state and does no login. The ingress authenticates the user and sets `ate-target-actor`.
 
+The gate removes `Cookie` from every request and `Set-Cookie` from every answer. The login cookie of oauth2-proxy is valid on the host of every user, so an actor must not read it. The actor still serves the web UI, so its pages can still run scripts in the browser of the user.
+
 An agent of type `opencode` does steps 2 to 5 for you. To install it by hand:
 
 1. Install the chart in a namespace with the label `ate.dev/api-access=true`. The NetworkPolicy of ate-api-server admits only such namespaces.
