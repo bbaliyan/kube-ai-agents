@@ -55,6 +55,14 @@ allowFrom:
       matchLabels:
         app: atenet-egress
 
+# Optional. The to entries of the NetworkPolicy. With them, the gateway reaches only these addresses and DNS. LiteLLM can
+# fetch an image that a message names, so set this when the agent must not send data out.
+allowTo: []
+
+# For clients that are not trusted, behind the access proxy. The gateway then takes only the fields of a chat completion,
+# and prints one JSON line for each answer: the user, the model and the tokens. The access proxy sets the user to the actor.
+untrustedClients: false
+
 # Measured: LiteLLM uses about 1 GiB of memory at rest.
 resources:
   requests: {cpu: 100m, memory: 1Gi}

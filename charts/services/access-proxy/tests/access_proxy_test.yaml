@@ -1,0 +1,52 @@
+suite: access proxy
+templates: [access-proxy.yaml]
+values: [../../../../tests/values/access-proxy/all.yaml]
+tests:
+  - it: lists exactly the requests of the instance
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - matchRegex: {path: 'data["envoy.yaml"]', pattern: '"exact":"/group/shop\.git/info/refs\?service=git-upload-pack"'}
+      - matchRegex: {path: 'data["envoy.yaml"]', pattern: '"exact":"/group/shop\.git/git-upload-pack"'}
+      - matchRegex: {path: 'data["envoy.yaml"]', pattern: 'subjects: \{prefix: "actor/shop/"\}'}
+      - matchRegex: {path: 'data["envoy.yaml"]', pattern: 'prefix: "/repository/shop-npm/"'}
+
+  - it: admits only the egress gateway
+    documentSelector: {path: kind, value: NetworkPolicy}
+    asserts:
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ate-system}}
+                  podSelector: {matchLabels: {app: atenet-egress}}
+              ports: [{port: 8080, protocol: TCP}]
+
+  - it: does not render without an atespace
+    set: {atespace: ""}
+    asserts:
+      - failedTemplate: {errorPattern: "at '/atespace': '' does not match pattern"}
+
+  - it: does not render without an audience
+    set: {identity.audience: ""}
+    asserts:
+      - failedTemplate: {errorPattern: "at '/identity/audience': minLength"}
+
+  - it: does not render with an empty list of senders
+    set: {allowFrom: []}
+    asserts:
+      - failedTemplate: {errorPattern: "at '/allowFrom': minItems"}
+
+  - it: refuses a project that names a path outside itself
+    set: {git.project: group/../other}
+    asserts:
+      - failedTemplate: {errorPattern: "at '/git/project'"}
+
+  - it: refuses a package path without a slash at the end, because it matches other repositories too
+    set: {packages.paths: [/repository/shop]}
+    asserts:
+      - failedTemplate: {errorPattern: "at '/packages/paths/0'"}
+
+  - it: refuses a package registry without a credential
+    set: {packages: {url: https://nexus.example.test, paths: [/a/], secret: null}}
+    asserts:
+      - failedTemplate: {errorPattern: "secret"}

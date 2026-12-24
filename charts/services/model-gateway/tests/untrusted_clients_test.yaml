@@ -1,0 +1,27 @@
+suite: untrusted clients
+tests:
+  - it: leaves the gateway of a trusted client as it is
+    templates: [configmap.yaml, gateway.yaml]
+    asserts:
+      - notExists: {path: 'data["untrusted_clients.py"]'}
+        template: configmap.yaml
+      - notMatchRegex: {path: 'data["config.yaml"]', pattern: callbacks}
+        template: configmap.yaml
+      - equal: {path: spec.policyTypes, value: [Ingress]}
+        template: gateway.yaml
+        documentSelector: {path: kind, value: NetworkPolicy}
+
+  - it: adds the callback and limits where the gateway connects
+    values: [../../../../tests/values/model-gateway/task.yaml]
+    templates: [configmap.yaml, gateway.yaml]
+    asserts:
+      - matchRegex: {path: 'data["config.yaml"]', pattern: 'callbacks: \[untrusted_clients\.handler\]'}
+        template: configmap.yaml
+      - exists: {path: 'data["untrusted_clients.py"]'}
+        template: configmap.yaml
+      - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
+        template: gateway.yaml
+        documentSelector: {path: kind, value: NetworkPolicy}
+      - equal: {path: 'spec.egress[0].to', value: [{ipBlock: {cidr: 192.0.2.10/32}}]}
+        template: gateway.yaml
+        documentSelector: {path: kind, value: NetworkPolicy}

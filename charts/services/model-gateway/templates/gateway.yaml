@@ -94,7 +94,12 @@ metadata:
 spec:
   podSelector:
     matchLabels: {app.kubernetes.io/name: {{ $name }}}
-  policyTypes: [Ingress]
+  policyTypes: [Ingress{{ if .Values.allowTo }}, Egress{{ end }}]
   ingress:
     - from: {{ toYaml .Values.allowFrom | nindent 8 }}
       ports: [{port: 4000, protocol: TCP}]
+  {{- if .Values.allowTo }}
+  egress:
+    - to: {{ toYaml .Values.allowTo | nindent 8 }}
+    - ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+  {{- end }}

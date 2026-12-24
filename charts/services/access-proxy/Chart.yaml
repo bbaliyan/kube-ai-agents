@@ -1,0 +1,5 @@
+apiVersion: v2
+name: access-proxy
+description: An Envoy between the actors of one instance and its repo, packages and model. It verifies the identity of the actor, passes only listed requests and adds the credential
+type: application
+version: 0.1.0

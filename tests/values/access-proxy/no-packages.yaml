@@ -1,0 +1,10 @@
+atespace: shop
+identity: {audience: http://access-proxy.agent-shop.svc}
+git:
+  url: https://gitlab.example.test/gitlab
+  project: group/sub/shop
+  secret: {name: shop-git, key: basic}
+trustedCaPem: |
+  -----BEGIN CERTIFICATE-----
+  bm90IGEgY2VydGlmaWNhdGU=
+  -----END CERTIFICATE-----

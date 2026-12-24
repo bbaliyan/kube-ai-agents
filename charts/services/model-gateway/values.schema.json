@@ -66,6 +66,8 @@
       "properties": {"name": {"type": "string"}, "key": {"type": "string"}}
     },
     "allowFrom": {"type": "array"},
+    "allowTo": {"type": "array"},
+    "untrustedClients": {"type": "boolean"},
     "resources": {"type": "object"},
     "nodeSelector": {"type": "object"}
   }

@@ -21,6 +21,8 @@ EXAMPLES = ROOT / "examples"
 PARENT = "charts/stack/ai-agents"
 # An overlay does not render on its own.
 OVERLAYS = {"second-reviewer.yaml": "mixed.yaml"}
+# The agent type task will call this chart (bbaliyan/cloud-hub#389). Remove the entry then.
+WAITING = {"charts/services/access-proxy"}
 
 
 def helm_template(chart, release, namespace, files):
@@ -63,7 +65,7 @@ class Examples(unittest.TestCase):
             with self.subTest(example.name):
                 rendered |= {chart for chart, _ in render_tree(example)}
         charts = {chart.parent.relative_to(ROOT).as_posix() for chart in ROOT.glob("charts/**/Chart.yaml")}
-        self.assertEqual(charts - rendered, set(), "no example reaches these charts")
+        self.assertEqual(charts - rendered, WAITING, "no example reaches these charts")
 
     def test_every_overlay_renders_on_its_base(self):
         overlays = sorted(EXAMPLES.glob("overlays/*.yaml"))

@@ -1,0 +1,99 @@
+{{- $config := include "access-proxy.config" . | fromJson }}
+{{- $labels := dict "app.kubernetes.io/name" "access-proxy" }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: access-proxy
+  labels: {{ toJson $labels }}
+data:
+  {{- range $file, $content := $config }}
+  {{ $file }}: |
+    {{- $content | nindent 4 }}
+  {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: access-proxy
+  labels: {{ toJson $labels }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{ toJson $labels }}
+  template:
+    metadata:
+      labels: {{ toJson $labels }}
+      annotations:
+        checksum/config: {{ toJson $config | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: envoy
+          image: {{ .Values.image }}
+          args: [-c, /etc/envoy/envoy.yaml, --disable-hot-restart]
+          lifecycle:
+            preStop:
+              sleep: {seconds: 5}
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 20
+          resources: {{ toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 101
+            runAsGroup: 101
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
+          volumeMounts:
+            - {name: config, mountPath: /etc/envoy, readOnly: true}
+            - {name: keys-ca, mountPath: /run/keys-ca, readOnly: true}
+            {{- range $name, $_ := include "access-proxy.upstreams" . | fromJson }}
+            - {name: credential-{{ $name }}, mountPath: /secrets/{{ $name }}, readOnly: true}
+            {{- end }}
+      volumes:
+        - name: config
+          configMap: {name: access-proxy}
+        - name: keys-ca
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  signerName: servicedns.podcert.ate.dev/identity
+                  labelSelector:
+                    matchLabels: {podcert.ate.dev/canarying: live}
+                  path: ca.pem
+        {{- range $name, $upstream := include "access-proxy.upstreams" . | fromJson }}
+        - name: credential-{{ $name }}
+          secret:
+            secretName: {{ $upstream.secret.name | quote }}
+            items: [{key: {{ $upstream.secret.key | quote }}, path: credential}]
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: access-proxy
+  labels: {{ toJson $labels }}
+spec:
+  selector: {{ toJson $labels }}
+  ports:
+    - {name: http, port: 80, targetPort: http}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: access-proxy
+  labels: {{ toJson $labels }}
+spec:
+  podSelector:
+    matchLabels: {{ toJson $labels }}
+  policyTypes: [Ingress]
+  ingress:
+    - from: {{ toYaml .Values.allowFrom | nindent 8 }}
+      ports: [{port: 8080, protocol: TCP}]
