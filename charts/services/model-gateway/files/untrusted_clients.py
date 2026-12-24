@@ -5,6 +5,7 @@
   setting for that.
 - It refuses a message part that is not text or an image in the message itself. LiteLLM fetches the address of a file or
   an image. Its guard stops private addresses only, and only after it asked DNS for a name that can carry data.
+- It refuses a tool that is not a function: a model server can run such a tool itself and call the address in it.
 - It prints one JSON line for each answer: the user, the model and the tokens. LiteLLM counts the tokens of a stream
   also when the client turns the usage off. The user is the header x-litellm-end-user-id, before a user in the body.
 """
@@ -26,6 +27,10 @@ ADDED = {
 }
 
 
+def is_plain(content):
+    return content is None or isinstance(content, str) or isinstance(content, list) and all(map(holds_its_data, content))
+
+
 def holds_its_data(part):
     if part["type"] == "image_url":
         image = part["image_url"]
@@ -37,9 +42,10 @@ class UntrustedClients(CustomLogger):
     async def async_pre_call_hook(self, user_api_key_dict, cache, data, call_type):
         if refused := sorted(set(data) - FIELDS - ADDED):
             raise HTTPException(400, {"error": f"The gateway does not take these fields: {', '.join(refused)}"})
-        parts = [part for message in data["messages"] if isinstance(message.get("content"), list) for part in message["content"]]
-        if not all(map(holds_its_data, parts)):
+        if not all(is_plain(message.get("content")) for message in data["messages"]):
             raise HTTPException(400, {"error": "The gateway takes only text, and images as data URLs."})
+        if not all(tool["type"] == "function" for tool in data.get("tools") or []):
+            raise HTTPException(400, {"error": "The gateway takes only tools of the type function."})
 
     async def async_log_success_event(self, kwargs, response_obj, start_time, end_time):
         entry = kwargs["standard_logging_object"]

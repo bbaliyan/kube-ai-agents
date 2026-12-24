@@ -296,17 +296,24 @@ for field in '"api_base":"http://model.test"' '"base_url":"http://model.test"' '
   jq -e '.error' <<<"$got" >/dev/null || fail "the gateway accepts $field: $got"
   [ "$(requests | wc -l)" = "$before" ] || fail "$field reached the model server"
 done
-parts() { ask "{\"model\":\"large\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"hello\"},{$1}]}]}"; }
-for part in '"type":"file","file":{"file_id":"http://model.test/planted.pdf"}' '"type":"image_url","image_url":{"url":"http://model.test/planted.png"}' '"type":"image_url","image_url":"http://model.test/planted.png"'; do
+refused_by_gateway() { # the text of the refusal, the body
+  local before got
   before="$(requests | wc -l)"
-  got="$(parts "$part")"
-  grep -qF "takes only text" <<<"$got" || fail "the gateway accepts $part: $got"
-  [ "$(requests | wc -l)" = "$before" ] || fail "$part reached a server"
+  got="$(ask "$2")"
+  grep -qF "$1" <<<"$got" || fail "the gateway accepts $2: $got"
+  [ "$(requests | wc -l)" = "$before" ] || fail "$2 reached a server"
+}
+parts() { echo "{\"model\":\"large\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"hello\"},{$1}]}]}"; }
+for part in '"type":"file","file":{"file_id":"http://model.test/planted.pdf"}' '"type":"image_url","image_url":{"url":"http://model.test/planted.png"}' '"type":"image_url","image_url":"http://model.test/planted.png"'; do
+  refused_by_gateway "takes only text" "$(parts "$part")"
 done
-parts '"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}' >/dev/null
+refused_by_gateway "takes only text" '{"model":"large","messages":[{"role":"user","content":{"type":"image_url","image_url":{"url":"http://model.test/planted.png"}}}]}'
+for tool in '"type":"mcp","server_label":"x","server_url":"http://model.test/planted"' '"type":"web_search"'; do refused_by_gateway "takes only tools" "{\"model\":\"large\",\"tools\":[{$tool}],$message}"; done
+before="$(requests | wc -l)"
+ask "$(parts '"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}')" >/dev/null
 [ "$(requests | wc -l)" -gt "$before" ] || fail "the gateway refuses an image in the message"
 ask "{\"model\":\"openai/other\",$message}" | jq -e '.error' >/dev/null || fail "the gateway serves another model"
-ask "{\"model\":\"large\",\"stream\":true,\"tools\":[],\"tool_choice\":\"auto\",\"max_tokens\":9,\"temperature\":0,$message}" >/dev/null
+ask "{\"model\":\"large\",\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"f\"}}],\"tool_choice\":\"auto\",\"max_tokens\":9,\"temperature\":0,$message}" >/dev/null
 [ "$(requests | tail -1 | jq -r '.headers[] | select(.[0] | ascii_downcase == "authorization")[1]')" = "Bearer server-key" ] || fail "the model server did not get the key of the gateway"
 echo "ok: the gateway refuses another provider, key, header, model and remote file, and sends its own key"
 

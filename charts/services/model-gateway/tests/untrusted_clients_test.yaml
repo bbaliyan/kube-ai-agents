@@ -47,8 +47,7 @@ tests:
       - failedTemplate: {errorPattern: "missing property 'allowFrom'"}
 
   - it: does not render without the DNS server
-    values: [../../../../tests/values/model-gateway/task.yaml]
-    set: {allowDnsTo: null}
+    set: {allowTo: [{ipBlock: {cidr: 192.0.2.10/32}}], allowDnsTo: null}
     templates: [gateway.yaml]
     asserts:
       - failedTemplate: {errorPattern: "missing property 'allowDnsTo'"}
