@@ -46,14 +46,9 @@ key:
   name: model-gateway
   key: key
 
-# Only these senders reach the gateway: the egress gateway of Agent Substrate, which carries the calls of the actor.
-allowFrom:
-  - namespaceSelector:
-      matchLabels:
-        kubernetes.io/metadata.name: ate-system
-    podSelector:
-      matchLabels:
-        app: atenet-egress
+# The from entries of the NetworkPolicy: only these senders reach the gateway. Default: the egress gateway of Agent
+# Substrate, which carries the calls of the actor.
+allowFrom: []
 
 # Optional. The to entries of the NetworkPolicy. With them, the gateway reaches only these addresses and the DNS server.
 # LiteLLM can fetch a file that a message names, so set this when the agent must not send data out.

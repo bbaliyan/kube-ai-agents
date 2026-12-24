@@ -66,7 +66,7 @@ token="$(sign_token issuer "$actor" "$audience" 600)"
 # The slow starts run at the same time: the image of the servers, and the model gateway.
 docker network create "$net" >/dev/null
 docker volume create "$net-secrets" >/dev/null
-helm template gateway "$charts/model-gateway" --set untrustedClients=true --set "allowTo[0].ipBlock.cidr=192.0.2.10/32" --set mock.agentType=opencode \
+helm template gateway "$charts/model-gateway" --set untrustedClients=true --set "allowFrom[0].podSelector.matchLabels.x=y" --set "allowTo[0].ipBlock.cidr=192.0.2.10/32" --set mock.agentType=opencode \
   --set "routes[0].name=large,routes[0].provider=openai,routes[0].url=http://model.test/v1,routes[0].apiKeySecret.name=x,routes[0].apiKeySecret.key=x" --show-only templates/configmap.yaml | config_files "$work/gateway"
 chmod -R a+rX "$work"
 docker run -d --name "$net-gateway" --network "$net" --network-alias gateway.test -v "$work/gateway:/config:ro" -p 127.0.0.1::4000 \
@@ -308,17 +308,25 @@ for part in '"type":"file","file":{"file_id":"http://model.test/planted.pdf"}' '
   refused_by_gateway "takes only text" "$(parts "$part")"
 done
 refused_by_gateway "takes only text" '{"model":"large","messages":[{"role":"user","content":{"type":"image_url","image_url":{"url":"http://model.test/planted.png"}}}]}'
+refused_by_gateway "takes only text" "$(parts '"type":"text"')"
+refused_by_gateway "takes only text" "$(parts '"type":"image_url","image_url":null')"
+refused_by_gateway "takes only text" '{"model":"large","messages":["planted"]}'
+refused_by_gateway "takes only tools" "{\"model\":\"large\",\"tools\":{},$message}"
 for tool in '"type":"mcp","server_label":"x","server_url":"http://model.test/planted"' '"type":"web_search"'; do refused_by_gateway "takes only tools" "{\"model\":\"large\",\"tools\":[{$tool}],$message}"; done
 before="$(requests | wc -l)"
 ask "$(parts '"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}')" >/dev/null
 [ "$(requests | wc -l)" -gt "$before" ] || fail "the gateway refuses an image in the message"
 ask "{\"model\":\"openai/other\",$message}" | jq -e '.error' >/dev/null || fail "the gateway serves another model"
-ask "{\"model\":\"large\",\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"f\"}}],\"tool_choice\":\"auto\",\"max_tokens\":9,\"temperature\":0,$message}" >/dev/null
+before="$(requests | wc -l)"
+ask "{\"model\":\"large\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\"},{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"1\",\"type\":\"function\",\"function\":{\"name\":\"f\",\"arguments\":\"{}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"1\",\"content\":\"done\"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"f\"}}],\"tool_choice\":\"auto\",\"max_tokens\":9,\"temperature\":0}" >/dev/null
+[ "$(requests | wc -l)" -gt "$before" ] || fail "the gateway refuses a normal request with a tool"
 [ "$(requests | tail -1 | jq -r '.headers[] | select(.[0] | ascii_downcase == "authorization")[1]')" = "Bearer server-key" ] || fail "the model server did not get the key of the gateway"
 echo "ok: the gateway refuses another provider, key, header, model and remote file, and sends its own key"
 
 read_log gateway-proxy
-for log in "$proxy_log" "$(docker logs "$net-gateway" 2>&1)"; do
-  no_secret "the model gateway or its proxy" "$log" "$token" "$second_token" sk-model-key server-key
+gateway_proxy_log="$proxy_log"
+read_log no-keys-proxy
+for log in "$proxy_log" "$gateway_proxy_log" "$(docker logs "$net-gateway" 2>&1)"; do
+  no_secret "the model gateway or a proxy" "$log" "$token" "$second_token" sk-model-key server-key
 done
-echo "ok: the logs of the model gateway and its proxy hold no token and no key"
+echo "ok: the logs of the model gateway and the other proxies hold no token and no key"

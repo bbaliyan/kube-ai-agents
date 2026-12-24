@@ -10,6 +10,13 @@ tests:
       - equal: {path: spec.policyTypes, value: [Ingress]}
         template: gateway.yaml
         documentSelector: {path: kind, value: NetworkPolicy}
+      - equal:
+          path: spec.ingress[0].from
+          value:
+            - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ate-system}}
+              podSelector: {matchLabels: {app: atenet-egress}}
+        template: gateway.yaml
+        documentSelector: {path: kind, value: NetworkPolicy}
 
   - it: adds the callback and limits where the gateway connects
     values: [../../../../tests/values/model-gateway/task.yaml]
@@ -45,6 +52,12 @@ tests:
     templates: [gateway.yaml]
     asserts:
       - failedTemplate: {errorPattern: "missing property 'allowFrom'"}
+
+  - it: does not render for untrusted clients without the pods of the access proxy
+    set: {untrustedClients: true, allowTo: [{ipBlock: {cidr: 192.0.2.10/32}}]}
+    templates: [gateway.yaml]
+    asserts:
+      - failedTemplate: {errorPattern: "at '/allowFrom': minItems"}
 
   - it: does not render without the DNS server
     set: {allowTo: [{ipBlock: {cidr: 192.0.2.10/32}}], allowDnsTo: null}

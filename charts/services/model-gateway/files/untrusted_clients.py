@@ -27,24 +27,41 @@ ADDED = {
 }
 
 
-def is_plain(content):
-    return content is None or isinstance(content, str) or isinstance(content, list) and all(map(holds_its_data, content))
+def is_plain(message):
+    match message:
+        case {"content": str()}:
+            return True
+        case {"content": [*parts]}:
+            return all(map(holds_its_data, parts))
+        case {"role": _}:
+            return message.get("content") is None
+    return False
 
 
 def holds_its_data(part):
-    if part["type"] == "image_url":
-        image = part["image_url"]
-        return (image if isinstance(image, str) else image["url"]).startswith("data:")
-    return part["type"] == "text"
+    match part:
+        case {"type": "text", "text": str()}:
+            return True
+        case {"type": "image_url", "image_url": str(url) | {"url": str(url)}}:
+            return url.startswith("data:")
+    return False
+
+
+def is_list(value, accepts):
+    return isinstance(value, list) and all(map(accepts, value))
+
+
+def is_function(tool):
+    return isinstance(tool, dict) and tool.get("type") == "function"
 
 
 class UntrustedClients(CustomLogger):
     async def async_pre_call_hook(self, user_api_key_dict, cache, data, call_type):
         if refused := sorted(set(data) - FIELDS - ADDED):
             raise HTTPException(400, {"error": f"The gateway does not take these fields: {', '.join(refused)}"})
-        if not all(is_plain(message.get("content")) for message in data["messages"]):
+        if not is_list(data.get("messages"), is_plain):
             raise HTTPException(400, {"error": "The gateway takes only text, and images as data URLs."})
-        if not all(tool["type"] == "function" for tool in data.get("tools") or []):
+        if data.get("tools") is not None and not is_list(data["tools"], is_function):
             raise HTTPException(400, {"error": "The gateway takes only tools of the type function."})
 
     async def async_log_success_event(self, kwargs, response_obj, start_time, end_time):

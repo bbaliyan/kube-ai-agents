@@ -544,7 +544,7 @@ modelGateway:
 A gateway behind the [access proxy](#access-proxy) needs these values. No agent type sets them yet. [task.yaml](tests/values/model-gateway/task.yaml) is an example.
 
 - `untrustedClients: true` makes the gateway take only the fields of a chat completion, and refuse any other field with a 400. Without it, LiteLLM takes an `api_key` and `extra_headers` from the body and sends them to the model server. It also refuses a file or an image by its address: LiteLLM fetches it, and the name in the address can carry data to a DNS server. Text and images as `data:` URLs pass. A tool must have the type `function`, because a model server can run other tools itself and call an address in them. The gateway prints one JSON line for each answer, with the user, the model and the tokens. A client cannot turn that line off. It needs `allowFrom` and `allowTo`.
-- `allowFrom` must name the pods of the access proxy. The default names the egress gateway of Agent Substrate, so the actors could go round the proxy.
+- `allowFrom` must name the pods of the access proxy. The default is the egress gateway of Agent Substrate, which would let the actors go round the proxy, so the chart does not render without this value.
 - `allowTo` lists the only addresses that the gateway can reach, as `to` entries of a NetworkPolicy. It still holds if a client finds another way to make LiteLLM connect. `allowDnsTo` is the DNS server of the cluster.
 - `mock.enabled: false`, and one entry in `routes`. Then the actors have one model.
 
