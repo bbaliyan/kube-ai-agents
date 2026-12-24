@@ -10,7 +10,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 charts="$here/../../charts/services"
 work="$(mktemp -d)"
 net="access-proxy-test-$$"
-containers=("$net-servers" "$net-proxy" "$net-gateway-proxy" "$net-gateway")
+containers=("$net-servers" "$net-proxy" "$net-no-keys-proxy" "$net-gateway-proxy" "$net-gateway")
 cleanup() {
   local status=$?
   [ "$status" = 0 ] || for name in "${containers[@]}"; do echo "== $name"; docker logs --tail 12 "$name" 2>&1; done >&2 || true
@@ -95,7 +95,7 @@ start_proxy() { # container, model URL, volume options
   local name="$1" model="$2"
   shift 2
   helm template proxy "$charts/access-proxy" --show-only templates/access-proxy.yaml \
-    --set atespace=shop --set "identity.audience=$audience" --set identity.issuer=https://idp.test --set identity.keyServer=idp.test \
+    --set atespace=shop --set "identity.audience=$audience" --set identity.issuer=https://idp.test --set "identity.keyServer=${key_server:-idp.test}" \
     --set git.url=https://gitlab.test --set git.project=group/shop --set git.secret.name=x --set git.secret.key=x --set "model.url=$model" \
     --set packages.url=https://nexus.test --set "packages.paths={/repository/shop-npm/,/moved/}" --set packages.secret.name=x --set packages.secret.key=x \
     --set-file "trustedCaPem=$work/keys-ca/ca.pem" | config_files "$work/$name"
@@ -106,6 +106,7 @@ start_proxy() { # container, model URL, volume options
 address() { echo "http://127.0.0.1:$(docker port "$net-$1" "$2/tcp" | head -1 | cut -d: -f2)"; }
 start_proxy proxy http://model.test -v "$net-secrets:/secrets:ro"
 start_proxy gateway-proxy http://gateway.test:4000 -v "$net-secrets:/all:ro" -v "$net-secrets:/secrets:ro"
+key_server=down.test start_proxy no-keys-proxy http://model.test -v "$net-secrets:/secrets:ro"
 proxy="$(address proxy 8080)"
 auth=(-H "Authorization: Bearer $token")
 status() { curl -s -o /dev/null -w '%{http_code}' --path-as-is "$@"; }
@@ -177,6 +178,31 @@ DELETE /repository/shop-npm/left-pad
 EOF
 echo "ok: every request that is not listed gets 403 and reaches no server"
 
+raw() { # the request line and headers; prints the status
+  local line
+  exec 3<>"/dev/tcp/127.0.0.1/${proxy##*:}"
+  printf '%b' "$1" >&3
+  IFS= read -r -t 10 line <&3 || line="no answer"
+  exec 3>&-
+  cut -d' ' -f2 <<<"$line"
+}
+before="$(requests | wc -l)"
+bearer="Host: a\r\nAuthorization: Bearer $token\r\n"
+while read -r want request; do
+  got="$(raw "$request")"
+  [ "$got" = "$want" ] || fail "$request got $got, not $want"
+done <<EOT
+400 POST /v1/chat/completions HTTP/1.1\r\n${bearer}Content-Length: 4\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n
+400 POST /v1/chat/completions HTTP/1.1\r\n${bearer}Content-Length: 4\r\nContent-Length: 5\r\n\r\n12345
+501 POST /v1/chat/completions HTTP/1.1\r\n${bearer}Transfer-Encoding: chunked, identity\r\n\r\n0\r\n\r\n
+400 GET /v1/models#fragment HTTP/1.1\r\n${bearer}\r\n
+400 PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n
+EOT
+[ "$(requests | wc -l)" = "$before" ] || fail "a malformed request reached a server"
+[ "$(raw "GET http://planted.test/v1/models HTTP/1.1\r\n$bearer\r\n")" = 200 ] || fail "a request with an absolute URL did not pass"
+[ "$(requests | tail -1 | jq -r '.host + .path')" = model.test/v1/models ] || fail "an absolute URL chose the server"
+echo "ok: a malformed request is refused, and an absolute URL does not choose the server"
+
 models="$proxy/v1/models"
 refused 401 "no token" "$models"
 refused 401 "text in place of a token" -H "Authorization: Bearer placeholder" "$models"
@@ -189,7 +215,10 @@ refused 403 "a token for another audience" -H "Authorization: Bearer $(sign_toke
 for subject in actor/other/task-1 actor/shop-2/task-1 worker-for-actor/shop/task-1 actor/shop; do
   refused 401 "the subject $subject" -H "Authorization: Bearer $(sign_token issuer "$subject" "$audience" 600)" "$models"
 done
-echo "ok: a request without a valid token of this instance is refused"
+no_keys="$(address no-keys-proxy 8080)"
+wait_for 30 "the proxy starts without the key server" is_status 200 "$no_keys/healthz"
+refused 401 "a valid token without the key server" "${auth[@]}" "$no_keys/v1/models"
+echo "ok: a request without a valid token of this instance is refused, and every request when the keys are missing"
 
 planted=(-H "PRIVATE-TOKEN: planted" -H "JOB-TOKEN: planted" -H "Deploy-Token: planted" -H "Cookie: _session=planted" -H "X-Api-Key: planted" -H "api-key: planted"
   -H "Proxy-Authorization: Basic planted" -H "X-NuGet-ApiKey: planted" -H "x-litellm-api-key: planted" -H "x-litellm-end-user-id: planted" -H "X-Forwarded-User: planted"
@@ -267,10 +296,19 @@ for field in '"api_base":"http://model.test"' '"base_url":"http://model.test"' '
   jq -e '.error' <<<"$got" >/dev/null || fail "the gateway accepts $field: $got"
   [ "$(requests | wc -l)" = "$before" ] || fail "$field reached the model server"
 done
+parts() { ask "{\"model\":\"large\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"hello\"},{$1}]}]}"; }
+for part in '"type":"file","file":{"file_id":"http://model.test/planted.pdf"}' '"type":"image_url","image_url":{"url":"http://model.test/planted.png"}' '"type":"image_url","image_url":"http://model.test/planted.png"'; do
+  before="$(requests | wc -l)"
+  got="$(parts "$part")"
+  grep -qF "takes only text" <<<"$got" || fail "the gateway accepts $part: $got"
+  [ "$(requests | wc -l)" = "$before" ] || fail "$part reached a server"
+done
+parts '"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}' >/dev/null
+[ "$(requests | wc -l)" -gt "$before" ] || fail "the gateway refuses an image in the message"
 ask "{\"model\":\"openai/other\",$message}" | jq -e '.error' >/dev/null || fail "the gateway serves another model"
 ask "{\"model\":\"large\",\"stream\":true,\"tools\":[],\"tool_choice\":\"auto\",\"max_tokens\":9,\"temperature\":0,$message}" >/dev/null
 [ "$(requests | tail -1 | jq -r '.headers[] | select(.[0] | ascii_downcase == "authorization")[1]')" = "Bearer server-key" ] || fail "the model server did not get the key of the gateway"
-echo "ok: the gateway refuses another provider, key, header and model, and sends its own key"
+echo "ok: the gateway refuses another provider, key, header, model and remote file, and sends its own key"
 
 read_log gateway-proxy
 for log in "$proxy_log" "$(docker logs "$net-gateway" 2>&1)"; do

@@ -56,7 +56,7 @@ allowFrom:
         app: atenet-egress
 
 # Optional. The to entries of the NetworkPolicy. With them, the gateway reaches only these addresses and the DNS server.
-# LiteLLM can fetch an image that a message names, so set this when the agent must not send data out.
+# LiteLLM can fetch a file that a message names, so set this when the agent must not send data out.
 allowTo: []
 
 # The DNS server of the cluster, for a gateway with allowTo. Change it for a DNS cache on the node.

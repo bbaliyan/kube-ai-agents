@@ -53,6 +53,7 @@ static_resources:
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
                 stat_prefix: actors
+                codec_type: HTTP1
                 # The routes compare the path as it arrives, so nothing may change it first.
                 normalize_path: false
                 merge_slashes: false

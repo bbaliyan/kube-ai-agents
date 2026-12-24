@@ -543,9 +543,9 @@ modelGateway:
 
 A gateway behind the [access proxy](#access-proxy) needs these values. No agent type sets them yet. [task.yaml](tests/values/model-gateway/task.yaml) is an example.
 
-- `untrustedClients: true` makes the gateway take only the fields of a chat completion, and refuse any other field with a 400. Without it, LiteLLM takes an `api_key` and `extra_headers` from the body and sends them to the model server. It also prints one JSON line for each answer, with the user, the model and the tokens. A client cannot turn that line off. It needs `allowFrom` and `allowTo`.
+- `untrustedClients: true` makes the gateway take only the fields of a chat completion, and refuse any other field with a 400. Without it, LiteLLM takes an `api_key` and `extra_headers` from the body and sends them to the model server. It also refuses a file or an image by its address: LiteLLM fetches it, and the name in the address can carry data to a DNS server. Text and images as `data:` URLs pass. The gateway prints one JSON line for each answer, with the user, the model and the tokens. A client cannot turn that line off. It needs `allowFrom` and `allowTo`.
 - `allowFrom` must name the pods of the access proxy. The default names the egress gateway of Agent Substrate, so the actors could go round the proxy.
-- `allowTo` lists the only addresses that the gateway can reach, as `to` entries of a NetworkPolicy. `allowDnsTo` is the DNS server of the cluster. A message can name the address of an image, and LiteLLM can fetch it, so a gateway without `allowTo` is a way out for data.
+- `allowTo` lists the only addresses that the gateway can reach, as `to` entries of a NetworkPolicy. It still holds if a client finds another way to make LiteLLM connect. `allowDnsTo` is the DNS server of the cluster.
 - `mock.enabled: false`, and one entry in `routes`. Then the actors have one model.
 
 ## Access proxy
@@ -573,7 +573,8 @@ For each request, the proxy does these steps in this order:
 - A package path takes letters, digits and `. _ @ + ~ -`. No part can start with a dot. The one escape is the slash in a scoped npm name, `@scope%2fname`.
 - The proxy follows no redirect. It gives the answer to the actor, which cannot reach the other host.
 - The log has one line for each request: the actor, the route, the method, the path, the status and the size. It holds no query, no header and no credential. The path is what the actor sent, so it can hold any text.
-- The connection from the egress gateway to the proxy is http inside the cluster. The token is valid at this proxy only, until 60 seconds after it expires. Envoy allows that time for clocks that differ.
+- The cluster must enforce NetworkPolicies. Without that, any pod can connect to the proxy, and a stolen token works.
+- The connection from the egress gateway to the proxy is http inside the cluster. Someone who can read the traffic of the cluster can read the token. The token is valid at this proxy only, until 60 seconds after it expires. Envoy allows that time for clocks that differ.
 
 [values.yaml](charts/services/access-proxy/values.yaml) explains each value.
 
