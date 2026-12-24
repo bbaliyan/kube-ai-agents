@@ -22,6 +22,33 @@ tests:
       - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
         template: gateway.yaml
         documentSelector: {path: kind, value: NetworkPolicy}
-      - equal: {path: 'spec.egress[0].to', value: [{ipBlock: {cidr: 192.0.2.10/32}}]}
+      - equal:
+          path: spec.egress
+          value:
+            - to: [{ipBlock: {cidr: 192.0.2.10/32}}]
+            - to:
+                - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+                  podSelector: {matchLabels: {k8s-app: kube-dns}}
+              ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
         template: gateway.yaml
         documentSelector: {path: kind, value: NetworkPolicy}
+
+  - it: does not render for untrusted clients that can reach any address
+    set: {untrustedClients: true}
+    templates: [gateway.yaml]
+    asserts:
+      - failedTemplate: {errorPattern: "at '/allowTo': minItems"}
+
+  - it: does not render for untrusted clients that anyone can call
+    values: [../../../../tests/values/model-gateway/task.yaml]
+    set: {allowFrom: null}
+    templates: [gateway.yaml]
+    asserts:
+      - failedTemplate: {errorPattern: "missing property 'allowFrom'"}
+
+  - it: does not render without the DNS server
+    values: [../../../../tests/values/model-gateway/task.yaml]
+    set: {allowDnsTo: null}
+    templates: [gateway.yaml]
+    asserts:
+      - failedTemplate: {errorPattern: "missing property 'allowDnsTo'"}

@@ -36,6 +36,11 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: "at '/allowFrom': minItems"}
 
+  - it: does not render without the list of senders
+    set: {allowFrom: null}
+    asserts:
+      - failedTemplate: {errorPattern: "missing property 'allowFrom'"}
+
   - it: refuses a project that names a path outside itself
     set: {git.project: group/../other}
     asserts:

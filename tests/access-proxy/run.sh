@@ -66,7 +66,7 @@ token="$(sign_token issuer "$actor" "$audience" 600)"
 # The slow starts run at the same time: the image of the servers, and the model gateway.
 docker network create "$net" >/dev/null
 docker volume create "$net-secrets" >/dev/null
-helm template gateway "$charts/model-gateway" --set untrustedClients=true --set mock.agentType=opencode \
+helm template gateway "$charts/model-gateway" --set untrustedClients=true --set "allowTo[0].ipBlock.cidr=192.0.2.10/32" --set mock.agentType=opencode \
   --set "routes[0].name=large,routes[0].provider=openai,routes[0].url=http://model.test/v1,routes[0].apiKeySecret.name=x,routes[0].apiKeySecret.key=x" --show-only templates/configmap.yaml | config_files "$work/gateway"
 chmod -R a+rX "$work"
 docker run -d --name "$net-gateway" --network "$net" --network-alias gateway.test -v "$work/gateway:/config:ro" -p 127.0.0.1::4000 \
@@ -120,6 +120,8 @@ wait_for 20 "the proxy passes a request" is_status 200 "${auth[@]}" "$proxy/v1/m
 
 git -c "http.extraHeader=Authorization: Bearer $token" clone -q "$proxy/group/shop.git" "$work/clone" || fail "the actor cannot clone its repo"
 [ "$(wc -c <"$work/clone/file" | tr -d ' ')" = 300000 ] || fail "the clone is not complete"
+requests | jq -se '[.[] | select(.host == "gitlab.test")] | (map(.method) | unique) == ["GET", "POST"]
+  and all(.[]; [.headers[] | select(.[0] | ascii_downcase == "authorization")[1]] == ["Basic first-git"])' >/dev/null || fail "a request of the clone has no credential, or another one"
 echo "ok: an actor clones its repo"
 
 refused() { # wanted status, what, curl arguments
@@ -229,30 +231,34 @@ arrives gitlab.test "Basic second-git" '{}' "$proxy/group/shop.git/$refs"
 echo "ok: a rotated credential is used with no restart"
 
 # A last request, so that the log holds every request before it.
-status "${auth[@]}" "$proxy/last" >/dev/null
-log_is_complete() { proxy_log="$(docker logs "$net-proxy" 2>&1)"; grep -qF '"path":"/last"' <<<"$proxy_log"; }
-wait_for 20 "the log of the proxy is complete" log_is_complete
+log_is_complete() { proxy_log="$(docker logs "$net-$1" 2>&1)"; grep -qF '"path":"/last"' <<<"$proxy_log"; }
+read_log() { status "${auth[@]}" "$(address "$1" 8080)/last" >/dev/null; wait_for 20 "the log of $1 is complete" log_is_complete "$1"; }
+no_secret() { # what, log, secrets
+  local what="$1" log="$2" secret
+  shift 2
+  for secret in "$@"; do ! grep -qF -e "$secret" <<<"$log" || fail "the log of $what holds $secret"; done
+}
+read_log proxy
 [ "$(grep -c '"status":403' <<<"$proxy_log")" -gt 30 ] || fail "the log misses the refused requests"
-for secret in planted "$token" first-git first-model first-packages second-git second-model; do
-  ! grep -qF -e "$secret" <<<"$proxy_log" || fail "the log of the proxy holds $secret"
-done
+no_secret "the proxy" "$proxy_log" planted "$token" first-git first-model first-packages second-git second-model
 grep '"route":"git"' <<<"$proxy_log" | tail -1 | jq -e --arg actor "$actor" '.actor == $actor and .status == 200' >/dev/null || fail "the log does not name the actor"
 echo "ok: the log names the actor and holds no token and no credential"
 
 # The model gateway of the chart, behind its own proxy.
 gateway="$(address gateway-proxy 8080)/v1/chat/completions"
 servers 'mkdir -p /secrets/model/..3; cd /secrets/model; printf sk-model-key >..3/credential; ln -s ..3 ..new; mv -T ..new ..data'
-ask() { curl -s "${auth[@]}" -H "Content-Type: application/json" -d "$1" "$gateway"; }
+second_actor=actor/shop/task-2
+second_token="$(sign_token issuer "$second_actor" "$audience" 600)"
+ask() { curl -s -H "Authorization: Bearer ${2:-$token}" -H "Content-Type: application/json" -d "$1" "$gateway"; }
 message='"messages":[{"role":"user","content":"hello"}]'
 answers() { ask "{\"model\":\"mock\",$message}" | jq -e '.choices[0].message.content' >/dev/null 2>&1; }
 wait_for 90 "the model gateway answers" answers
-usage() { docker logs "$net-gateway" 2>/dev/null | grep '^{"usage"' || true; }
-count="$(usage | wc -l)"
-stream="$(ask "{\"model\":\"mock\",\"user\":\"planted\",\"stream\":true,\"stream_options\":{\"include_usage\":false},$message}")"
+usage_of() { docker logs "$net-gateway" 2>/dev/null | grep '^{"usage"' | jq -e --arg actor "$1" 'select(.user == $actor and .model == "mock" and .prompt_tokens > 0 and .completion_tokens > 0)' >/dev/null; }
+wait_for 20 "the usage of the first actor is in the log" usage_of "$actor"
+! usage_of "$second_actor" || fail "the second actor has usage before its first request"
+stream="$(ask "{\"model\":\"mock\",\"user\":\"planted\",\"stream\":true,\"stream_options\":{\"include_usage\":false},$message}" "$second_token")"
 grep -q '^data: \[DONE\]' <<<"$stream" || fail "the stream did not end"
-logged() { [ "$(usage | wc -l)" -gt "$count" ]; }
-wait_for 20 "the stream is in the usage log" logged
-usage | tail -1 | jq -e --arg actor "$actor" '.user == $actor and .model == "mock" and .prompt_tokens > 0 and .completion_tokens > 0' >/dev/null || fail "the usage log is wrong: $(usage | tail -1)"
+wait_for 20 "the usage of the stream is in the log" usage_of "$second_actor"
 echo "ok: the gateway logs the usage of the actor, also for a stream that hides it"
 for field in '"api_base":"http://model.test"' '"base_url":"http://model.test"' '"model_list":[]' '"user_config":{}' '"extra_body":{"api_base":"http://model.test"}' '"fallbacks":[{"model":"mock","api_base":"http://model.test"}]' \
   '"api_key":"planted"' '"extra_headers":{"Authorization":"Bearer planted"}' '"extra_query":{"key":"planted"}' '"headers":{"a":"planted"}'; do
@@ -265,3 +271,9 @@ ask "{\"model\":\"openai/other\",$message}" | jq -e '.error' >/dev/null || fail 
 ask "{\"model\":\"large\",\"stream\":true,\"tools\":[],\"tool_choice\":\"auto\",\"max_tokens\":9,\"temperature\":0,$message}" >/dev/null
 [ "$(requests | tail -1 | jq -r '.headers[] | select(.[0] | ascii_downcase == "authorization")[1]')" = "Bearer server-key" ] || fail "the model server did not get the key of the gateway"
 echo "ok: the gateway refuses another provider, key, header and model, and sends its own key"
+
+read_log gateway-proxy
+for log in "$proxy_log" "$(docker logs "$net-gateway" 2>&1)"; do
+  no_secret "the model gateway or its proxy" "$log" "$token" "$second_token" sk-model-key server-key
+done
+echo "ok: the logs of the model gateway and its proxy hold no token and no key"

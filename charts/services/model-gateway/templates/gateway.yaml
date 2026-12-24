@@ -101,5 +101,6 @@ spec:
   {{- if .Values.allowTo }}
   egress:
     - to: {{ toYaml .Values.allowTo | nindent 8 }}
-    - ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    - to: {{ toYaml .Values.allowDnsTo | nindent 8 }}
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
   {{- end }}

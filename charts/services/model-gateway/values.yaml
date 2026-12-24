@@ -55,12 +55,22 @@ allowFrom:
       matchLabels:
         app: atenet-egress
 
-# Optional. The to entries of the NetworkPolicy. With them, the gateway reaches only these addresses and DNS. LiteLLM can
-# fetch an image that a message names, so set this when the agent must not send data out.
+# Optional. The to entries of the NetworkPolicy. With them, the gateway reaches only these addresses and the DNS server.
+# LiteLLM can fetch an image that a message names, so set this when the agent must not send data out.
 allowTo: []
+
+# The DNS server of the cluster, for a gateway with allowTo. Change it for a DNS cache on the node.
+allowDnsTo:
+  - namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: kube-system
+    podSelector:
+      matchLabels:
+        k8s-app: kube-dns
 
 # For clients that are not trusted, behind the access proxy. The gateway then takes only the fields of a chat completion,
 # and prints one JSON line for each answer: the user, the model and the tokens. The access proxy sets the user to the actor.
+# It needs allowFrom and allowTo.
 untrustedClients: false
 
 # Measured: LiteLLM uses about 1 GiB of memory at rest.
