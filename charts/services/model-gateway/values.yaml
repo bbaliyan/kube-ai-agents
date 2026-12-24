@@ -46,14 +46,27 @@ key:
   name: model-gateway
   key: key
 
-# Only these senders reach the gateway: the egress gateway of Agent Substrate, which carries the calls of the actor.
-allowFrom:
+# The from entries of the NetworkPolicy: only these senders reach the gateway. Default: the egress gateway of Agent
+# Substrate, which carries the calls of the actor.
+allowFrom: []
+
+# Optional. The to entries of the NetworkPolicy. With them, the gateway reaches only these addresses and the DNS server.
+# LiteLLM can fetch a file that a message names, so set this when the agent must not send data out.
+allowTo: []
+
+# The DNS server of the cluster, for a gateway with allowTo. Change it for a DNS cache on the node.
+allowDnsTo:
   - namespaceSelector:
       matchLabels:
-        kubernetes.io/metadata.name: ate-system
+        kubernetes.io/metadata.name: kube-system
     podSelector:
       matchLabels:
-        app: atenet-egress
+        k8s-app: kube-dns
+
+# For clients that are not trusted, behind the access proxy. The gateway then takes only the fields of a chat completion,
+# and prints one JSON line for each answer: the user, the model and the tokens. The access proxy sets the user to the actor.
+# It needs allowFrom and allowTo.
+untrustedClients: false
 
 # Measured: LiteLLM uses about 1 GiB of memory at rest.
 resources:

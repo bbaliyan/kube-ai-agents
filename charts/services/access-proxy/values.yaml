@@ -1,0 +1,50 @@
+# The atespace of the instance. The proxy serves only the actors in it.
+atespace: ""
+
+# The token that Agent Substrate adds to a request (actorJwt of the substrate-actor chart).
+identity:
+  # The audience of the token. The egress rule of the actor asks for the same one.
+  audience: ""
+  # The issuer that the install of Agent Substrate sets (actorJWT.issuer).
+  issuer: https://idp.ate-system.svc
+  # The Service that publishes the keys of the issuer.
+  keyServer: idp.ate-system.svc
+
+# The one repo that the actors can clone and fetch.
+#   url      The external URL of GitLab, for example https://gitlab.example.test
+#   project  The full path of the project, for example my-group/my-repo
+#   secret   A Secret in this namespace: the base64 form of <user>:<token>. Use a deploy token with read_repository.
+git:
+  url: ""
+  project: ""
+  secret: {name: "", key: ""}
+
+# The gateway that serves the one model of the instance, and its key.
+model:
+  url: http://model-gateway:4000
+  secret: {name: model-gateway, key: key}
+
+# Optional. The hosted repositories of the package registry that the actors can read.
+#   url     For example https://nexus.example.test
+#   paths   The path of each repository, with a slash at both ends: [/repository/my-repo-npm/]
+#   secret  A Secret in this namespace: the base64 form of <user>:<password>
+packages: {}
+
+# Optional. The CAs in PEM that the proxy trusts for git and packages, in place of the public roots.
+trustedCaPem: ""
+
+# Only the egress gateway of Agent Substrate reaches the proxy.
+allowFrom:
+  - namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: ate-system
+    podSelector:
+      matchLabels:
+        app: atenet-egress
+
+# renovate: datasource=docker depName=envoyproxy/envoy
+image: docker.io/envoyproxy/envoy:v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb
+
+resources:
+  requests: {cpu: 50m, memory: 64Mi}
+  limits: {memory: 256Mi}

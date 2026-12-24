@@ -1087,7 +1087,10 @@ for path in glob.glob(work + "/*/*.yaml"):
     for d in yaml.safe_load_all(open(path)):
         if isinstance(d, dict) and d.get("kind") == "Application":
             reached.add(d["spec"]["source"]["path"])
-problems = ["%s is not reached by any rendered Application" % c for c in on_disk if c not in reached]
+# The agent type task will call this chart (bbaliyan/cloud-hub#389). Remove the entry then.
+waiting = {"charts/services/access-proxy"}
+problems = ["%s is not reached by any rendered Application" % c for c in on_disk if c not in reached | waiting]
+problems += ["%s is reached now, so remove it from waiting" % c for c in waiting & reached]
 names = collections.Counter(os.path.basename(c) for c in on_disk)
 problems += ["the directory name %s is used by more than one chart" % n for n, count in names.items() if count > 1]
 for c in on_disk:

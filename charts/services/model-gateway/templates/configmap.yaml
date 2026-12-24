@@ -57,9 +57,15 @@ data:
       custom_provider_map:
         - {provider: scripted-mock, custom_handler: scripted_mock.handler}
       {{- end }}
+      {{- if .Values.untrustedClients }}
+      callbacks: [untrusted_clients.handler]
+      {{- end }}
 {{- if $scripts }}
   scripted_mock.py: {{ .Files.Get "files/scripted_mock.py" | quote }}
   scripts.json: {{ toJson $scripts | quote }}
+{{- end }}
+{{- if .Values.untrustedClients }}
+  untrusted_clients.py: {{ .Files.Get "files/untrusted_clients.py" | quote }}
 {{- end }}
 {{- if .Values.trustedCaPem }}
   trusted-ca.pem: {{ .Values.trustedCaPem | quote }}

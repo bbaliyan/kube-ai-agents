@@ -1,0 +1,10 @@
+atespace: shop
+identity: {audience: http://access-proxy.agent-shop.svc}
+git:
+  url: https://gitlab.example.test
+  project: group/shop
+  secret: {name: shop-git, key: basic}
+packages:
+  url: https://nexus.example.test
+  paths: [/repository/shop-npm/, /repository/shop-maven/]
+  secret: {name: shop-packages, key: basic}

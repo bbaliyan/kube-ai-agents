@@ -1,0 +1,15 @@
+suite: servers with a path, a port and a private CA
+templates: [access-proxy.yaml]
+values: [../../../../tests/values/access-proxy/no-packages.yaml]
+tests:
+  - it: keeps the path of a server that does not live at the root
+    set:
+      model.url: https://llm.example.test:8443/gateway
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - matchRegex: {path: 'data["envoy.yaml"]', pattern: '"exact":"/gitlab/group/sub/shop\.git/git-upload-pack"'}
+      - matchRegex: {path: 'data["envoy.yaml"]', pattern: '"exact":"/gateway/v1/models"'}
+      - matchRegex: {path: 'data["envoy.yaml"]', pattern: 'address: "llm\.example\.test", port_value: 8443'}
+      - matchRegex: {path: 'data["envoy.yaml"]', pattern: 'trusted_ca: \{filename: /etc/envoy/trusted-ca\.pem\}'}
+      - notMatchRegex: {path: 'data["envoy.yaml"]', pattern: 'name: packages'}
+      - notExists: {path: 'data["credential-packages.yaml"]'}

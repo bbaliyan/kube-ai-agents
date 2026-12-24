@@ -1,3 +1,4 @@
+{{- $egressGateway := list (dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" "ate-system")) "podSelector" (dict "matchLabels" (dict "app" "atenet-egress"))) }}
 {{- $name := "model-gateway" }}
 {{- $security := dict "allowPrivilegeEscalation" false "readOnlyRootFilesystem" true "runAsNonRoot" true "runAsUser" 65532 "capabilities" (dict "drop" (list "ALL")) "seccompProfile" (dict "type" "RuntimeDefault") }}
 apiVersion: apps/v1
@@ -94,7 +95,13 @@ metadata:
 spec:
   podSelector:
     matchLabels: {app.kubernetes.io/name: {{ $name }}}
-  policyTypes: [Ingress]
+  policyTypes: [Ingress{{ if .Values.allowTo }}, Egress{{ end }}]
   ingress:
-    - from: {{ toYaml .Values.allowFrom | nindent 8 }}
+    - from: {{ toYaml (default $egressGateway .Values.allowFrom) | nindent 8 }}
       ports: [{port: 4000, protocol: TCP}]
+  {{- if .Values.allowTo }}
+  egress:
+    - to: {{ toYaml .Values.allowTo | nindent 8 }}
+    - to: {{ toYaml .Values.allowDnsTo | nindent 8 }}
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+  {{- end }}

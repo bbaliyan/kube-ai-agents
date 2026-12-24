@@ -27,6 +27,7 @@ The directories of `charts/` name the job of each chart. A chart is in one direc
 | `charts/services/idle-suspend` | A CronJob that suspends idle actors, from Prometheus metrics or from a busy probe that asks the actor. | The Application `<name>-idle-suspend` of the agent. |
 | `charts/services/model-gateway` | A LiteLLM proxy that serves one agent its models, a mock model and scripted mock models for tests. | The Application `<name>-model-gateway` of the agent. |
 | `charts/services/session-gate` | A proxy in front of atenet-router that keeps an open OpenCode tab from waking a suspended actor, and the routes of the users. | The Application `<name>-session-gate` of an OpenCode agent. |
+| `charts/services/access-proxy` | An Envoy between the actors of one instance and its repo, packages and model. See [Access proxy](#access-proxy). | No Application yet. The agent type `task` will use it. |
 | `charts/services/mock-mcp` | A mock MCP server for tests: the reference server `server-everything`. | The Application `<name>-mock-mcp` of an OpenCode agent. |
 | `charts/types/pr-agent/webhook` | The GitLab webhook shim, an Envoy proxy. | The Application `<name>-webhook` of an agent with `webhook` set. |
 | `charts/types/pr-agent/metrics` | An OpenTelemetry collector for the metrics of pr-agent, and its dashboard. | The Application `<name>-metrics` of an agent with `metricsCollector.enabled`. |
@@ -538,6 +539,45 @@ modelGateway:
 - The gateway retries nothing, because pr-agent retries by itself.
 - The gateway uses about 1 GiB of memory, and each agent with the gateway runs its own.
 
+### Clients that are not trusted
+
+A gateway behind the [access proxy](#access-proxy) needs these values. No agent type sets them yet. [task.yaml](tests/values/model-gateway/task.yaml) is an example.
+
+- `untrustedClients: true` makes the gateway take only the fields of a chat completion, and refuse any other field with a 400. Without it, LiteLLM takes an `api_key` and `extra_headers` from the body and sends them to the model server. It also refuses a file or an image by its address: LiteLLM fetches it, and the name in the address can carry data to a DNS server. Text and images as `data:` URLs pass. A tool must have the type `function`, because a model server can run other tools itself and call an address in them. The gateway prints one JSON line for each answer, with the user, the model and the tokens. A client cannot turn that line off. It needs `allowFrom` and `allowTo`.
+- `allowFrom` must name the pods of the access proxy. The default is the egress gateway of Agent Substrate, which would let the actors go round the proxy, so the chart does not render without this value.
+- `allowTo` lists the only addresses that the gateway can reach, as `to` entries of a NetworkPolicy. It still holds if a client finds another way to make LiteLLM connect. `allowDnsTo` is the DNS server of the cluster.
+- `mock.enabled: false`, and one entry in `routes`. Then the actors have one model.
+
+## Access proxy
+
+An egress rule of Agent Substrate names a host and a port. It cannot limit an actor to one repo or to reads. `charts/services/access-proxy` closes that gap for actors that are not trusted. It is an Envoy with a static config, one for each instance. The egress policy of the actor allows only this proxy.
+
+For each request, the proxy does these steps in this order:
+
+1. It verifies the token that Agent Substrate puts in `Authorization` (`actorJwt` of the `substrate-actor` chart): the signature, the issuer, the audience, the expiry and the atespace of the actor.
+2. It compares the method and the complete path, the query included, with the list below. Any other request gets a 403.
+3. It removes every header that the clients do not need. A credential that someone planted in a header or a cookie goes no further.
+4. It adds the credential of the server.
+
+| Server | Requests |
+|---|---|
+| Git | The two requests of a clone or fetch, for one project. No push and no Git LFS. |
+| Model gateway | `POST /v1/chat/completions` and `GET /v1/models` |
+| Packages (optional) | `GET` and `HEAD` under each path of `packages.paths`, with no query |
+
+- The path at the proxy is the path at the server. A repo at `https://gitlab.example.test/group/shop.git` is `http://access-proxy.<namespace>.svc.cluster.local/group/shop.git` for the actor. The URL must end in `.git`.
+- Use this full host name in the egress policy and in the clients. An actor resolves only the names in its policy, and a shorter name resolves only through the full one.
+- The client must send an `Authorization` header with any value on its first request. The gateway of Agent Substrate replaces a header and never adds one.
+- A Git or package credential is the base64 form of `<user>:<password>`, in a Secret that you make. For Git, use a deploy token with only `read_repository`. The credential of the model is the key of the gateway. Envoy reads a changed Secret with no restart.
+- Use hosted package repositories, not repositories that fetch from another registry. Such a repository sends the name of a package out, and a name can carry data.
+- A package path takes letters, digits and `. _ @ + ~ -`. No part can start with a dot. The one escape is the slash in a scoped npm name, `@scope%2fname`.
+- The proxy follows no redirect. It gives the answer to the actor, which cannot reach the other host.
+- The log has one line for each request: the actor, the route, the method, the path, the status and the size. It holds no query, no header and no credential. The path is what the actor sent, so it can hold any text.
+- The cluster must enforce NetworkPolicies. Without that, any pod can connect to the proxy, and a stolen token works.
+- The connection from the egress gateway to the proxy is http inside the cluster. Someone who can read the traffic of the cluster can read the token. The token is valid at this proxy only, until 60 seconds after it expires. Envoy allows that time for clocks that differ.
+
+[values.yaml](charts/services/access-proxy/values.yaml) explains each value.
+
 ## Shared settings
 
 pr-agent reads the file `.pr_agent.toml` from the default branch of each project. To set defaults for many projects in one place, set `globalSettingsRepo: pr-agent-settings`. Then:
@@ -700,6 +740,8 @@ make test-commit
 - `make test-scripts` runs the unit tests of the patch (`tests/test_actor_patch.py`) and of the scripted mock (`tests/test_scripted_mock.py`), the idle suspend script against stubs of `kubectl-ate` and `curl` (`charts/services/idle-suspend/tests/idle_suspend_test.sh`, which needs bash and jq) and `tests/render.sh`. It renders the parent, the stack and each agent for the two GitLab examples and for the stacks in `tests/values/ai-agents/` (pr-agent, OpenCode and both), and it checks the failures, the ownership of each agent and that every chart is reached by an Application. `tests/test_examples.py` renders every file in `examples/` through every chart of this repository below the parent. `tests/test_keyed_schema.py`, `tests/test_contract.py` and `tests/test_storage.py` check the values schema, the contract cases in `tests/contract/` and the storage profiles.
 
 `make test-shim` needs Docker. It runs the webhook shim with the config of the chart against a router that is slow or fails. `make test-images` includes it.
+
+`make test-access-proxy` needs Docker too, and `make test-images` includes it. It runs the access proxy and the model gateway with the config of the charts. An actor clones a repo from a real Git server, and requests that must fail are sent to the proxy. The servers record what arrives. It does not test the token of a real Agent Substrate or the NetworkPolicy.
 
 The charts are not applied to a cluster by these checks. To test an agent on a cluster without a model server, use the mock model: see [Test an agent without a model](#test-an-agent-without-a-model).
 
