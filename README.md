@@ -563,7 +563,8 @@ For each request, the proxy does these steps in this order:
 | Model gateway | `POST /v1/chat/completions` and `GET /v1/models` |
 | Packages (optional) | `GET` and `HEAD` under each path of `packages.paths`, with no query |
 
-- The path at the proxy is the path at the server. A repo at `https://gitlab.example.test/group/shop.git` is `http://access-proxy.<namespace>.svc/group/shop.git` for the actor. The URL must end in `.git`.
+- The path at the proxy is the path at the server. A repo at `https://gitlab.example.test/group/shop.git` is `http://access-proxy.<namespace>.svc.cluster.local/group/shop.git` for the actor. The URL must end in `.git`.
+- Use this full host name in the egress policy and in the clients. An actor resolves only the names in its policy, and a shorter name resolves only through the full one.
 - The client must send an `Authorization` header with any value on its first request. The gateway of Agent Substrate replaces a header and never adds one.
 - A Git or package credential is the base64 form of `<user>:<password>`, in a Secret that you make. For Git, use a deploy token with only `read_repository`. The credential of the model is the key of the gateway. Envoy reads a changed Secret with no restart.
 - Use hosted package repositories, not repositories that fetch from another registry. Such a repository sends the name of a package out, and a name can carry data.
