@@ -84,6 +84,12 @@ func routerProxy(addr, certFile, caFile string) http.Handler {
 				r.Out.Header.Set("X-Forwarded-Proto", proto)
 			}
 			r.Out.Host = r.In.Host
+			// The login cookie is valid on the host of every user, so the actor must not read or set one.
+			r.Out.Header.Del("Cookie")
+		},
+		ModifyResponse: func(r *http.Response) error {
+			r.Header.Del("Set-Cookie")
+			return nil
 		},
 	}
 }
