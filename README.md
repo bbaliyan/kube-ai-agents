@@ -762,6 +762,7 @@ An OpenCode tab keeps the router busy, so the Prometheus signals never read idle
 | Value | Default | Meaning |
 |---|---|---|
 | `actors` | `[]` | The `atespace` and `name` of each actor to watch. An empty list renders nothing. |
+| `tasks.atespace`, `tasks.maxActiveMinutes` | none | In place of `actors`: see [Actors of tasks](#actors-of-tasks). |
 | `schedule` | `"*/5 * * * *"` | Cron schedule of the CronJob |
 | `idleMinutes` | `30` | Minutes with no activity before a suspend |
 | `resumeGraceMinutes` | `2` | Minutes after the last change of the actor, such as a resume, in which it is never suspended. `0` turns this off. |
@@ -774,6 +775,19 @@ An OpenCode tab keeps the router busy, so the Prometheus signals never read idle
 | `activeDeadlineSeconds` | `300` | Time limit of one run |
 | `startingDeadlineSeconds` | `120` | A run that starts later than this is skipped. |
 | `suspend` | `false` | Set to `true` to stop the schedule and keep the chart. |
+
+### Actors of tasks
+
+Set `tasks` in place of `actors` for an atespace whose actors come and go with task records (`AgentTask`). The run lists the actors itself. It needs the busy probe. The release namespace needs the label `ate.dev/api-access=true`, because the run connects to ate-api-server directly. For each running actor:
+
+1. It reads the record of the task in the release namespace. The first part of the actor name is the name of the record.
+2. If there is no valid record, it suspends the actor at once, busy or not. A record is valid when it is not expired and not in deletion, and when it names the UID and the base commit of the actor.
+3. If the actor is running for `tasks.maxActiveMinutes` since its last resume, it suspends the actor at once, busy or not.
+4. Any other actor gets the busy probe, as above.
+
+Before a suspend at once, the run reads the actor again. If it is gone, stopped or replaced under the same name, the run leaves it alone.
+
+If the run cannot read the actors or the records, it suspends nothing and fails. A read error is not a missing record. One failing actor does not stop the check of the others. The limits work without GitLab, because the run is in the cluster. They are checked once for each `schedule`, so an actor can run for up to one period longer.
 
 ### When an actor is suspended
 
@@ -813,7 +827,7 @@ make test-commit
 
 - `make charts` finds every `Chart.yaml` under `charts/`, lints each chart and validates what it renders, with the test values in `tests/values/<directory of the chart>/`. A new chart needs no entry in the Makefile.
 - `make test-charts` runs the helm-unittest tests of every chart that has a `tests/*_test.yaml`, among them those of `substrate-idle-suspend`.
-- `make test-scripts` runs the unit tests of the patch (`tests/test_actor_patch.py`) and of the scripted mock (`tests/test_scripted_mock.py`), the idle suspend script against stubs of `kubectl-ate` and `curl` (`charts/services/idle-suspend/tests/idle_suspend_test.sh`, which needs bash and jq) and `tests/render.sh`. It renders the parent, the stack and each agent for the two GitLab examples and for the stacks in `tests/values/ai-agents/` (pr-agent, OpenCode and both), and it checks the failures, the ownership of each agent and that every chart is reached by an Application. `tests/test_examples.py` renders every file in `examples/` through every chart of this repository below the parent. `tests/test_keyed_schema.py`, `tests/test_contract.py` and `tests/test_storage.py` check the values schema, the contract cases in `tests/contract/` and the storage profiles. `tests/test_task_image.py` checks that both OpenCode images have the same OpenCode version.
+- `make test-scripts` runs the unit tests of the patch (`tests/test_actor_patch.py`) and of the scripted mock (`tests/test_scripted_mock.py`), the idle suspend script against stubs of `kubectl-ate` and `curl` (`charts/services/idle-suspend/tests/idle_suspend_test.sh` and `task_suspend_test.sh`, which need bash and jq) and `tests/render.sh`. It renders the parent, the stack and each agent for the two GitLab examples and for the stacks in `tests/values/ai-agents/` (pr-agent, OpenCode and both), and it checks the failures, the ownership of each agent and that every chart is reached by an Application. `tests/test_examples.py` renders every file in `examples/` through every chart of this repository below the parent. `tests/test_keyed_schema.py`, `tests/test_contract.py` and `tests/test_storage.py` check the values schema, the contract cases in `tests/contract/` and the storage profiles. `tests/test_task_image.py` checks that both OpenCode images have the same OpenCode version.
 
 `make test-shim` needs Docker. It runs the webhook shim with the config of the chart against a router that is slow or fails. `make test-images` includes it.
 

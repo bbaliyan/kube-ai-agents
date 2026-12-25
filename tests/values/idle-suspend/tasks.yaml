@@ -1,0 +1,12 @@
+# An instance that serves tasks: the CronJob lists the actors itself and compares them with the task records.
+tasks:
+  atespace: shop
+  maxActiveMinutes: 120
+idleMinutes: 10
+resumeGraceMinutes: 2
+busyProbe:
+  enabled: true
+  url: http://shop-task-gate.shop.svc:8082
+  password: internal-hop-from-the-session-gate
+image:
+  digest: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd

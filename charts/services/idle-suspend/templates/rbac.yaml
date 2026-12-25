@@ -1,4 +1,4 @@
-{{- if .Values.actors }}
+{{- if or .Values.actors .Values.tasks }}
 {{- /* The account must never get pods/portforward or list on pods in the namespace of the control plane: a forward to the egress gateway reaches listeners that trust each caller. */ -}}
 {{- $sa := include "substrate-idle-suspend.serviceAccountName" . -}}
 apiVersion: v1
@@ -7,4 +7,34 @@ metadata:
   name: {{ $sa | quote }}
   labels:
     {{- include "substrate-idle-suspend.labels" . | nindent 4 }}
+{{- if .Values.tasks }}
+{{- $name := include "substrate-idle-suspend.fullname" . }}
+---
+# The task records of the instance.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "substrate-idle-suspend.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [bbaliyan.github.io]
+    resources: [agenttasks]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "substrate-idle-suspend.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa | quote }}
+    namespace: {{ .Release.Namespace | quote }}
+{{- end }}
 {{- end }}

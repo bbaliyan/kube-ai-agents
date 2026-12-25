@@ -1,4 +1,4 @@
-{{- if .Values.actors }}
+{{- if or .Values.actors .Values.tasks }}
 {{- $config := printf "%s-%s" (include "substrate-idle-suspend.fullname" .) (include "substrate-idle-suspend.hash" .) -}}
 apiVersion: batch/v1
 kind: CronJob
@@ -46,11 +46,17 @@ spec:
           containers:
             - name: idle-suspend
               image: {{ include "substrate-idle-suspend.image" . }}
-              command: [bash, /config/idle-suspend.sh]
+              command: [bash, /config/{{ ternary "task" "idle" (not (empty .Values.tasks)) }}-suspend.sh]
               env:
                 - {name: SUBSTRATE_NAMESPACE, value: {{ .Values.substrate.namespace | quote }}}
                 - {name: CONFIG_DIR, value: /config}
                 - {name: TOKEN_FILE, value: /var/run/ate/token}
+                {{- with .Values.tasks }}
+                - {name: ATESPACE, value: {{ .atespace | quote }}}
+                - {name: RECORD_NAMESPACE, value: {{ $.Release.Namespace | quote }}}
+                - {name: MAX_ACTIVE_MINUTES, value: {{ .maxActiveMinutes | quote }}}
+                - {name: SUSPEND_MODE, value: {{ $.Values.suspendMode | quote }}}
+                {{- end }}
                 {{- if .Values.prometheus.bearerTokenSecret.name }}
                 - {name: PROMETHEUS_TOKEN_FILE, value: /var/run/prometheus/{{ .Values.prometheus.bearerTokenSecret.key }}}
                 {{- end }}

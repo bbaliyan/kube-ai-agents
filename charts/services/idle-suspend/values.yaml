@@ -3,6 +3,13 @@ actors: []
 #  - atespace: reviews
 #    name: pr-review
 
+# In place of actors: the atespace of an instance that serves tasks. The run lists its actors itself. It suspends a
+# running actor at once, busy or not, when the actor has no valid AgentTask in the release namespace, or when it is
+# running for maxActiveMinutes. Any other running actor gets the busy probe, so this needs busyProbe.
+tasks: {}
+#  atespace: tasks
+#  maxActiveMinutes: 120
+
 # Cron schedule of the check.
 schedule: "*/5 * * * *"
 

@@ -65,6 +65,7 @@ test-charts:
 test-scripts:
 	python3 -m unittest discover -s tests
 	bash charts/services/idle-suspend/tests/idle_suspend_test.sh
+	bash charts/services/idle-suspend/tests/task_suspend_test.sh
 	tests/render.sh
 
 # The pipelines of pipelines/ are checked against the CI schema of one GitLab release. gitlab.com limits the requests of

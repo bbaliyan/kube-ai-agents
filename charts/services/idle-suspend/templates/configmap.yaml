@@ -1,4 +1,4 @@
-{{- if .Values.actors }}
+{{- if or .Values.actors .Values.tasks }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -9,8 +9,13 @@ immutable: true
 data:
   idle-suspend.sh: |
     {{- .Files.Get "files/idle-suspend.sh" | nindent 4 }}
+  {{- if .Values.tasks }}
+  task-suspend.sh: |
+    {{- .Files.Get "files/task-suspend.sh" | nindent 4 }}
+  {{- else }}
   actors: |
     {{- include "substrate-idle-suspend.actors" . | trim | nindent 4 }}
+  {{- end }}
   config.env: |
     IDLE_MINUTES={{ .Values.idleMinutes }}
     IDLE_CPU_CORES={{ .Values.idleCpuCores }}
