@@ -127,7 +127,7 @@ kubectl -n <namespace of the instance> get agenttasks -o json |
   xargs -r kubectl -n <namespace of the instance> delete agenttasks
 ```
 
-The next clean-up removes the actors. Changes that are not published are lost.
+The gate then closes their connections, and the next clean-up removes the actors. Changes that are not published are lost.
 
 ## What the provider cannot do
 
