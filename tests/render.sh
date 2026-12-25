@@ -1155,8 +1155,10 @@ assert got == {
 }, got
 member = "user:system:serviceaccount:%s:%s"
 bindings = {(b["role"], m) for b in apps["shop-registration"]["accessBindings"] for m in b["members"]}
-assert bindings == {("editor", member % ("shop", "shop-idle-suspend")), ("editor", member % ("runner-start", "runner")), ("editor", member % ("runner-clean-up", "runner")),
-                    ("viewer", member % ("shop", "shop-task-gate"))}, bindings
+assert bindings == {("editor", member % ("shop", "shop-idle-suspend")), ("viewer", member % ("shop", "shop-task-gate"))}, bindings
+atespaces = next(d for d in yaml.safe_load_all(open(work + "/stack-task/stack.yaml")) if d and d["metadata"]["name"] == "substrate-atespaces")["spec"]["source"]["helm"]["valuesObject"]
+operator = {(b["role"], m) for b in atespaces["accessBindings"] if b["atespace"] == "shop" for m in b["members"]}
+assert operator == {("owner", member % ("shop", "shop-registration")), ("editor", member % ("runner-start", "runner")), ("editor", member % ("runner-clean-up", "runner"))}, operator
 (actor,) = apps["shop-actor"]["actors"]
 proxy = "access-proxy.shop.svc.cluster.local"
 assert apps["shop-registration"]["actors"] == [actor]

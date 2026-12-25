@@ -19,12 +19,12 @@ monitoring:
     release: prometheus
 {{- end -}}
 
-{{- /* The image pins of the release. registration is the digest of the registration image, which the idle suspend uses too. The all-zero digest never pulls: the first image of task-agent is not published yet. */ -}}
+{{- /* The image pins of the release. registration is the digest of the registration image, which the idle suspend uses too. */ -}}
 {{- define "ai-agent.imageDefaults" -}}
 prAgent: pragent/pr-agent:0.51.0-gitlab_webhook@sha256:b86902d057a6729cb45fe6f1a04370e3d000439d801aac7a7c9bcae5acd9ee1e
 opencodeAgent: ghcr.io/bbaliyan/kube-ai-agents/opencode-agent:main-c12f74e@sha256:a9766222eb7d06640732ff9dcb2060be64823ad8b23070e0d926591b3def856f
 sessionGate: ghcr.io/bbaliyan/kube-ai-agents/session-gate:main-610cda0@sha256:cd45dd148bc5cd21b70d247a28d88629386ab52961f2208aadd84163f18033fc
-taskAgent: ghcr.io/bbaliyan/kube-ai-agents/task-agent@sha256:0000000000000000000000000000000000000000000000000000000000000000
+taskAgent: ghcr.io/bbaliyan/kube-ai-agents/task-agent:main-c7826e9@sha256:7214c61a78f9f50c17289abc7e41ba76aad60587d2954576fea1377bce916d8f
 registration: sha256:1dd73ddaaacc8fd8f6e88cd6efb64b31dae8e907759522a2885396f884abeee9
 {{- end -}}
 

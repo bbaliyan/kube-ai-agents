@@ -30,12 +30,8 @@ they are not in its manifest, and Argo CD deletes the Application without the ho
         {{- $bindings = append $bindings (dict "atespace" $a.atespace "role" "viewer" "members" (list (printf "user:system:serviceaccount:%s:%s-session-gate" $a.namespace $a.name))) -}}
         {{- end }}
         {{- if eq $a.type "task" -}}
-        {{- /* The start and the clean-up job make and delete actors. The gate reads their state. */ -}}
-        {{- $clients := list -}}
-        {{- range list $a.task.accounts.start $a.task.accounts.cleanUp }}{{ $clients = append $clients (printf "user:system:serviceaccount:%s:%s" .namespace .name) }}{{ end -}}
-        {{- $bindings = concat $bindings (list
-          (dict "atespace" $a.atespace "role" "editor" "members" $clients)
-          (dict "atespace" $a.atespace "role" "viewer" "members" (list (printf "user:system:serviceaccount:%s:%s" $a.namespace (include "agent.taskNames" . | fromJson).gate)))) -}}
+        {{- /* The gate reads the state of each actor. The operator gives the accounts of the pipelines their role. */ -}}
+        {{- $bindings = append $bindings (dict "atespace" $a.atespace "role" "viewer" "members" (list (printf "user:system:serviceaccount:%s:%s" $a.namespace (include "agent.taskNames" . | fromJson).gate))) -}}
         {{- end }}
         {{- if $bindings }}{{ $_ := set $registration "accessBindings" $bindings }}{{ end -}}
         {{- if $a.registration.unregister -}}

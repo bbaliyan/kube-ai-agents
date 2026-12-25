@@ -8,7 +8,13 @@
   "webhook" (hasKey . "webhook")
   "sessionGate" (eq .type "opencode")
   "idleSuspend" .idleSuspend.enabled }}
-{{- if eq .type "task" }}{{ $_ := set $agent "taskGate" true }}{{ end }}
+{{- if eq .type "task" }}
+{{- $_ := set $agent "taskGate" true }}
+{{- /* The start and the clean-up job make and delete actors. */}}
+{{- $editors := list }}
+{{- range list .task.accounts.start .task.accounts.cleanUp }}{{ $editors = append $editors (printf "user:system:serviceaccount:%s:%s" .namespace .name) }}{{ end }}
+{{- $_ := set $agent "editors" $editors }}
+{{- end }}
 {{- $agents = append $agents $agent }}
 {{- end }}
 apiVersion: argoproj.io/v1alpha1

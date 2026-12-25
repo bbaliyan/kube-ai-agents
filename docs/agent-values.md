@@ -47,7 +47,7 @@ Each pin has a default in the chart. Set one to use your own image.
 | Field | Value |
 |---|---|
 | `prAgent`, `opencodeAgent`, `sessionGate` | An image with a `sha256` digest. |
-| `taskAgent` | The same, for the type `task`. The default does not exist until the first image is published, so set it. |
+| `taskAgent` | The same, for the type `task`. |
 | `registration` | The `sha256:` digest of the registration image. Idle suspend uses it too. |
 
 ## Every instance
