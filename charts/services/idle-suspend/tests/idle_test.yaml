@@ -437,7 +437,7 @@ tests:
           path: rules
           value: [{apiGroups: [bbaliyan.github.io], resources: [agenttasks], verbs: [get, list]}]
         template: templates/rbac.yaml
-        documentIndex: 3
+        documentIndex: 1
 
   - it: refuses tasks without the busy probe
     set:
