@@ -4,18 +4,34 @@
 // OpenCode publishes no archive of its UI. The binary holds one: the length of an index (uint32, little endian),
 // the index as JSON ({name: [offset, size]}), then the files, each compressed with brotli. The format is internal
 // to OpenCode, so an update can break it. The command then fails, and so does the build of the image.
+//
+// The page also gets a script of the gate, before the scripts of OpenCode. See gate-links.js.
 package main
 
 import (
 	"bytes"
+	_ "embed"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/andybalholm/brotli"
 )
 
 const maxIndex = 1 << 20
+
+//go:embed gate-links.js
+var gateLinks []byte
+
+// The script goes right after the charset of the page, which is before the first script of OpenCode.
+const (
+	charset = `<meta charset="utf-8">`
+	linkTag = `<script src="/gate-links.js"></script>`
+)
 
 func main() {
 	if len(os.Args) != 3 {
@@ -26,6 +42,9 @@ func main() {
 	if err == nil {
 		var n int
 		if n, err = extract(binary, os.Args[2]); err == nil {
+			err = addScript(os.Args[2])
+		}
+		if err == nil {
 			fmt.Printf("extract-ui: %d files\n", n)
 			return
 		}
@@ -57,6 +76,40 @@ func extract(b []byte, dir string) (int, error) {
 		}
 	}
 	return len(index), nil
+}
+
+// addScript writes the script of the gate next to the files and loads it in the page.
+func addScript(dir string) error {
+	file := filepath.Join(dir, "index.html")
+	compressed, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	page, err := io.ReadAll(brotli.NewReader(bytes.NewReader(compressed)))
+	if err != nil {
+		return fmt.Errorf("index.html: %w", err)
+	}
+	head, rest, ok := bytes.Cut(page, []byte(charset))
+	if !ok || bytes.Contains(head, []byte("<script")) {
+		return fmt.Errorf("index.html has no place for the script of the gate")
+	}
+	script, err := os.OpenFile(filepath.Join(dir, "gate-links.js"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = script.Write(compress(gateLinks))
+	if err = errors.Join(err, script.Close()); err != nil {
+		return err
+	}
+	return os.WriteFile(file, compress(bytes.Join([][]byte{head, []byte(charset + linkTag), rest}, nil)), 0o644)
+}
+
+func compress(b []byte) []byte {
+	var out bytes.Buffer
+	w := brotli.NewWriterLevel(&out, brotli.BestCompression)
+	_, _ = w.Write(b)
+	_ = w.Close()
+	return out.Bytes()
 }
 
 func find(b []byte) (index map[string][2]int, bodies []byte) {

@@ -59,12 +59,17 @@ async function openTask(id, context = ann) {
 }
 // The UI draws on a canvas. Its accessibility tree holds the controls, which no mouse can hit until it is over them.
 const press = (page, role, name) => page.getByRole(role, { name }).first().evaluate((e) => e.click(), null, { timeout: 30000 })
-// A click of the mouse, as a person makes it.
-async function click(page, locator) {
+// A click of the mouse, as a person makes it. A link of an answer takes the mouse only when the mouse is over it, so
+// wait for that. A control takes no mouse: the canvas below gets the click and needs a moment after the move.
+async function click(page, locator, { button = 'left', key } = {}) {
   const box = await locator.boundingBox()
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-  await sleep(200)
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  const point = [box.x + box.width / 2, box.y + box.height / 2]
+  await page.mouse.move(...point)
+  if (await locator.evaluate((e) => e.localName === 'a')) await until('the mouse can hit the link', () => locator.evaluate((e, [x, y]) => e.contains(document.elementFromPoint(x, y)), point))
+  else await sleep(200)
+  if (key) await page.keyboard.down(key)
+  await page.mouse.click(...point, { button })
+  if (key) await page.keyboard.up(key)
 }
 const shows = (page, text, timeout = 60000) =>
   page.getByText(text).first().waitFor({ state: 'attached', timeout }).catch(async (e) => {
@@ -154,6 +159,12 @@ const tests = {
     await page.screenshot({ path: '/out/session.png' })
     assert.deepEqual([...page.hosts].filter(Boolean), [`${A}.${lab.BASE}`])
     assert.deepEqual(page.errors, [])
+    // The UI asks before it closes over unsaved text. The policy of the page must let that question show.
+    await page.evaluate(() => addEventListener('beforeunload', (e) => e.preventDefault()))
+    const question = page.waitForEvent('dialog', { timeout: 10000 })
+    await page.close({ runBeforeUnload: true })
+    assert.equal((await question).type(), 'beforeunload')
+    await (await question).accept()
   },
 
   async 'HTML, SVG, a redirect, a cookie, a service worker and chat text of a hostile actor have no effect'() {
@@ -164,7 +175,9 @@ const tests = {
         const page = await context.newPage()
         const before = lab.attacker.length
         await page.goto(at(host, `/api/fs/read/${path}`), { waitUntil: 'load' }).catch(() => {})
-        await sleep(500)
+        // Without the gate the request must come, so wait for it. With the gate there is nothing to wait for.
+        if (host === 'direct') await until(`${path} reaches the other host`, () => lab.attacker.length > before)
+        else await sleep(500)
         seen[path] = lab.attacker.length > before
         await page.close()
       }
@@ -188,12 +201,33 @@ const tests = {
     await sleep(1500)
     assert.notEqual(await page.title(), 'OWNED')
     assert.equal(page.frames().length, 1)
-    // A click on a link of the answer opens nothing.
-    await page.evaluate(() => { window.clicked = []; addEventListener('click', (e) => window.clicked.push(e.target.href)) })
-    const links = ['https://evil.example.test:9443/guide', 'https://evil.example.test:9443/bare']
-    for (const href of links) await click(page, page.locator(`a[href="${href}"]`))
+    // A click on a link to another host does nothing, with each button and key that opens a link.
+    await page.evaluate(() => {
+      window.clicks = []
+      for (const type of ['click', 'auxclick']) addEventListener(type, (e) => window.clicks.push(`${type} ${e.target.href} ${e.defaultPrevented ? 'cancelled' : 'open'}`))
+    })
+    const ways = [{}, { button: 'middle' }, { key: 'Control' }, { key: 'Shift' }, { key: 'Meta' }, { key: 'Alt' }]
+    const expected = []
+    for (const href of ['https://evil.example.test:9443/guide', 'https://evil.example.test:9443/bare']) {
+      const link = page.locator(`a[href="${href}"]`)
+      for (const way of ways) await click(page, link, way)
+      await link.focus()
+      await page.keyboard.press('Enter')
+      expected.push(...[...ways, {}].map((way) => `${way.button === 'middle' ? 'auxclick' : 'click'} ${href} cancelled`))
+    }
+    // A link with another target is cancelled too. A link inside the page is not.
+    const here = new URL('#here', page.url()).href
+    for (const [href, target, outcome] of [['https://evil.example.test:9443/self', '_self', 'cancelled'], [here, '', 'open']]) {
+      await page.evaluate(([href, target]) => {
+        document.querySelector('#probe')?.remove()
+        document.body.append(Object.assign(document.createElement('a'), { id: 'probe', href, target, textContent: 'probe', style: 'position:fixed;top:0;left:0;z-index:2147483647' }))
+      }, [href, target])
+      await click(page, page.locator('#probe'))
+      expected.push(`click ${href} ${outcome}`)
+    }
     await sleep(2000)
-    assert.deepEqual(await page.evaluate(() => window.clicked), links, 'each click must land on its link')
+    assert.deepEqual(await page.evaluate(() => window.clicks), expected)
+    assert.equal(await page.evaluate(() => location.hash), '#here')
     assert.deepEqual(lab.attacker, [])
     // The policy of the page refuses each load, each post and each new window of a script to another host.
     const free = await ann.newPage()

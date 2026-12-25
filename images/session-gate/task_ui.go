@@ -15,11 +15,12 @@ import (
 )
 
 // The policy of the page. OpenCode's own lets the page connect to any host and shows HTML of the actor in a frame.
-// The sandbox lets the page open no window. The export of a session is a download.
+// The sandbox lets the page open no window. The export of a session is a download. The UI asks before it closes over
+// unsaved text and can print, which are modals.
 const pagePolicy = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; " +
 	"img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' data: blob:; " +
 	"worker-src 'self' blob:; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; " +
-	"form-action 'none'; frame-ancestors 'none'; sandbox allow-scripts allow-same-origin allow-downloads"
+	"form-action 'none'; frame-ancestors 'none'; sandbox allow-scripts allow-same-origin allow-downloads allow-modals"
 
 var uiTypes = map[string]string{
 	".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".wasm": "application/wasm",
