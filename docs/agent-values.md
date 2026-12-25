@@ -129,7 +129,7 @@ A credential has `secretName` and `key`, and optionally `header` (`Authorization
 | `trustedCaPem` | none | A CA of GitLab and of the package server. |
 | `baseHost` | required | The host of a task is `<task id>.<baseHost>`. |
 | `access` | | The fields of `opencode.access`. |
-| `access.userHeader` | `X-Auth-Request-User` | The header of the login with the user. The gate compares it with `webUser` of the record. |
+| `access.userHeader` | `X-Auth-Request-User` | The header of the login with the user. The gate compares it with `webUser` of the record. It must start with `X-` or `Remote-`. |
 | `contextLength`, `outputLength` | required | The limits of the model in tokens. |
 | `maxActiveMinutes` | `120` | Suspend an actor that is awake for this long, busy or not. |
 | `accounts.start`, `accounts.publish`, `accounts.cleanUp` | required | `namespace` and `name` of three different ServiceAccounts of your runners. |

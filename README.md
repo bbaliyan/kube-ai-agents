@@ -983,7 +983,7 @@ Change `agents.<key>.namespace`, and make the new namespace with its labels and 
 
 ## Remove an instance
 
-> **Warning:** with `registration.unregister: true`, this deletes the actors and their state. You cannot undo this.
+> **Warning:** with `registration.unregister: true`, this deletes the actors and their state. You cannot undo this. It is the default for the type `task`, where it deletes every open task. Publish or close the open tasks first.
 
 1. If the actors must go too, set `registration.unregister: true`, and let Argo CD sync.
 2. Delete the entry from the file that defines it. An empty map or `null` in a later file removes nothing.

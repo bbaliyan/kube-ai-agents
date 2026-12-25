@@ -181,6 +181,7 @@ class Parent(SchemaCase):
             ("agents.shop.task.git.project", "shop", None, "does not match pattern"),
             ("agents.shop.task.packages.paths", ["repository/shop"], "/agents/shop/task/packages/paths/0", "does not match pattern"),
             ("agents.shop.task.baseHost", "tasks", None, "does not match pattern"),
+            ("agents.shop.task.access.userHeader", "Authorization", "/agents/shop/task/access/userHeader", "does not match pattern"),
             ("agents.shop.task.maxActiveMinutes", 0, None, "minimum"),
             ("agents.shop.idleSuspend", {"enabled": False}, "/agents/shop/idleSuspend/enabled", "must be true"),
             ("agents.shop.task.publishFrom", [{"namespaceSelector": {}}], "/agents/shop/task/publishFrom/0/namespaceSelector", "minProperties"),

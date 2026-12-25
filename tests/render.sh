@@ -1157,7 +1157,7 @@ assert bindings == {("editor", member % ("shop", "shop-idle-suspend")), ("editor
 (actor,) = apps["shop-actor"]["actors"]
 proxy = "access-proxy.shop.svc.cluster.local"
 assert apps["shop-registration"]["actors"] == [actor]
-assert apps["shop-registration"]["unregister"]["enabled"] is True, "the actors stay when the instance goes"
+assert apps["shop-registration"]["unregister"] == {"enabled": True, "exclusiveAtespaces": True}, "the actors of the pipelines stay when the instance goes"
 assert actor["templateOnly"] and actor["actorNameFile"] and actor["goldenSnapshot"] is False and actor["client"]["configMap"] == "shop-task", actor
 (rule,) = actor["egress"]
 assert rule["protocol"] == "http" and rule["hostnames"] == [proxy] and rule["ports"] == [80], rule
@@ -1176,7 +1176,7 @@ PY
 is "a task agent gives each account its rights and no more, its actors reach only the access proxy, and its gateway only its model server" "$?" "$out"
 [ "$(install_value "$work/stack-task/stack.yaml" config.ingressAllowedSPIFFEIDs)" = 'spiffe://cluster.local/ns/shop/sa/shop-task-gate' ]
 is "the router admits the task gate" "$?"
-! app_names "$work/stack-opencode/stack.yaml" | grep -qx substrate-agent-task
+! grep -qx substrate-agent-task <<<"$(app_names "$work/stack-opencode/stack.yaml")"
 is "a stack without a task agent does not install the kind of the task records" "$?"
 two="$work/two-tasks.yaml"
 python3 - "$repo/tests/values/ai-agents/task.yaml" "$two" <<'PY'
