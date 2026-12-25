@@ -57,7 +57,7 @@ Use one runner for each step, with its own tag. Make each one protected, locked 
 
 ### The way to Agent Substrate
 
-`task-start` calls the Service `api` of Agent Substrate. `ate-endpoint` is its address. A NetworkPolicy of Agent Substrate admits only pods in a namespace with the label `ate.dev/api-access=true`.
+`task-start` calls the Service `api` in `ate-system`, the only namespace that Agent Substrate installs in. The token must have the audience `api.ate-system.svc`. A NetworkPolicy of Agent Substrate admits only pods in a namespace with the label `ate.dev/api-access=true`.
 
 1. Put the runner pods of `task-start` in their own namespace with this label. Give the label to no other runner namespace.
 2. Give the accounts these rights and no others:
@@ -69,7 +69,7 @@ Use one runner for each step, with its own tag. Make each one protected, locked 
 
 `kubectl-ate` also lists ClusterTrustBundles, to verify the server. Default Kubernetes RBAC allows this for every service account.
 
-> **Warning:** never give an account of a pipeline `pods/portforward`, or `list` on pods, in the namespace of Agent Substrate. A forward to a pod of `atenet-egress` reaches listeners that trust each caller, and they give out the credentials of every actor.
+> **Warning:** never give an account of a pipeline `pods/portforward`, or `list` on pods, in `ate-system`. A forward to a pod of `atenet-egress` reaches listeners that trust each caller, and they give out the credentials of every actor.
 
 ### The network of fetch and rebuild
 
@@ -134,7 +134,7 @@ The pipelines need the right to force a push to `agent/*`. GitLab allows it for 
 
 `start` writes a note on the audit issue: the requester, the ticket, its text, the hash of the text, the base commit, the model and the image digest. The publish adds the merge request. The record of a task is gone after the task closes, but these notes stay.
 
-**The audit issue must be confidential**, because it holds the text of every ticket, also of a confidential one. `start` refuses when it is not. The text is one line of JSON in a code block. So a quick action, a mention or Markdown in a ticket has no effect there. `start` refuses a ticket when this line has more than 500,000 characters. To read the text, copy the line into `jq -r .`.
+**The audit issue must be confidential**, because it holds the text of every ticket, also of a confidential one. `start` refuses when it is not. The text is one line of JSON in a code block. So a quick action, a mention or Markdown in a ticket has no effect there. `start` refuses a ticket when this line has more than 500,000 bytes in a call to the API. To read the text, copy the line into `jq -r .`.
 
 The notes are not on the ticket alone, because the author of an issue can delete it with all its notes. Only a Maintainer or an Owner of the repo can change a note of another person, and GitLab then shows that it was edited. GitLab allows 5000 notes on an issue. Open a new audit issue before that.
 

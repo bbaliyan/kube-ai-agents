@@ -9,10 +9,10 @@ from .errors import Refused
 from .git import Remote
 from .web import request
 
-MAX_BYTES = 16 << 20
+MAX_BYTES = 64 << 20
 PAGE = 100
-# An audit note can hold 500,000 characters, and GitLab escapes some of them again.
-NOTES_PAGE = 10
+# A note has up to 1,000,000 characters, and JSON has up to 12 bytes for each. So a full page always fits.
+NOTES_PAGE = 5
 
 
 class GitLabError(Refused):
@@ -77,9 +77,6 @@ class GitLab:
         """Another person can write the same text, so only our notes count."""
         found = self.pages("the notes", "issues", issue, "notes", per_page=NOTES_PAGE)
         return (note for note in found if note["author"]["id"] == self.me)
-
-    def issue_exists(self, issue):
-        return self.find("the issue", "issues", issue) is not None
 
     def ensure_note(self, issue, text):
         """Writes the note once, also when an earlier run stopped before it."""

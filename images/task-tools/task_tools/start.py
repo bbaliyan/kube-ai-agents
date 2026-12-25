@@ -26,7 +26,7 @@ from .identity import person_of_this_job
 
 DEVELOPER = 30
 # GitLab takes 1,000,000 characters in a note.
-MAX_RECORDED_TEXT = 500_000
+MAX_RECORDED_BYTES = 500_000
 WEB_USER_CLAIMS = ("user_id", "user_login", "user_email")
 
 
@@ -66,7 +66,8 @@ def as_data(text):
     line = json.dumps(text)
     for character in "`@<>&":
         line = line.replace(character, f"\\u{ord(character):04x}")
-    if len(line) > MAX_RECORDED_TEXT:
+    # Its size in a call to the API, which encodes it again.
+    if len(json.dumps(line)) > MAX_RECORDED_BYTES:
         raise Refused("the text of the ticket is too long for the audit record")
     return line
 

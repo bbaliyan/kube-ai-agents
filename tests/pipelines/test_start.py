@@ -128,7 +128,7 @@ class Start(WorldCase):
         self.assertEqual(record["spec"]["ticketHash"], self.hash(json.loads(lines[-2])))
 
     def test_a_ticket_that_is_too_long_for_the_audit_note(self):
-        for text, step in (("\u00e9" * 80_000, self.ok), ("\u00e9" * 84_000, self.refused)):
+        for text, step in (("\u00e9" * 71_000, self.ok), ("\u00e9" * 72_000, self.refused)):
             self.gitlab.tickets[7] = {"state": "opened", "title": "x", "description": text}
             step("start", *(["too long"] if step == self.refused else []))
         self.assertEqual(len(self.cluster.read()["actors"]), 1)
@@ -162,10 +162,6 @@ class Start(WorldCase):
         self.refused("start", "record")
         self.assertEqual(self.cluster.read()["actors"], {})
         self.assertEqual([note["issue"] for note in self.gitlab.notes.values()], [1])
-
-    def test_the_address_of_agent_substrate(self):
-        for address in ("api.ate-system.svc:443", "dns:///x:443 --token=x", "dns:///x"):
-            self.refused("start", "TASK_ATE_ENDPOINT", TASK_ATE_ENDPOINT=address)
 
     def test_an_actor_that_already_runs_is_removed(self):
         self.cluster.change(new_state="ACTOR_STATE_RUNNING")

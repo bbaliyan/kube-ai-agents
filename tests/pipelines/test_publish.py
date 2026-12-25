@@ -150,14 +150,26 @@ class Publish(PublishCase):
         del self.gitlab.tickets[7]
         self.publish({"src/app.py": "1\n"})
         self.assertEqual([note["issue"] for note in self.gitlab.notes.values()], [1])
+        self.gitlab.fail = {("GET", "issues/7/"): 500}
+        self.refused("push", "GitLab answered 500")
+        self.gitlab.fail = {}
         del self.gitlab.tickets[1]
         self.refused("push", "GitLab answered 404")
 
-    def test_an_audit_issue_with_long_notes(self):
-        self.gitlab.notes = {
-            number: {"id": number, "issue": 1, "body": "x" * 490_000, "author": {"id": 900}} for number in range(35)}
+    def test_a_ticket_that_is_deleted_while_its_note_is_written(self):
+        def on_call(method, path):
+            if (method, path) == ("POST", "issues/7/notes"):
+                self.gitlab.tickets.pop(7, None)
+
+        self.gitlab.on_call = on_call
         self.publish({"src/app.py": "1\n"})
-        self.assertEqual(len(self.gitlab.notes), 37)
+        self.assertEqual([note["issue"] for note in self.gitlab.notes.values()], [1])
+
+    def test_an_audit_issue_with_the_longest_notes(self):
+        self.gitlab.notes = {
+            number: {"id": number, "issue": 1, "body": "\U0001f600" * 1_000_000, "author": {"id": 900}} for number in range(6)}
+        self.publish({"src/app.py": "1\n"})
+        self.assertEqual(len(self.gitlab.notes), 8)
 
     def test_every_open_request_of_the_branch_is_a_draft_before_and_after_the_push(self):
         self.publish({"src/app.py": "1\n"})

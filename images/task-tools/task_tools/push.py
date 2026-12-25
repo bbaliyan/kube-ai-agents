@@ -18,7 +18,7 @@ from .changes import Rules, accepted_changes
 from .cluster import Cluster
 from .errors import Refused
 from .git import Repo
-from .gitlab import GitLab
+from .gitlab import GitLab, GitLabError
 from .isolation import limit_job
 from .rebuild import AUTHOR_EMAIL, AUTHOR_NAME, commit_message, rebuilt_tree
 
@@ -152,6 +152,10 @@ def main():
             undo.pop_all()
     note = f"Task `{task}`: merge request !{merge_request['iid']}"
     gitlab.ensure_note(audit_issue, note)
-    if gitlab.issue_exists(spec["ticket"]):
+    try:
         gitlab.ensure_note(spec["ticket"], note)
+    except GitLabError as error:
+        # The author of a ticket can delete it at any moment. The work is published.
+        if error.status != 404:
+            raise
     print(f"The merge request !{merge_request['iid']} is up to date.")

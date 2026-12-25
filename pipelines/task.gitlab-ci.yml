@@ -27,10 +27,6 @@ spec:
     base-host:
       description: The parent domain of the task addresses.
       regex: ^[a-z0-9.-]+$
-    ate-endpoint:
-      description: The Service of the API of Agent Substrate.
-      regex: ^dns:///[a-z0-9.-]+:[0-9]+$
-      default: dns:///api.ate-system.svc:443
     gate-url:
       description: The address of the gate for the publisher (port 8081).
       regex: ^https?://[A-Za-z0-9.:-]+$
@@ -162,7 +158,6 @@ start:
   variables:
     <<: *settings
     TASK_TICKET: "$[[ inputs.ticket ]]"
-    TASK_ATE_ENDPOINT: $[[ inputs.ate-endpoint ]]
     TASK_BASE_HOST: $[[ inputs.base-host ]]
     TASK_WEB_USER_CLAIM: $[[ inputs.web-user-claim ]]
     TASK_MAX_OPEN: "$[[ inputs.max-open-tasks ]]"

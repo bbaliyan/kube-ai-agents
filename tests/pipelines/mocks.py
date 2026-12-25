@@ -104,6 +104,7 @@ class GitLabMock:
         self.tickets = {7: {"state": "opened", "title": "Fix it", "description": "Please"}, 1: {"state": "opened", "confidential": True}}
         self.notes, self.removed_notes, self.merge_requests, self.calls = {}, [], [], []
         self.fail = {}
+        self.on_call = lambda method, path: None
         self.on_fetch = self.before_push = self.on_push = lambda: None
         self.next_id = 100
         project.git("update-ref", "refs/heads/main", project.base)
@@ -124,6 +125,7 @@ class GitLabMock:
                 path = [unquote(part) for part in parts.path.split("/")[3:]]
                 body = json.loads(self.body() or b"null")
                 mock.calls.append((self.command, "/".join(path)))
+                mock.on_call(self.command, "/".join(path[2:]))
                 for (method, prefix), status in mock.fail.items():
                     if self.command == method and "/".join(path[2:]).startswith(prefix):
                         if status == "truncated":
@@ -298,7 +300,7 @@ if name == "kubectl":
             done({})
 else:
     if flags["atespace"] != "demo" or "preview" not in flags or not flags.get("token-file") \
-            or flags.get("endpoint") != "dns:///api.substrate.svc:443":
+            or flags.get("endpoint") != "dns:///api.ate-system.svc:443":
         done(error="rpc error: code = PermissionDenied desc = x")
     match words:
         case ["create", "actor", actor]:
