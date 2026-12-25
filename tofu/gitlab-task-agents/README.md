@@ -120,6 +120,10 @@ GitLab Free cannot change the levels of a branch rule, so the provider deletes t
 `tofu destroy` also deletes the repo of the agents. GitLab keeps a deleted project for some days. To keep the repo, first
 run `tofu state rm 'module.tasks.gitlab_project.this["repository"]'`.
 
+> **Warning:** do not destroy `task-control` and make it again in the same group. GitLab 19 gives no ID token to a project
+> whose path belonged to a deleted project. The jobs then fail with `id_token_burned_project_path`. Use another group, or
+> let an administrator turn off the setting `block_jwt_for_reclaimed_paths`.
+
 ## Test
 
 `make test-integration-gitlab` starts a GitLab CE in Docker and tests the module against it. It needs Docker, tofu, curl
