@@ -52,10 +52,10 @@ rules:
     resources: [ingressroutes, middlewares]
     verbs: {{ toJson $manage }}
 ---
-# In the namespace of the control plane an agent only makes the two Roles of its Jobs, and their bindings. Kubernetes
-# lets an account grant only what it holds, so it holds the three rules of those Roles and neither bind nor escalate.
-# It reads, changes and deletes only its own Roles. A rule that a chart adds to its Role must be added here too, or
-# the sync fails.
+# Before this version the charts of an agent made two Roles here, which let its Jobs forward a port to any Pod of the
+# control plane. Argo CD removes them with this account when it syncs the new charts, so the account may delete exactly
+# these. It can make nothing here. Remove this Role, its binding and the destination in the project of the agent when no
+# install has the old Roles any more.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -64,28 +64,10 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "-1"
 rules:
-  # Argo CD applies a Role with kubectl auth reconcile, which reads the namespace first.
-  - apiGroups: [""]
-    resources: [namespaces]
-    resourceNames: [{{ .Values.substrate.namespace | quote }}]
-    verbs: [get]
-  - apiGroups: [rbac.authorization.k8s.io]
-    resources: [roles, rolebindings]
-    verbs: [create]
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [roles, rolebindings]
     resourceNames: {{ toJson $controlPlaneRoles }}
-    verbs: [get, update, patch, delete]
-  - apiGroups: [""]
-    resources: [services]
-    resourceNames: [api]
-    verbs: [get]
-  - apiGroups: [""]
-    resources: [pods]
-    verbs: [list]
-  - apiGroups: [""]
-    resources: [pods/portforward]
-    verbs: [get, create]
+    verbs: [get, delete]
 {{- range list $namespace .Values.substrate.namespace }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1

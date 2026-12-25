@@ -64,7 +64,7 @@ Each pin has a default in the chart. Set one to use your own image.
 | `modelGateway.trustedCaPem` | none | A CA of a model server. |
 | `idleSuspend.enabled` | `false` | Suspend idle actors. |
 | `idleSuspend.idleMinutes`, `idleSuspend.schedule` | `10`, `"*/1 * * * *"` | How long to wait and how often to check. |
-| `registration.unregister` | `false` | Unregister the actors when you remove the instance. |
+| `registration.unregister` | `false` | Delete every actor of the instance when you remove it, also those created at run time. With `false`, the actors, their saved sessions and the atespace stay. |
 
 ## pr-agent only
 
@@ -127,7 +127,7 @@ You cannot set these.
 | Applications | `<key>` and `<key>-<part>`. |
 | Projects | `ai-agents-stack` and `ai-agent-<key>`. |
 | Accounts | `<key>-deployer`, `<key>-registration`, `<key>-webhook`, `<key>-session-gate`, `<key>-idle-suspend`. |
-| Trust lists | The install owners, the router allow-list and the credential policy. |
+| Trust lists | The owner of each atespace, the router allow-list and the credential policy. |
 | Internal values | The token between the shim and the actor, and the password between the session gate and the actor. |
 
 ## What the chart refuses

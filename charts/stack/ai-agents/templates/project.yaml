@@ -67,7 +67,7 @@ spec:
   destinations:
     - server: https://kubernetes.default.svc
       namespace: {{ .namespace | quote }}
-    # The registration and idle suspend charts put a Role and a RoleBinding here, so the Job and the CronJob can reach the control plane.
+    # Only to remove the Roles that earlier versions made here. The chart agent says when this can go (deployer-rbac.yaml).
     - server: https://kubernetes.default.svc
       namespace: {{ $stack.runtime.namespace | quote }}
   # With application sync impersonation on, Argo CD deploys every Application of this project with this account,

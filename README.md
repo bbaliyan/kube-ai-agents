@@ -21,7 +21,7 @@ The directories of `charts/` name the job of each chart. A chart is in one direc
 | Chart | What it renders | Who calls it |
 |---|---|---|
 | `charts/stack/ai-agents` | The parent. The Argo CD project `ai-agents-stack`, one project for each agent, the Application `substrate` and one Application for each agent. | You. One Application of yours points at it. |
-| `charts/runtime/substrate-stack` | The shared control plane as three Applications: the credential policy, the install and the workers. | The Application `substrate` of the parent. |
+| `charts/runtime/substrate-stack` | The shared control plane as four Applications: the credential policy, the install, the atespaces and the workers. | The Application `substrate` of the parent. |
 | `charts/runtime/credential-policy` | The namespace policy of the credential provider, built from the list of agents. | The Application `substrate-credential-policy` of the stack. |
 | `charts/runtime/agent-task` | The custom resource `AgentTask`, the record of one task. See [Task record](#task-record). | No Application yet. The agent type `task` will use it. |
 | `charts/instance/agent` | One agent of type `pr-agent` or `opencode`. The Applications of its actors, its registration, idle suspend and model gateway, and the Applications of its type. Also its deployment account: the Roles, the bindings and the admission policies. | The Application of the agent, from the parent. |
@@ -70,16 +70,18 @@ The Applications `substrate` and one for each agent use the shared project `ai-a
 ## How it fits together
 
 1. The project `ai-agents-stack` and the project of each agent sync first (wave -1).
-2. The Application `substrate` syncs next (wave 0). Inside it, the credential policy comes first, then the install, then the workers.
+2. The Application `substrate` syncs next (wave 0). Inside it, the credential policy comes first, then the install, then the atespaces and the workers.
 3. One Application for each agent syncs last (wave 1). Inside it, the actor, the shim, the collector and the model gateway come first, then the registration, then idle suspend.
 
 Argo CD does not assess the health of a child Application unless the platform has a health rule for the Application kind. Without that rule, a wave only sets the order of creation and does not wait for the previous wave to be ready. The charts work either way, but a strict order needs the rule.
 
-The install lists the registration service account of each agent as an owner of the control plane. The router allow-list holds the shim of each agent that has a webhook. The chart builds both lists from `agents`, so you do not write them.
+The control plane has one owner: the service account `substrate-operator` in `ate-system`. The Application `substrate-atespaces` runs its Job. The Job makes one atespace for each agent, and gives the registration account of that agent the role `owner` in it. It is the only owner: the Job removes every other one. The Job deletes the empty atespace of a removed agent. It fails, and names the account, if an account outside the namespace of an agent can reach its atespace. An agent account has no right in the atespace of another agent, and it cannot create an atespace. The registration of a new agent waits for its role, so the order of the syncs does not matter.
+
+The router allow-list holds the shim of each agent that has a webhook. The chart builds both lists from `agents`, so you do not write them.
 
 ## Install
 
-This is a clean install. Start on a cluster that has no earlier release of these charts. The cluster needs Argo CD, Traefik, External Secrets and, for metrics and idle suspend, Prometheus.
+This is a clean install. Start on a cluster that has no earlier release of these charts. The cluster needs Argo CD 3.3 or later, Traefik, External Secrets and, for metrics and idle suspend, Prometheus. Older versions of Argo CD do not know the hook that removes an instance. Nothing then removes its finalizers, so an Application with `registration.unregister: true` never goes.
 
 Argo CD orders the waves only if it assesses the health of a child Application. Verify that your platform has a health rule for the Application kind.
 
@@ -88,19 +90,29 @@ Argo CD orders the waves only if it assesses the health of a child Application. 
 3. Set `runtime.storage`. See [Snapshot store](#snapshot-store).
 4. Add one entry to `agents` for each instance.
 5. Run `python3 tests/test_examples.py <your file>`. Give an overlay file after it. See [Check your values](#check-your-values).
-6. Make the namespace of each instance, with the label `pod-security.kubernetes.io/enforce: restricted`.
-7. For an opencode instance, also add the label `ate.dev/api-access: "true"`.
-8. Make the Secrets of each instance in its namespace.
-9. Make the namespace `ate-system`.
-10. If you use an S3-compatible store, make the Secret `snapshot-store-keys` in it.
-11. If you set `runtime.trust.originRoots.configMap`, make that ConfigMap in it.
-12. Point one Argo CD Application at `charts/stack/ai-agents` with your values.
+6. Make the namespace of each instance, with the labels `pod-security.kubernetes.io/enforce: restricted` and `ate.dev/api-access: "true"`. See [The way to the control plane](#the-way-to-the-control-plane).
+7. Make the Secrets of each instance in its namespace.
+8. Make the namespace `ate-system`.
+9. If you use an S3-compatible store, make the Secret `snapshot-store-keys` in it.
+10. If you set `runtime.trust.originRoots.configMap`, make that ConfigMap in it.
+11. Point one Argo CD Application at `charts/stack/ai-agents` with your values.
 
 | Secret | When |
 |---|---|
 | `gitlab-pr-agent`, keys `token` and `WEBHOOK_SECRET` | Each pr-agent instance. |
 | The Secret that `modelApiKeySecret` or a route names | The model server needs a key. |
 | The Secrets that the connectors name | Each opencode instance with connectors. |
+
+### The way to the control plane
+
+The registration Job, the idle suspend CronJob and the session gate call the Service `api` in `ate-system`. A NetworkPolicy of Agent Substrate admits only Pods in a namespace with the label `ate.dev/api-access=true`. The server then checks the token and the role of the account.
+
+- You own the namespace, so you set the label. The charts make no namespace and change none.
+- If the label is missing, the registration Job stops after 15 minutes and its log names the label. Idle suspend fails and suspends nothing. The actors keep working.
+- The operator needs no label on `ate-system`: its chart makes a NetworkPolicy for its Job.
+- Give this label to no namespace that runs code of others, such as a namespace of CI runners.
+
+Never give an account of an agent `pods/portforward`, or `list` on Pods, in `ate-system`. A forward to a Pod of `atenet-egress` reaches listeners that trust each caller. They give out the credentials of every actor.
 
 ### Check your values
 
@@ -305,7 +317,7 @@ Before you install it:
 
 1. Install oauth2-proxy with your OIDC provider. Set its cookie domain to `.<baseHost>`, so one login covers every user host.
 2. If a user with no session must see the sign-in page, add a Middleware in the namespace of the agent that sends a 401 answer there. Name it in `opencode.access.signInMiddlewares`. Only page loads use it, so a background request of an old tab cannot break a sign-in.
-3. Label the namespace of the agent with `ate.dev/api-access=true`. The session gate reads the state of each actor from ate-api-server.
+3. Verify that the namespace of the agent has the label `ate.dev/api-access=true`. The session gate reads the state of each actor from ate-api-server.
 4. For each connector with a credential, make its Secret in the namespace of the agent.
 
 The chart pins the OpenCode and session gate images. Set `images.opencodeAgent` and `images.sessionGate` to use your own.
@@ -353,7 +365,7 @@ An agent of type `opencode` does steps 2 to 5 for you. To install it by hand:
 
 1. Install the chart in a namespace with the label `ate.dev/api-access=true`. The NetworkPolicy of ate-api-server admits only such namespaces.
 2. Add `spiffe://cluster.local/ns/<namespace>/sa/<name>` to the router's `ingressAllowedSPIFFEIDs`. The gate connects with the pod certificate of its ServiceAccount, and reads the file again on each connection, so a rotated certificate is used.
-3. Grant `user:system:serviceaccount:<namespace>:<name>` the `viewer` role in the atespace of each actor, with `accessBindings` of the registration chart.
+3. Grant `user:system:serviceaccount:<namespace>:<name>` the `viewer` role in the atespace of each actor, with `accessBindings` of the registration chart. If the gate is not in the namespace of the registration account, name it in `accessBindings` of the operator release too, or the operator fails.
 4. Set `allowFrom` to your ingress. The gate holds the identity that the router admits, so only the ingress must reach it.
 5. Point the ingress route of each user at `http://<name>.<namespace>.svc:8080`, with a headers middleware that sets `ate-target-actor`. The middleware must replace any `ate-target-actor` that the client sends (Traefik `customRequestHeaders` does). The gate trusts this header, so a route without the middleware lets a client pick any actor.
 
@@ -464,12 +476,10 @@ The charts need no other change: each agent project names the account for every 
 The account can do this:
 
 - In the namespace of the agent: manage the kinds that the charts of an agent make, Traefik routes and Middlewares included. It cannot read or write a Secret, and it cannot make a Role.
-- In the namespace of the control plane: make Roles and bindings, and change only the two of the agent. Their rules can give no more than the account holds. That is: read the namespace and the Service `api`, list Pods, forward a port to a Pod, and manage the two Roles and bindings. It cannot make a Pod or read a Secret there.
+- In the namespace of the control plane: delete the two Roles, and their bindings, that an earlier version made for the agent. It can make and change nothing there.
 
-Kubernetes lets an account write any Role within its own rights and name anyone in a binding. RBAC also says nothing about what an object holds. Seven [ValidatingAdmissionPolicies](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/) limit what the account writes:
+RBAC says nothing about what an object holds. Five [ValidatingAdmissionPolicies](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/) limit what the account writes:
 
-- Roles: only the two of the agent, with no other rules than reading the Service `api`, listing Pods and forwarding a port.
-- Bindings: only to those two Roles, and only for service accounts of the namespace of the agent.
 - Traefik routes: only `Host` with the host of `webhook.ingressRoute`, or of a user of an opencode agent, on their entry points, to Services of the namespace of the agent. A route has no priority and no TLS setting other than the name of a Secret. The route of the webhook has no Middleware. The route of a user has only the Middlewares of `opencode.access.middlewares` and the two of that user. An agent without these hosts can make no route.
 - Traefik Middlewares: only the two of each user. One is a ForwardAuth to `opencode.access.forwardAuthUrl`. The other sets only `ate-target-actor` and `Authorization`.
 - Services: only `ClusterIP`, with no external IP.
@@ -490,7 +500,6 @@ What stays open. This list holds what we found. It is not a proof that nothing e
 
 - The account makes Deployments and Jobs in the namespace of the agent. A Pod there can mount any Secret of that namespace.
 - The account makes ExternalSecrets. A `ClusterSecretStore` without [namespace conditions](https://external-secrets.io/latest/api/clustersecretstore/) serves them too. Give each store the namespaces that can use it.
-- It can forward a port to any Pod of the control plane namespace, because the Jobs of an agent need that to reach the API.
 - The policies trust the host in `webhook.ingressRoute.host`. If another application serves that host, the route of the agent competes with it.
 - No policy limits what a Pod of the agent connects to. Limit that with NetworkPolicies.
 - A ServiceMonitor can keep the labels that its target sends (`honorLabels`) or rewrite them (`metricRelabelings`). An agent can then send series that look like those of another application. Prometheus also follows a redirect of its target to another HTTP address.
@@ -832,18 +841,107 @@ Do not delete the Job. Its finalizer keeps it until the sync ends.
 
 An agent that is new has no old version. It works after you correct the values.
 
+## Use kubectl ate
+
+`kubectl ate` acts as the account `ate-client` by default, and that account has no rights here. To act as the operator:
+
+1. Get the right to create a token of the account `substrate-operator` in `ate-system`. That account owns the whole control plane, so give this right to operators only.
+2. Run `export ATE_CLIENT_SERVICE_ACCOUNT=substrate-operator`.
+3. Run `kubectl ate get atespaces` to verify the access.
+
+### Correct an access policy
+
+The Job of `substrate-atespaces` fails when an account has a role that it must not have. Its log names the atespace, the role and the account. An update replaces the whole policy, and the server accepts it only with the `uid` and the `version` of the live policy. So start from an export:
+
+1. Act as the operator (see [Use kubectl ate](#use-kubectl-ate)).
+2. Export the policy: `kubectl ate get access-policy -a <atespace> -o yaml >policy.yaml`.
+3. Remove the members that must go from `bindings` in the file. If a binding has no member left, remove the whole binding. Keep `metadata` as it is.
+4. Apply the file: `kubectl ate update access-policy -a <atespace> -f policy.yaml`.
+5. If the answer is `Aborted`, the policy changed after the export. Start again at step 2.
+6. Sync `substrate-atespaces` again.
+
+For the global access policy, use `--global` in place of `-a <atespace>`.
+
+## Move an existing stack to one owner
+
+Before this version, the registration account of each agent and `ate-client` owned the whole control plane.
+
+1. Add the label `ate.dev/api-access: "true"` to the namespace of each instance. See [The way to the control plane](#the-way-to-the-control-plane).
+2. In one commit, set all three revisions:
+   - `targetRevision` of the Application that renders `charts/stack/ai-agents`, to this version.
+   - `sources.agents.revision`, to the same version.
+   - `sources.substrate.revision`, to a revision whose registration chart has the value `operator`.
+3. Let Argo CD sync.
+4. Verify that the Application `substrate-atespaces` is healthy.
+5. If its Job fails and names accounts, remove them ([Correct an access policy](#correct-an-access-policy)).
+6. Read the policy of each atespace with `kubectl ate get access-policy -a <atespace> -o yaml`. Verify that you know each account in the namespace of the instance.
+
+Steps 4 to 6 matter because an old account owned everything. It could have given a role to anyone, and such a grant outlives the move.
+
+If only the parent is old, the Application `substrate` does not render and nothing changes. The error names the revisions. If only `sources.substrate.revision` is old, the Applications `substrate-atespaces` and `<name>-registration` fail, and the accounts have no rights until you correct it.
+
+The old accounts lose their rights when `ate-api-server` restarts with the new list. The Job of the operator then sets the owner of each atespace. The actors and their state stay. Argo CD also removes the old Roles in `ate-system`, which let the accounts of an agent forward a port to any Pod there. Verify it with `kubectl get roles -n ate-system`: no Role `<name>-registration-*` or `<name>-idle-suspend-*` is left.
+
+## Change the namespace of an instance
+
+Change `agents.<key>.namespace`, and make the new namespace with its labels and Secrets first. The operator makes the account in the new namespace the only owner of the atespace. The old account loses its role, and so does each account that it gave a role. The registration in the new namespace then gives the roles again.
+
 ## Remove an instance
 
 > **Warning:** with `registration.unregister: true`, this deletes the actors and their state. You cannot undo this.
 
-1. Delete the entry from the file that defines it. An empty map or `null` in a later file removes nothing.
-2. Let Argo CD sync.
+1. If the actors must go too, set `registration.unregister: true`, and let Argo CD sync.
+2. Delete the entry from the file that defines it. An empty map or `null` in a later file removes nothing.
+3. Let Argo CD sync, and wait until the Application `<name>` is gone.
+4. Verify that `substrate-atespaces` is healthy. Its Job deletes the atespace if it is empty.
+5. Delete the Role and the RoleBinding of the deployment account, which stay: `kubectl delete role,rolebinding <name>-deployer -n <namespace>`. Nothing uses them now, but a new instance with the same key would get their rights.
+
+Argo CD changes the list of the operator only when the Applications of the instance are gone. So the account keeps its role until the hook ends.
 
 Argo CD deletes the Applications of the instance before its project. It does not delete the namespace or your Secrets.
 
-By default, the actors, their templates and the atespace stay registered in Agent Substrate. With `registration.unregister: true`, a hook deletes them first. Set it and sync before you delete the entry. It needs a `sources.substrate.revision` whose registration chart has `unregister.enabled`.
+By default, the actors, their templates and the atespace stay registered in Agent Substrate. With `registration.unregister: true`, a hook deletes everything in the atespace first, also the actors that a client created at run time. The hook keeps the empty atespace and its access policy, so it can run again after a failure. The operator deletes the empty atespace.
 
-If the hook fails or hangs, the sync of the whole stack waits. Delete the hook Job, or remove the finalizer of the Application, to go on. Then delete the actor, the templates and the atespace with `kubectl ate delete`.
+Keep `false` for pr-agent and opencode if you want to keep the state: `true` deletes the saved sessions of each user. A type whose clients create actors at run time needs `true`, because nothing else removes those actors.
+
+With `false`, the atespace stays as it was, also its owner: the account `<name>-registration` of the removed instance. That account no longer exists, but a new account with the same name and namespace gets its role. The Job of the operator names each such atespace in its log, with its bindings. Before you give the namespace to another instance:
+
+1. Delete the actors, the templates and the tags of the atespace as the operator, with `kubectl ate delete`.
+2. Sync `substrate-atespaces`. Its Job deletes the empty atespace. It fails if an account in the namespace of another instance has a role in an atespace that stays.
+
+### If the hook of a removal fails
+
+The sync of the whole stack waits for the hook. Argo CD deletes a failed hook Job and makes it again by itself, until the hook succeeds. The hook only deletes, and it accepts what is gone already, so each try is safe.
+
+1. Read the log of the hook: `kubectl logs -n <namespace> -l app.kubernetes.io/instance=<name>-registration --tail=-1`. The log goes with the Job. If there is none, wait for the next try.
+2. Correct the cause. For example, stop a client that still creates actors.
+
+If there is no Job at all, look at the conditions of the Application `<name>-registration`. If it does not render, for example because its revision is gone, Argo CD cannot load the hook. After about 3 minutes without a render, Argo CD also removes the finalizers of the hook, and the parent puts them back. Correct the values or the revision before you remove the instance. If you cannot, delete the actors, templates and tags as the operator with `kubectl ate delete`, and remove the finalizers as below.
+
+If the log says `PermissionDenied`, the account has no role in the atespace. Verify it as the operator with `kubectl ate get atespace <key>`:
+
+- If the answer is `NotFound`, nothing is left in Agent Substrate. The operator deleted the empty atespace before the hook could report. Remove the finalizer as below.
+- If the atespace exists, delete its actors, templates and tags with `kubectl ate delete`. Then remove the finalizer as below.
+
+> **Warning:** without its finalizer, the Application goes at once and the hook does not run again. Argo CD then leaves its objects behind.
+
+1. Remove the finalizers: `kubectl patch application <name>-registration -n argocd --type merge -p '{"metadata":{"finalizers":null}}'`.
+2. Delete what stays in the namespace of the instance: the Jobs, the ConfigMap and the service account. Run `kubectl delete jobs,configmaps,serviceaccounts --wait=false -n <namespace> -l app.kubernetes.io/instance=<name>-registration`.
+3. If a Job does not go, remove its finalizer: `kubectl patch job <job> -n <namespace> --type merge -p '{"metadata":{"finalizers":null}}'`.
+4. Sync `substrate-atespaces`. Its Job deletes the empty atespace.
+
+The other Applications of the instance keep their finalizers, so Argo CD deletes their objects.
+
+### Use the key again
+
+Use a new key for a new instance. Agent Substrate checks the rights of a call before it writes, and it knows an atespace only by its name. So a call of the old instance that is still running can land on the new atespace ([known limitations](https://github.com/agent-substrate/substrate/blob/v1.1.0/docs/guides/authorization.md#known-limitations)).
+
+If you must use the same key:
+
+1. Verify that every Pod of the old instance is gone.
+2. Verify as the operator that `kubectl ate get atespace <key>` answers NotFound.
+3. Wait 5 minutes, so that no call is still running.
+4. Add the instance again.
 
 ## Remove an OpenCode user
 

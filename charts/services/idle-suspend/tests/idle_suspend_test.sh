@@ -18,15 +18,18 @@ set -eu
 s="$STATE"
 args=()
 atespace=""
+endpoint=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --preview) shift ;;
+    --endpoint) endpoint="$2"; shift 2 ;;
     --token-file | -o | --mode) [ "$1" != --mode ] || echo "mode $2" >>"$s/calls"; shift 2 ;;
     -a) atespace="$2"; shift 2 ;;
     *) args+=("$1"); shift ;;
   esac
 done
 set -- "${args[@]}"
+[ "$endpoint" = dns:///api.ate-system.svc:443 ] || { echo "stub: the call does not go to the Service: '$endpoint'" >&2; exit 2; }
 case "$1 $2" in
   "get actor")
     f="$s/actors/$atespace.$3"

@@ -30,7 +30,7 @@ spec:
       valuesObject:
         {{- toYaml (dict
           "self" (pick .Values.sources.agents "repoURL" "revision")
-          "substrate" (pick .Values.sources.substrate "repoURL" "revision" "installImageDigest")
+          "substrate" (merge (dict "registrationImageDigest" $stack.images.registration) (pick .Values.sources.substrate "repoURL" "revision" "installImageDigest"))
           "runtime" $stack.runtime
           "agents" $agents) | nindent 8 }}
   destination:

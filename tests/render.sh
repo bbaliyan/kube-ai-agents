@@ -109,18 +109,18 @@ grep -q 'kind: CustomResourceDefinition' <<<"$(grep -A12 '^  clusterResourceWhit
 is "the project allows the cluster-scoped kinds that the children make" "$?"
 [ "$(wave_of "$parent" Application substrate)" = 0 ] && [ "$(wave_of "$parent" Application pr-agent)" = 1 ] && [ "$(wave_of "$parent" AppProject ai-agents-stack)" = -1 ]
 is "the project syncs first, then the control plane, then the agents" "$?"
-[ "$(wave_of "$parent" AppProject ai-agent-pr-agent)" -lt "$(wave_of "$parent" Application pr-agent)" ]
+[ "$(wave_of "$parent" AppProject ai-agent-pr-agent) $(wave_of "$parent" Application substrate) $(wave_of "$parent" Application pr-agent)" = '-1 0 1' ]
 is "the project of an agent has a lower wave than its Application, so removal prunes the Application first" "$?"
 
 stack="$work/incluster/stack.yaml"
-[ "$(install_value "$stack" config.ateapi.authz.bootstrapOwners)" = 'system:serviceaccount:ate-system:ate-client,system:serviceaccount:coder:coder-registration,system:serviceaccount:pr-agent:pr-agent-registration' ]
-is "the install owners are the control plane client and the registration account of each agent" "$?" "$(install_value "$stack" config.ateapi.authz.bootstrapOwners)"
+[ "$(install_value "$stack" config.ateapi.authz.bootstrapOwners)" = 'system:serviceaccount:ate-system:substrate-operator' ]
+is "the operator is the only bootstrap owner, and no registration account is one" "$?" "$(install_value "$stack" config.ateapi.authz.bootstrapOwners)"
 [ "$(install_value "$stack" config.ingressAllowedSPIFFEIDs)" = 'spiffe://cluster.local/ns/coder/sa/coder-session-gate,spiffe://cluster.local/ns/pr-agent/sa/pr-agent-webhook' ]
 is "the router allow-list holds the webhook shim of the pr-agent and the session gate of the opencode agent, and no actor" "$?"
 grep -q 'credentialProvider: .{"name":"k8s.io"}.' "$stack"
 is "the credential provider is on when an agent exists" "$?"
-[ "$(wave_of "$stack" Application substrate-credential-policy) $(wave_of "$stack" Application substrate-install) $(wave_of "$stack" Application substrate-workers)" = '0 1 2' ]
-is "the stack syncs the credential policy, then the install, then the workers" "$?"
+[ "$(wave_of "$stack" Application substrate-credential-policy) $(wave_of "$stack" Application substrate-install) $(wave_of "$stack" Application substrate-atespaces) $(wave_of "$stack" Application substrate-workers)" = '0 1 2 2' ]
+is "the stack syncs the credential policy, then the install, then the atespaces and the workers" "$?"
 grep -q 'atespace: "pr-agent"$' "$work/incluster/policy.yaml" && grep -q '  - "pr-agent"$' "$work/incluster/policy.yaml"
 is "the credential policy allows the namespace of the agent in its atespace" "$?"
 [ "$(install_value "$stack" podMonitoringCrdStub)" = True ] && ! grep -q 'kind: CustomResourceDefinition' "$work/incluster/policy.yaml"
@@ -132,9 +132,9 @@ for override in substrate.install.helmValues.config.ingressAllowedSPIFFEIDs=spif
   [ $? -ne 0 ] && grep -qiE 'additional propert' <<<"$out"
   is "the stack chart refuses the override $override" "$?" "$out"
 done
-out="$(helm template stack "$repo/charts/runtime/substrate-stack")"
-[ "$(install_value <(printf '%s\n' "$out") config.ateapi.authz.bootstrapOwners)" = 'system:serviceaccount:ate-system:ate-client' ] && [ "$(install_value <(printf '%s\n' "$out") config.atenet.egress.credentialProvider)" = '{"enabled":false}' ] && [ -z "$(install_value <(printf '%s\n' "$out") config.ingressAllowedSPIFFEIDs)" ]
-is "with no agent the install has no agent owner, no credential provider and no allow-list" "$?"
+out="$(helm template stack "$repo/charts/runtime/substrate-stack" --set substrate.registrationImageDigest=sha256:0)"
+[ "$(install_value <(printf '%s\n' "$out") config.ateapi.authz.bootstrapOwners)" = 'system:serviceaccount:ate-system:substrate-operator' ] && [ "$(install_value <(printf '%s\n' "$out") config.atenet.egress.credentialProvider)" = '{"enabled":false}' ] && [ -z "$(install_value <(printf '%s\n' "$out") config.ingressAllowedSPIFFEIDs)" ]
+is "with no agent the install keeps the operator as owner, and has no credential provider and no allow-list" "$?"
 
 helm template stack "$repo/charts/runtime/substrate-stack" -f "$work/incluster/stack-values.yaml" --set runtime.workers.replcas=2 >/dev/null 2>&1
 is "a misspelled key of the stack fails the schema" "$((1 - $?))"
@@ -177,9 +177,41 @@ parent="$work/external/parent.yaml"
 is "the parent renders one Application for each of the three agents, and the control plane" "$?"
 [ -z "$({ app_names "$work/external/reviewer.yaml"; app_names "$work/external/reviewer-docs.yaml"; app_names "$work/external/coder.yaml"; app_names "$parent"; } | sort | uniq -d)" ]
 is "no Application name repeats across the agents" "$?"
-owners="$(install_value "$work/external/stack.yaml" config.ateapi.authz.bootstrapOwners)"
-grep -q 'system:serviceaccount:reviewer:reviewer-registration' <<<"$owners" && grep -q 'system:serviceaccount:reviewer-docs-agent:reviewer-docs-registration' <<<"$owners"
-is "the install owners list the registration account of both agents" "$?" "$owners"
+out="$(python3 - "$work/external/stack.yaml" 2>&1 <<'PY'
+import sys, yaml
+spec = next(d["spec"] for d in yaml.safe_load_all(open(sys.argv[1])) if d["metadata"]["name"] == "substrate-atespaces")
+values = spec["source"]["helm"]["valuesObject"]
+want = {"coder": "coder:coder", "reviewer": "reviewer:reviewer", "reviewer-docs": "reviewer-docs-agent:reviewer-docs"}
+assert values["accessBindings"] == [{"atespace": k, "role": "owner", "members": [f"user:system:serviceaccount:{v}-registration"]} for k, v in want.items()], values["accessBindings"]
+assert values["operator"] is True and values["actors"] == [] and values["serviceAccount"] == {"name": "substrate-operator"}, values
+assert spec["destination"]["namespace"] == "ate-system" and spec["project"] == "ai-agents-stack", spec
+PY
+)"
+is "the operator makes the registration account of each agent the only owner of the atespace of that agent only" "$?" "$out"
+cat >"$work/editors.yaml" <<'EOT'
+substrate: {registrationImageDigest: "sha256:0"}
+agents:
+  - {name: a, namespace: ns-a, atespace: a, editors: ["user:system:serviceaccount:runners:start", "user:system:serviceaccount:runners:clean-up"]}
+  - {name: b, namespace: ns-b, atespace: b}
+EOT
+out="$(helm template stack "$repo/charts/runtime/substrate-stack" -f "$work/editors.yaml" 2>&1 | python3 -c '
+import sys, yaml
+values = next(d for d in yaml.safe_load_all(sys.stdin) if d and d["metadata"]["name"] == "substrate-atespaces")["spec"]["source"]["helm"]["valuesObject"]
+assert values["accessBindings"] == [
+    {"atespace": "a", "role": "owner", "members": ["user:system:serviceaccount:ns-a:a-registration"]},
+    {"atespace": "a", "role": "editor", "members": ["user:system:serviceaccount:runners:start", "user:system:serviceaccount:runners:clean-up"]},
+    {"atespace": "b", "role": "owner", "members": ["user:system:serviceaccount:ns-b:b-registration"]}], values["accessBindings"]
+' 2>&1)"
+is "the operator names the clients of an agent that run in another namespace, in the atespace of that agent only" "$?" "$out"
+python3 - "$work/external/parent.yaml" >"$work/old-parent.yaml" <<'PY'
+import sys, yaml
+values = next(d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] == "Application" and d["metadata"]["name"] == "substrate")["spec"]["source"]["helm"]["valuesObject"]
+del values["substrate"]["registrationImageDigest"]
+yaml.safe_dump(values, sys.stdout)
+PY
+out="$(helm template substrate "$repo/charts/runtime/substrate-stack" -f "$work/old-parent.yaml" 2>&1)"
+[ $? -ne 0 ] && grep -q 'set its targetRevision and sources.agents.revision to the same version' <<<"$out"
+is "the control plane does not render under an older parent chart, and the error names the revisions" "$?" "$out"
 [ "$(install_value "$work/external/stack.yaml" config.ingressAllowedSPIFFEIDs)" = 'spiffe://cluster.local/ns/coder/sa/coder-session-gate,spiffe://cluster.local/ns/reviewer/sa/reviewer-webhook' ]
 is "only the agent with a webhook and the session gate of the opencode agent are on the router allow-list" "$?"
 grep -q 'atespace: "reviewer-docs"$' "$work/external/policy.yaml" && grep -q '  - "reviewer-docs-agent"$' "$work/external/policy.yaml"
@@ -291,7 +323,7 @@ PY
 is "each agent project names its deployment account for every destination, and the stack project can make that account's rights" "$?"
 
 # Everything that the local child charts of an agent make must be covered by the rights of the account, and the account
-# must hold every rule that a Role of an agent grants in the control plane namespace.
+# must make nothing in the control plane namespace.
 python3 - "$incluster" "$work/routed.yaml" <<'PY'
 import sys, yaml
 values = yaml.safe_load(open(sys.argv[1]))
@@ -357,25 +389,21 @@ for app in (d for d in tree if d["kind"] == "Application"):
                 problems.append(f"{release}: the policy refuses the NetworkPolicy {obj}")
         resource = plural(doc["kind"])
         rules = roles.get(namespace, [])
-        for verb in ("create", "patch", "delete") + (("get",) if namespace == plane else ()):
+        if namespace == plane:
+            problems.append(f"{release}: an agent makes the {doc['kind']} {obj} in {plane}")
+        if doc["kind"] in ("Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding"):
+            problems.append(f"{release}: an agent grants a right with the {doc['kind']} {obj}")
+        for verb in ("create", "patch", "delete"):
             if not allows(rules, group, resource, verb, None if verb == "create" else obj):
                 problems.append(f"{release}: the account cannot {verb} {doc['kind']} {namespace}/{obj}")
-        if doc["kind"] == "Role" and namespace == plane:
-            for rule in doc["rules"]:
-                for g in rule["apiGroups"]:
-                    for r in rule["resources"]:
-                        for v in rule["verbs"]:
-                            for n in rule.get("resourceNames", [None]):
-                                if not allows(rules, g, r, v, n):
-                                    problems.append(f"{release}: Role {obj} grants {v} {r}, which the account does not hold")
 held = roles[plane]
-# Argo CD applies a Role with kubectl auth reconcile, which reads the namespace first. Without this, only a first install fails.
-if not allows(held, "", "namespaces", "get", plane):
-    problems.append(f"the account cannot get the namespace {plane}, so Argo CD cannot make a Role there")
+old = [f"{name}-registration-substrate-registration"[:40].rstrip("-"), f"{name}-idle-suspend-substrate-idle-suspend"[:40].rstrip("-")]
+if held != [{"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["roles", "rolebindings"], "resourceNames": old, "verbs": ["get", "delete"]}]:
+    problems.append(f"the account has other rights in {plane} than the removal of the old Roles: {held}")
 policies = {d["metadata"]["name"]: d["spec"] for d in tree if d["kind"] == "ValidatingAdmissionPolicy"}
 bound = {d["spec"]["policyName"] for d in tree if d["kind"] == "ValidatingAdmissionPolicyBinding" and d["spec"]["validationActions"] == ["Deny"]}
 user = f"request.userInfo.username == 'system:serviceaccount:argocd:{name}-deployer'"
-for policy, resource in ((f"{name}-deployer-roles", "roles"), (f"{name}-deployer-bindings", "rolebindings"), (f"{name}-deployer-routes", "ingressroutes"), (f"{name}-deployer-middlewares", "middlewares"), (f"{name}-deployer-services", "services"), (f"{name}-deployer-monitors", "servicemonitors"), (f"{name}-deployer-networkpolicies", "networkpolicies")):
+for policy, resource in ((f"{name}-deployer-routes", "ingressroutes"), (f"{name}-deployer-middlewares", "middlewares"), (f"{name}-deployer-services", "services"), (f"{name}-deployer-monitors", "servicemonitors"), (f"{name}-deployer-networkpolicies", "networkpolicies")):
     spec = policies.get(policy)
     if not spec or policy not in bound or spec["failurePolicy"] != "Fail" or spec["matchConditions"][0]["expression"] != user             or spec["matchConstraints"]["resourceRules"][0]["resources"] != [resource]:
         problems.append(f"the policy {policy} is missing, not bound with Deny, or does not match the account and {resource}")
@@ -406,11 +434,6 @@ for made in network_policies:
 own = next(d for d in parent if d["kind"] == "AppProject" and d["metadata"]["name"] == "ai-agent-" + name)
 if "argocd" in {d["namespace"] for d in own["spec"]["destinations"]}:
     problems.append("the agent project reaches argocd, where its deployment account lives")
-for rule in held:
-    if {"pods", "secrets", "serviceaccounts", "deployments", "jobs", "*"} & set(rule["resources"]) and set(rule["verbs"]) - {"list"}:
-        problems.append(f"the account has too much in {plane}: {rule}")
-    if {"bind", "escalate", "impersonate", "*"} & set(rule["verbs"]):
-        problems.append(f"the account can widen its rights: {rule}")
 if any("secrets" in r["resources"] or "*" in r["resources"] or "roles" in r["resources"] for r in roles[agent_ns]):
     problems.append("the account can reach Secrets or Roles in the namespace of the agent")
 if not checked:
@@ -418,7 +441,7 @@ if not checked:
 print("\n".join(sorted(set(problems))))
 sys.exit(1 if problems else 0)
 PY
-is "the deployment account of the $deployed agent covers what its child charts make, and holds no more in the control plane namespace than their Roles need" "$?"
+is "the deployment account of the $deployed agent covers what its child charts make, and in the control plane namespace it can only delete the two Roles of earlier versions" "$?"
 done
 
 out="$(helm template d "$repo/charts/instance/agent" -f "$repo/tests/values/agent/minimal.yaml" --set agent.webhook=null --show-only templates/access/deployer-rbac.yaml --show-only templates/access/deployer-policies.yaml)"
@@ -959,11 +982,14 @@ is "the pipeline route values pass through in full, with no defaulting" "$?" "$o
 ! grep -q 'accessBindings' <<<"$(agent_chart --show-only templates/applications/registration.yaml)"
 is "the registration has no access binding when idle suspend is off" "$?"
 out="$(agent_chart --show-only templates/applications/registration.yaml)"
-! grep -q 'unregister' <<<"$out"
-is "the registration has no unregister value by default, so an older registration chart still renders" "$?"
+! grep -q -e 'unregister' -e 'pre-delete' <<<"$out"
+is "the registration has no unregister value by default" "$?"
 out="$(agent_chart --set agents.a.registration.unregister=true --show-only templates/applications/registration.yaml)"
-grep -q 'enabled: true' <<<"$(grep -A1 'unregister:' <<<"$out")"
-is "agent.registration.unregister turns on unregister.enabled in the registration chart" "$?" "$out"
+unregister="$(grep -A2 'unregister:' <<<"$out")"
+grep -q 'enabled: true' <<<"$unregister" && grep -q 'exclusiveAtespaces: true' <<<"$unregister"
+is "agent.registration.unregister turns on the hook, which empties the atespace of the agent" "$?" "$out"
+[ "$(grep -c '^    - pre-delete-finalizer.argocd.argoproj.io\(/cleanup\)\?$' <<<"$out")" = 2 ]
+is "the registration has the finalizers of its hook, or the parent removes them and the hook never runs" "$?" "$out"
 
 # ---- the shim chart takes the name that the parent gives it ----------------------------------
 out="$(helm template s "$repo/charts/types/pr-agent/webhook" --set name=a-webhook --set actor.name=pr-agent --set 'allowFrom[0].ipBlock.cidr=192.0.2.0/24')"

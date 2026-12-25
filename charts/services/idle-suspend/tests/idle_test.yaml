@@ -223,46 +223,16 @@ tests:
           path: spec.jobTemplate.spec.template.spec.containers[0].securityContext.capabilities.drop
           value: [ALL]
 
-  - it: grants the account its own namespaced role for the API server and nothing broader
-    template: templates/rbac.yaml
-    documentSelector:
-      path: kind
-      value: Role
-    asserts:
-      - equal:
-          path: metadata.namespace
-          value: ate-system
-      - equal:
-          path: rules
-          value:
-            - apiGroups: [""]
-              resources: [services]
-              resourceNames: [api]
-              verbs: [get]
-            - apiGroups: [""]
-              resources: [pods]
-              verbs: [list]
-            - apiGroups: [""]
-              resources: [pods/portforward]
-              verbs: [get, create]
-
-  - it: binds the role to the service account of the CronJob and creates no cluster role
+  - it: makes the account and gives it no right in Kubernetes
     template: templates/rbac.yaml
     asserts:
       - hasDocuments:
-          count: 3
+          count: 1
+      - isKind:
+          of: ServiceAccount
       - equal:
-          path: subjects[0].name
+          path: metadata.name
           value: RELEASE-NAME-substrate-idle-suspend
-        documentSelector:
-          path: kind
-          value: RoleBinding
-      - equal:
-          path: metadata.namespace
-          value: ate-system
-        documentSelector:
-          path: kind
-          value: RoleBinding
 
   - it: rejects a Prometheus URL that is not an http or https URL
     template: templates/cronjob.yaml
@@ -328,14 +298,14 @@ tests:
           count: 1
         template: templates/configmap.yaml
       - hasDocuments:
-          count: 3
+          count: 1
         template: templates/rbac.yaml
       - notContains:
           path: spec.jobTemplate.spec.template.spec.containers[0].env
           content: {name: PROBE_PASSWORD_FILE, value: /var/run/probe/password}
         template: templates/cronjob.yaml
 
-  - it: renders the busy probe with the OpenCode defaults, the three RBAC objects only and no password
+  - it: renders the busy probe with the OpenCode defaults, the account only and no password
     release:
       namespace: agents
     set:
@@ -358,7 +328,7 @@ tests:
           count: 1
         template: templates/configmap.yaml
       - hasDocuments:
-          count: 3
+          count: 1
         template: templates/rbac.yaml
       - notContains:
           path: spec.jobTemplate.spec.template.spec.containers[0].env

@@ -64,6 +64,9 @@ metadata:
   namespace: argocd
   finalizers:
     - resources-finalizer.argocd.argoproj.io
+    {{- range .finalizers }}
+    - {{ . }}
+    {{- end }}
   annotations:
     argocd.argoproj.io/sync-wave: {{ .wave | quote }}
 spec:

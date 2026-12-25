@@ -1,0 +1,52 @@
+{{- if not .Values.substrate.registrationImageDigest }}
+{{- /* An older parent chart does not pass it. The old bootstrap owners would go, and the operator could not start. */}}
+{{- fail "substrate.registrationImageDigest is empty. The Application that renders the chart ai-agents is older than sources.agents.revision: set its targetRevision and sources.agents.revision to the same version, in one commit" }}
+{{- end -}}
+# The operator of the control plane, the only bootstrap owner. Its Job makes the atespace of each agent and makes the
+# registration account of that agent the only owner of it.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: substrate-atespaces
+  namespace: argocd
+  finalizers:
+    # Deleting the Application deletes what it made. Without it, Argo CD leaves its objects behind.
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  project: ai-agents-stack
+  source:
+    repoURL: {{ .Values.substrate.repoURL | quote }}
+    targetRevision: {{ .Values.substrate.revision | quote }}
+    path: charts/substrate-registration
+    helm:
+      {{- /* The Role in the namespace of the control plane takes this name. No agent can take it: the parent refuses the key "substrate". */}}
+      releaseName: substrate-registration
+      valuesObject:
+        {{- $bindings := list -}}
+        {{- range $agent := .Values.agents -}}
+        {{- $bindings = append $bindings (dict "atespace" .atespace "role" "owner" "members" (list (printf "user:system:serviceaccount:%s:%s-registration" .namespace .name))) -}}
+        {{- /* The Job fails on an account from another namespace that no binding here names. */ -}}
+        {{- with .editors }}{{ $bindings = append $bindings (dict "atespace" $agent.atespace "role" "editor" "members" .) }}{{ end -}}
+        {{- end }}
+        {{- toYaml (dict
+          "operator" true
+          "actors" list
+          "accessBindings" $bindings
+          "substrate" (dict "namespace" .Values.runtime.namespace)
+          "serviceAccount" (dict "name" "substrate-operator")
+          "image" (dict "digest" .Values.substrate.registrationImageDigest)
+          "nodeSelector" .Values.runtime.nodeSelector) | nindent 8 }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: {{ .Values.runtime.namespace | quote }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 5
+      backoff:
+        duration: 2m
+        maxDuration: 10m

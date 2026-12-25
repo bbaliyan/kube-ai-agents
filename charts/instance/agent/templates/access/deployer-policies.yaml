@@ -1,17 +1,14 @@
 {{- /*
-RBAC cannot say what a Role may hold within the rights of its writer, whom a binding may name, or where a route may
-point, and it cannot say what a Service or a ServiceMonitor may hold. The policies say it, for this account only. Each one allows the shape that the charts of an agent make, and no
+RBAC cannot say where a route may point, or what a Service or a ServiceMonitor may hold. The policies say it, for this
+account only. Each one allows the shape that the charts of an agent make, and no
 other. A chart that makes another shape needs a change here, or its sync fails.
 */ -}}
-{{- /* The Roles and the bindings that these policies limit are in deployer-rbac.yaml. */ -}}
 {{- $name := include "agent.deployerName" . -}}
 {{- $namespace := .Values.agent.namespace -}}
-{{- $controlPlaneRoles := include "agent.controlPlaneRoles" . | fromJsonArray -}}
 {{- /* The routes of an agent: the host of its webhook shim, and the host of each user of an opencode agent. Without them, the account makes no route. */ -}}
 {{- $webhook := include "agent.webhookRoute" . | fromJson -}}
 {{- $host := $webhook.host -}}
 {{- $entryPoints := $webhook.entryPoints -}}
-{{- $roleRules := "!has(object.rules) || object.rules.all(r, !has(r.nonResourceURLs) && has(r.apiGroups) && r.apiGroups == [''] && has(r.resources) && ((r.resources == ['services'] && has(r.resourceNames) && r.resourceNames == ['api'] && r.verbs.all(v, v == 'get')) || (r.resources == ['pods'] && r.verbs.all(v, v == 'list')) || (r.resources == ['pods/portforward'] && r.verbs.all(v, v in ['get', 'create']))))" -}}
 {{- $userRoutes := dict -}}
 {{- $auths := dict -}}
 {{- $targets := dict -}}
@@ -39,12 +36,6 @@ other. A chart that makes another shape needs a change here, or its sync fails.
 {{- $selects := "(!has(p.%[1]s) || (has(p.%[1]s.matchLabels) && size(p.%[1]s.matchLabels) > 0) || (has(p.%[1]s.matchExpressions) && size(p.%[1]s.matchExpressions) > 0))" -}}
 {{- $peers := printf "!has(object.spec.ingress) || object.spec.ingress.all(r, has(r.from) && size(r.from) > 0 && r.from.all(p, (has(p.ipBlock) ? !p.ipBlock.cidr.endsWith('/0') : has(p.podSelector) || has(p.namespaceSelector)) && %s && %s))" (printf $selects "podSelector") (printf $selects "namespaceSelector") -}}
 {{- $policies := list
-  (dict "name" "roles" "group" "rbac.authorization.k8s.io" "resource" "roles" "validations" (list
-    (dict "expression" (printf "object.metadata.name in %s" (toJson $controlPlaneRoles)) "message" "the deployment account of an agent writes only the two Roles of the agent")
-    (dict "expression" $roleRules "message" "a Role of an agent only reads the Service api, lists Pods and forwards a port")))
-  (dict "name" "bindings" "group" "rbac.authorization.k8s.io" "resource" "rolebindings" "validations" (list
-    (dict "expression" (printf "object.roleRef.kind == 'Role' && object.roleRef.name in %s" (toJson $controlPlaneRoles)) "message" "the deployment account of an agent binds only the two Roles of the agent")
-    (dict "expression" (printf "has(object.subjects) && object.subjects.all(s, s.kind == 'ServiceAccount' && has(s.namespace) && s.namespace == '%s')" $namespace) "message" "the deployment account of an agent binds only to service accounts of the namespace of the agent")))
   (dict "name" "routes" "group" "traefik.io" "resource" "ingressroutes" "validations" (list
     (dict "expression" $route "message" "a route of an agent matches only the host of its webhook or of a user, with only the Middlewares of that user, and uses only Services of its namespace")
     (dict "expression" (printf "has(object.spec.entryPoints) && object.spec.entryPoints.all(e, e in %s)" (toJson $entryPoints)) "message" "a route of an agent uses only the entry points of its webhook or of its users")

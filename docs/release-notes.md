@@ -13,6 +13,10 @@ This release breaks the values of the chart `ai-agents`. There is no upgrade pat
 - Every `helmValues` field, `actorHelmValues` and `opencode.serverPassword` are gone.
 - The chart refuses an unknown field and a `null`.
 
+## One owner of the control plane
+
+The service account `substrate-operator` is the only owner of the control plane. The registration account of an agent owns its atespace only, and `ate-client` has no rights. No account of an agent has a right in the Kubernetes namespace of the control plane. Set three revisions in one commit, and label the namespace of each instance with `ate.dev/api-access: "true"`. See [Move an existing stack to one owner](../README.md#move-an-existing-stack-to-one-owner).
+
 ## Chart paths
 
 Change `path` in your Application when you move your pin.
