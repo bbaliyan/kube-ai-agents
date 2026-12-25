@@ -197,11 +197,12 @@ done <<EOT
 501 POST /v1/chat/completions HTTP/1.1\r\n${bearer}Transfer-Encoding: chunked, identity\r\n\r\n0\r\n\r\n
 400 GET /v1/models#fragment HTTP/1.1\r\n${bearer}\r\n
 400 PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n
+404 CONNECT 192.0.2.10:443 HTTP/1.1\r\n${bearer}\r\n
 EOT
-[ "$(requests | wc -l)" = "$before" ] || fail "a malformed request reached a server"
+[ "$(requests | wc -l)" = "$before" ] || fail "a malformed request or a tunnel reached a server"
 [ "$(raw "GET http://planted.test/v1/models HTTP/1.1\r\n$bearer\r\n")" = 200 ] || fail "a request with an absolute URL did not pass"
 [ "$(requests | tail -1 | jq -r '.host + .path')" = model.test/v1/models ] || fail "an absolute URL chose the server"
-echo "ok: a malformed request is refused, and an absolute URL does not choose the server"
+echo "ok: a malformed request and a tunnel to an address are refused, and an absolute URL does not choose the server"
 
 models="$proxy/v1/models"
 refused 401 "no token" "$models"
