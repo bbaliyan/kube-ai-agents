@@ -3,7 +3,24 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["actors", "schedule", "idleMinutes", "resumeGraceMinutes", "idleCpuCores", "suspendMode", "prometheus", "queries", "substrate", "image"],
+  "if": { "required": ["tasks"], "properties": { "tasks": { "minProperties": 1 } } },
+  "then": {
+    "properties": {
+      "actors": { "maxItems": 0 },
+      "tasks": { "required": ["atespace", "maxActiveMinutes"] },
+      "busyProbe": { "required": ["enabled", "url"], "properties": { "enabled": { "const": true }, "url": { "minLength": 1 } } }
+    },
+    "required": ["busyProbe"]
+  },
   "properties": {
+    "tasks": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "atespace": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63 },
+        "maxActiveMinutes": { "type": "integer", "minimum": 1 }
+      }
+    },
     "busy": {
       "type": "object",
       "additionalProperties": false,

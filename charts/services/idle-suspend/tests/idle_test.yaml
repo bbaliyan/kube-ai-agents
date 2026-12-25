@@ -419,3 +419,45 @@ tests:
       busyProbe: {enabled: true, url: "http://gate.test", username: 'a:"b'}
     asserts:
       - failedTemplate: {}
+
+  - it: runs the task script for an atespace of tasks, with a Role for the records and no actor list
+    values: [../../../../tests/values/idle-suspend/tasks.yaml]
+    release: {namespace: shop}
+    set: {actors: []}
+    asserts:
+      - equal: {path: "spec.jobTemplate.spec.template.spec.containers[0].command", value: [bash, /config/task-suspend.sh]}
+        template: templates/cronjob.yaml
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: {name: RECORD_NAMESPACE, value: shop}
+        template: templates/cronjob.yaml
+      - notExists: {path: data.actors}
+        template: templates/configmap.yaml
+      - equal:
+          path: rules
+          value: [{apiGroups: [bbaliyan.github.io], resources: [agenttasks], verbs: [get, list]}]
+        template: templates/rbac.yaml
+        documentIndex: 3
+
+  - it: refuses tasks without the busy probe
+    set:
+      tasks: {atespace: shop, maxActiveMinutes: 60}
+      actors: []
+    asserts:
+      - failedTemplate: {errorPattern: busyProbe}
+
+  - it: refuses tasks without the limit on active time
+    set:
+      tasks: {atespace: shop}
+      actors: []
+      busyProbe: {enabled: true, url: "http://gate.example.test"}
+    asserts:
+      - failedTemplate: {errorPattern: maxActiveMinutes}
+
+  - it: refuses tasks beside a list of actors
+    set:
+      tasks: {atespace: shop, maxActiveMinutes: 60}
+      actors: [{name: a, atespace: shop}]
+      busyProbe: {enabled: true, url: "http://gate.example.test"}
+    asserts:
+      - failedTemplate: {errorPattern: actors}
