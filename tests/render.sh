@@ -1088,7 +1088,7 @@ for path in glob.glob(work + "/*/*.yaml"):
         if isinstance(d, dict) and d.get("kind") == "Application":
             reached.add(d["spec"]["source"]["path"])
 # The agent type task will call this chart (bbaliyan/cloud-hub#389). Remove the entry then.
-waiting = {"charts/services/access-proxy"}
+waiting = {"charts/services/access-proxy", "charts/runtime/agent-task"}
 problems = ["%s is not reached by any rendered Application" % c for c in on_disk if c not in reached | waiting]
 problems += ["%s is reached now, so remove it from waiting" % c for c in waiting & reached]
 names = collections.Counter(os.path.basename(c) for c in on_disk)

@@ -1,0 +1,5 @@
+apiVersion: v2
+name: agent-task
+description: The custom resource AgentTask, the immutable record of one task agent
+type: application
+version: 0.1.0

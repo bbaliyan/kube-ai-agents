@@ -22,7 +22,7 @@ PARENT = "charts/stack/ai-agents"
 # An overlay does not render on its own.
 OVERLAYS = {"second-reviewer.yaml": "mixed.yaml"}
 # The agent type task will call this chart (bbaliyan/cloud-hub#389). Remove the entry then.
-WAITING = {"charts/services/access-proxy"}
+WAITING = {"charts/services/access-proxy", "charts/runtime/agent-task"}
 
 
 def helm_template(chart, release, namespace, files):
