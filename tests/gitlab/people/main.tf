@@ -19,7 +19,7 @@ resource "gitlab_group" "this" {
 }
 
 resource "gitlab_user" "this" {
-  for_each = toset(["team-maintainer", "team-developer", "team-leaver", "team-stranger", "existing-maintainer", "existing-developer"])
+  for_each = toset(["team-maintainer", "team-developer", "team-leaver", "team-stranger", "existing-maintainer", "existing-developer", "existing-bot"])
 
   name                  = each.key
   username              = each.key

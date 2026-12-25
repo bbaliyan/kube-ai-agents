@@ -16,10 +16,7 @@ work="$(mktemp -d)"
 
 cleanup() {
   local status=$?
-  if [ -n "$container" ]; then
-    [ "$status" = 0 ] || docker logs --tail 30 "$container" >&2 || true
-    docker rm --force --volumes "$container" >/dev/null 2>&1 || true
-  fi
+  [ -z "$container" ] || docker rm --force --volumes "$container" >/dev/null 2>&1 || true
   rm -rf "$work"
   exit "$status"
 }
@@ -33,10 +30,11 @@ docker cp "$here/seed.rb" "$container:/opt/gitlab/embedded/service/gitlab-rails/
 docker start "$container" >/dev/null
 url="http://$(docker port "$container" 80/tcp | head -n 1)"
 
+not_started() { docker logs --tail 30 "$container" >&2; echo "GitLab did not start" >&2; exit 1; }
 started=$SECONDS
 until curl --silent --fail --max-time 5 --output /dev/null --header "PRIVATE-TOKEN: $token" "$url/api/v4/user"; do
-  [ "$(docker inspect --format '{{.State.Running}}' "$container")" = true ] || { echo "GitLab stopped" >&2; exit 1; }
-  [ $((SECONDS - started)) -lt 600 ] || { echo "GitLab did not start in 10 minutes" >&2; exit 1; }
+  [ "$(docker inspect --format '{{.State.Running}}' "$container")" = true ] || not_started
+  [ $((SECONDS - started)) -lt 600 ] || not_started
   sleep 2
 done
 echo "GitLab answered after $((SECONDS - started)) seconds, with $(docker stats --no-stream --format '{{.MemUsage}}' "$container")"
@@ -60,4 +58,4 @@ failed=0
 tofu -chdir="$here" test -no-color || failed=1
 if wait "$consumer_pid"; then echo "The consumer with an existing repo has an empty second plan, and the destroy works"; else cat "$work/consumer.log" >&2; failed=1; fi
 echo "The tests took $((SECONDS - started)) seconds, and GitLab has $(docker stats --no-stream --format '{{.MemUsage}}' "$container")"
-exit "$failed"
+[ "$failed" = 0 ]

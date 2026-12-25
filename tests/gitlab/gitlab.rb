@@ -19,6 +19,6 @@ logrotate['enable'] = false
 gitlab_rails['rake_cache_clear'] = false
 
 puma['worker_processes'] = 0
-sidekiq['concurrency'] = 5
+sidekiq['concurrency'] = 10
 postgresql['shared_buffers'] = '128MB'
 gitlab_rails['env'] = { 'MALLOC_CONF' => 'dirty_decay_ms:1000,muzzy_decay_ms:1000' }

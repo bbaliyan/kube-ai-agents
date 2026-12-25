@@ -174,17 +174,12 @@ run "what_people_can_do" {
       # The merge request has no pipeline yet, so GitLab answers a Maintainer 405 and a person without the right 401.
       maintainer_merge = { sudo = "team-maintainer", method = "PUT", path = "projects/team%2Fdemo/merge_requests/1/merge" }
       developer_merge  = { sudo = "team-developer", method = "PUT", path = "projects/team%2Fdemo/merge_requests/1/merge" }
-      developer_run    = { sudo = "team-developer", method = "POST", path = "projects/team%2Ftask-control/pipeline", body = jsonencode({ ref = "main" }) }
       developer_push = {
         sudo = "team-developer", method = "POST", path = "projects/team%2Ftask-control/repository/commits"
         body = jsonencode({
           branch  = "main", commit_message = "feat: change"
           actions = [{ action = "create", file_path = "change.txt", content = "change" }]
         })
-      }
-      developer_variable = {
-        sudo = "team-developer", method = "POST", path = "projects/team%2Ftask-control/pipeline"
-        body = jsonencode({ ref = "main", variables = [{ key = "TASK_ID", value = "x" }] })
       }
       stranger = { sudo = "team-stranger", path = "projects/team%2Fdemo" }
     }
@@ -194,16 +189,8 @@ run "what_people_can_do" {
     error_message = "The right to merge is wrong: ${jsonencode(output.status)}"
   }
   assert {
-    condition     = output.status.developer_run == 201
-    error_message = "A Developer cannot run the pipeline: ${jsonencode(output.body.developer_run)}"
-  }
-  assert {
     condition     = output.status.developer_push == 403 && strcontains(output.body.developer_push.message, "not allowed to push")
     error_message = "A Developer pushed to main of the control project."
-  }
-  assert {
-    condition     = output.status.developer_variable == 400
-    error_message = "A Developer replaced a variable of the pipeline."
   }
   assert {
     condition     = output.status.stranger == 404
@@ -271,10 +258,24 @@ run "after_the_repair" {
       runners    = { path = "projects/team%2Ftask-control/runners?type=project_type" }
       repository = { path = "projects/team%2Fdemo" }
       leaver     = { sudo = "team-leaver", path = "projects/team%2Fdemo" }
+      # Not in an earlier run: GitLab finds main of a new project only after a job in the background.
+      developer_run = { sudo = "team-developer", method = "POST", path = "projects/team%2Ftask-control/pipeline", body = jsonencode({ ref = "main" }) }
+      developer_variable = {
+        sudo = "team-developer", method = "POST", path = "projects/team%2Ftask-control/pipeline"
+        body = jsonencode({ ref = "main", variables = [{ key = "TASK_ID", value = "x" }] })
+      }
       # What the provider can only report, a person removes.
       member     = { method = "DELETE", path = "projects/team%2Fdemo/members/${nonsensitive(run.before.value.stranger)}" }
       other_rule = { method = "DELETE", path = "projects/team%2Ftask-control/protected_branches/m%2A" }
     }
+  }
+  assert {
+    condition     = output.status.developer_run == 201
+    error_message = "A Developer cannot run the pipeline: ${jsonencode(output.body.developer_run)}"
+  }
+  assert {
+    condition     = output.status.developer_variable == 400
+    error_message = "A Developer replaced a variable of the pipeline."
   }
   assert {
     condition     = output.body.rule.push_access_levels[0].access_level == 0 && output.body.rule.merge_access_levels[0].access_level == 40

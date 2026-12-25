@@ -1,4 +1,4 @@
-# A consumer whose repo exists. run.sh applies it and wants an empty second plan, which `tofu test` cannot assert.
+# A consumer whose repo and bot exist. run.sh applies it and wants an empty second plan, which `tofu test` cannot assert.
 terraform {
   required_providers {
     gitlab = {
@@ -14,8 +14,6 @@ provider "gitlab" {}
 provider "gitlab" {
   alias   = "bot"
   headers = { Sudo = "existing-bot" }
-  # The bot does not exist before the first apply.
-  early_auth_check = false
 }
 
 import {
@@ -33,5 +31,5 @@ module "tasks" {
   control_pipeline    = "# ${module.tasks.control_project_id} ${module.tasks.audit_issue}\ntest:\n  script: [\"true\"]\n"
   maintainers         = ["existing-maintainer"]
   developers          = ["existing-developer"]
-  bot                 = { username = "existing-bot" }
+  bot                 = { username = "existing-bot", create = false }
 }
