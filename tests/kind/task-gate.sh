@@ -86,4 +86,6 @@ for verb in get list watch; do
 done
 is "the gate cannot read the records of another instance" no "$(kubectl auth can-i list agenttasks.bbaliyan.github.io -n stranger --as "$gate_account" || true)"
 is "the gate cannot read a Secret" no "$(kubectl auth can-i get secrets -n ns-a --as "$gate_account" || true)"
+is "the gate cannot list the pods of Agent Substrate" no "$(kubectl auth can-i list pods -n ate-system --as "$gate_account" || true)"
+is "the gate cannot forward a port to a pod of Agent Substrate" no "$(kubectl auth can-i create pods/portforward -n ate-system --as "$gate_account" || true)"
 echo "task-gate: ok"

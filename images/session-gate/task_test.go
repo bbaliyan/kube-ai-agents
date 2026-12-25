@@ -223,10 +223,12 @@ func (l *lab) refused(what string, got *http.Response, code int) {
 	l.seen.Store(0)
 }
 
-func (l *lab) sleepActor() {
+func (l *lab) sleepActor() { l.actorState(ateapi.ActorState_ACTOR_STATE_SUSPENDED) }
+
+func (l *lab) actorState(state ateapi.ActorState) {
 	l.actors.mu.Lock()
 	defer l.actors.mu.Unlock()
-	l.actors.state[actorA] = ateapi.ActorState_ACTOR_STATE_SUSPENDED
+	l.actors.state[actorA] = state
 }
 
 func TestTheUserOfTheTaskReachesTheActor(t *testing.T) {
@@ -581,6 +583,17 @@ func TestATabThatWasBusyDoesNotWakeTheActorAfterASuspend(t *testing.T) {
 	for _, uri := range []string{"/api/project", "/api/session"} {
 		l.send("GET", uri)
 	}
+	l.seen.Store(0)
+	l.sleepActor()
+	l.refused("the event stream connects again", l.send("GET", "/api/event"), 503)
+}
+
+func TestATabDoesNotWakeTheActorAgainAfterAWakeAndASuspend(t *testing.T) {
+	l := newLab(t)
+	l.sleepActor()
+	l.send("POST", "/api/session")
+	l.actorState(ateapi.ActorState_ACTOR_STATE_RUNNING)
+	l.send("GET", "/api/info")
 	l.seen.Store(0)
 	l.sleepActor()
 	l.refused("the event stream connects again", l.send("GET", "/api/event"), 503)

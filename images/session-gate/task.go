@@ -211,6 +211,13 @@ func (g *taskGate) wake(id string) {
 	g.woke[id] = time.Now()
 }
 
+// awake closes the wake window: a tab must not wake the actor again if it is suspended now.
+func (g *taskGate) awake(id string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.woke, id)
+}
+
 func (g *taskGate) waking(id string) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -231,7 +238,10 @@ func (g *taskGate) checkActor(ctx context.Context, t task, mayWake bool) (asleep
 		return false, refusal{http.StatusNotFound, "the actor is not the one of the record"}
 	}
 	switch state := a.GetStatus().GetState(); state {
-	case ateapi.ActorState_ACTOR_STATE_RUNNING, ateapi.ActorState_ACTOR_STATE_RESUMING:
+	case ateapi.ActorState_ACTOR_STATE_RUNNING:
+		g.awake(t.id)
+		return false, nil
+	case ateapi.ActorState_ACTOR_STATE_RESUMING:
 		return false, nil
 	case ateapi.ActorState_ACTOR_STATE_SUSPENDING, ateapi.ActorState_ACTOR_STATE_SUSPENDED:
 		if !mayWake {
