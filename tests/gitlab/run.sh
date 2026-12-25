@@ -30,6 +30,10 @@ docker cp "$here/seed.rb" "$container:/opt/gitlab/embedded/service/gitlab-rails/
 docker start "$container" >/dev/null
 url="http://$(docker port "$container" 80/tcp | head -n 1)"
 
+# GitLab needs some minutes, so the downloads happen now.
+tofu -chdir="$here/people" init -no-color -input=false >/dev/null
+tofu -chdir="$here" init -no-color -input=false >/dev/null
+
 not_started() { docker logs --tail 30 "$container" >&2; echo "GitLab did not start" >&2; exit 1; }
 started=$SECONDS
 until curl --silent --fail --max-time 5 --output /dev/null --header "PRIVATE-TOKEN: $token" "$url/api/v4/user"; do
@@ -41,10 +45,8 @@ echo "GitLab answered after $((SECONDS - started)) seconds, with $(docker stats 
 
 started=$SECONDS
 export GITLAB_BASE_URL="$url/api/v4/" GITLAB_TOKEN="$token" TF_VAR_gitlab_url="$url" TF_VAR_token="$token"
-tofu -chdir="$here/people" init -no-color -input=false >/dev/null
 tofu -chdir="$here/people" apply -no-color -auto-approve -state="$work/people.tfstate" >"$work/people.log" || { cat "$work/people.log" >&2; exit 1; }
 tokens="$(tofu -chdir="$here/people" output -json -state="$work/people.tfstate" tokens)"
-tofu -chdir="$here" init -no-color -input=false >/dev/null
 
 # The two parts use different groups, so they run at the same time.
 consumer() {

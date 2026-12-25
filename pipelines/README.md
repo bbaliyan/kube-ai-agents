@@ -16,6 +16,8 @@ The files:
 
 ## Set up the control project
 
+The OpenTofu module [gitlab-task-agents](../tofu/gitlab-task-agents/README.md) makes everything of this section and the runners in GitLab. Do these steps by hand only when you do not use it.
+
 The control project is the place where people run the pipelines. Make one for each instance. **Nothing in it is trusted**, because a developer needs the right to merge there to run a pipeline on a protected branch.
 
 GitLab 17.11 or later is necessary, on any tier. These are the features and the first release of each:
