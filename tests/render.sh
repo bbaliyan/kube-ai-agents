@@ -188,6 +188,21 @@ assert spec["destination"]["namespace"] == "ate-system" and spec["project"] == "
 PY
 )"
 is "the operator makes the registration account of each agent the only owner of the atespace of that agent only" "$?" "$out"
+cat >"$work/editors.yaml" <<'EOT'
+substrate: {registrationImageDigest: "sha256:0"}
+agents:
+  - {name: a, namespace: ns-a, atespace: a, editors: ["user:system:serviceaccount:runners:start", "user:system:serviceaccount:runners:clean-up"]}
+  - {name: b, namespace: ns-b, atespace: b}
+EOT
+out="$(helm template stack "$repo/charts/runtime/substrate-stack" -f "$work/editors.yaml" 2>&1 | python3 -c '
+import sys, yaml
+values = next(d for d in yaml.safe_load_all(sys.stdin) if d and d["metadata"]["name"] == "substrate-atespaces")["spec"]["source"]["helm"]["valuesObject"]
+assert values["accessBindings"] == [
+    {"atespace": "a", "role": "owner", "members": ["user:system:serviceaccount:ns-a:a-registration"]},
+    {"atespace": "a", "role": "editor", "members": ["user:system:serviceaccount:runners:start", "user:system:serviceaccount:runners:clean-up"]},
+    {"atespace": "b", "role": "owner", "members": ["user:system:serviceaccount:ns-b:b-registration"]}], values["accessBindings"]
+' 2>&1)"
+is "the operator names the clients of an agent that run in another namespace, in the atespace of that agent only" "$?" "$out"
 python3 - "$work/external/parent.yaml" >"$work/old-parent.yaml" <<'PY'
 import sys, yaml
 values = next(d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] == "Application" and d["metadata"]["name"] == "substrate")["spec"]["source"]["helm"]["valuesObject"]

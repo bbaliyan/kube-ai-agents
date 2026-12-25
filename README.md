@@ -75,7 +75,7 @@ The Applications `substrate` and one for each agent use the shared project `ai-a
 
 Argo CD does not assess the health of a child Application unless the platform has a health rule for the Application kind. Without that rule, a wave only sets the order of creation and does not wait for the previous wave to be ready. The charts work either way, but a strict order needs the rule.
 
-The control plane has one owner: the service account `substrate-operator` in `ate-system`. The Application `substrate-atespaces` runs its Job. The Job makes one atespace for each agent, and gives the registration account of that agent the role `owner` in it. It is the only owner: the Job removes every other one. An agent account has no right in the atespace of another agent, and it cannot create an atespace. The registration of a new agent waits for its role, so the order of the syncs does not matter.
+The control plane has one owner: the service account `substrate-operator` in `ate-system`. The Application `substrate-atespaces` runs its Job. The Job makes one atespace for each agent, and gives the registration account of that agent the role `owner` in it. It is the only owner: the Job removes every other one. The Job deletes the empty atespace of a removed agent. It fails, and names the account, if an account outside the namespace of an agent can reach its atespace. An agent account has no right in the atespace of another agent, and it cannot create an atespace. The registration of a new agent waits for its role, so the order of the syncs does not matter.
 
 The router allow-list holds the shim of each agent that has a webhook. The chart builds both lists from `agents`, so you do not write them.
 
@@ -365,7 +365,7 @@ An agent of type `opencode` does steps 2 to 5 for you. To install it by hand:
 
 1. Install the chart in a namespace with the label `ate.dev/api-access=true`. The NetworkPolicy of ate-api-server admits only such namespaces.
 2. Add `spiffe://cluster.local/ns/<namespace>/sa/<name>` to the router's `ingressAllowedSPIFFEIDs`. The gate connects with the pod certificate of its ServiceAccount, and reads the file again on each connection, so a rotated certificate is used.
-3. Grant `user:system:serviceaccount:<namespace>:<name>` the `viewer` role in the atespace of each actor, with `accessBindings` of the registration chart.
+3. Grant `user:system:serviceaccount:<namespace>:<name>` the `viewer` role in the atespace of each actor, with `accessBindings` of the registration chart. If the gate is not in the namespace of the registration account, name it in `accessBindings` of the operator release too, or the operator fails.
 4. Set `allowFrom` to your ingress. The gate holds the identity that the router admits, so only the ingress must reach it.
 5. Point the ingress route of each user at `http://<name>.<namespace>.svc:8080`, with a headers middleware that sets `ate-target-actor`. The middleware must replace any `ate-target-actor` that the client sends (Traefik `customRequestHeaders` does). The gate trusts this header, so a route without the middleware lets a client pick any actor.
 
@@ -832,6 +832,19 @@ An agent that is new has no old version. It works after you correct the values.
 2. Run `export ATE_CLIENT_SERVICE_ACCOUNT=substrate-operator`.
 3. Run `kubectl ate get atespaces` to verify the access.
 
+### Correct an access policy
+
+The Job of `substrate-atespaces` fails when an account has a role that it must not have. Its log names the atespace, the role and the account. An update replaces the whole policy, and the server accepts it only with the `uid` and the `version` of the live policy. So start from an export:
+
+1. Act as the operator (see [Use kubectl ate](#use-kubectl-ate)).
+2. Export the policy: `kubectl ate get access-policy -a <atespace> -o yaml >policy.yaml`.
+3. Remove the members that must go from `bindings` in the file. Keep `metadata` as it is.
+4. Apply the file: `kubectl ate update access-policy -a <atespace> -f policy.yaml`.
+5. If the answer is `Aborted`, the policy changed after the export. Start again at step 2.
+6. Sync `substrate-atespaces` again.
+
+For the global access policy, use `--global` in place of `-a <atespace>`.
+
 ## Move an existing stack to one owner
 
 Before this version, the registration account of each agent and `ate-client` owned the whole control plane.
@@ -842,10 +855,11 @@ Before this version, the registration account of each agent and `ate-client` own
    - `sources.agents.revision`, to the same version.
    - `sources.substrate.revision`, to a revision whose registration chart has the value `operator`.
 3. Let Argo CD sync.
-4. Verify that the Application `substrate-atespaces` is healthy. If its Job fails, its log names the accounts that still have a role in the global access policy. Remove them as the operator, and sync again.
-5. Read the log of that Job. It names each account that is an editor or a viewer of an atespace. Remove an account that you do not know with `kubectl ate update access-policy -a <atespace>`.
+4. Verify that the Application `substrate-atespaces` is healthy.
+5. If its Job fails and names accounts, remove them ([Correct an access policy](#correct-an-access-policy)).
+6. Read the policy of each atespace with `kubectl ate get access-policy -a <atespace> -o yaml`. Verify that you know each account in the namespace of the instance.
 
-Steps 4 and 5 matter because an old account owned everything. It could have given a role to anyone, and such a grant outlives the move.
+Steps 4 to 6 matter because an old account owned everything. It could have given a role to anyone, and such a grant outlives the move.
 
 If only the parent is old, the Application `substrate` does not render and nothing changes. The error names the revisions. If only `sources.substrate.revision` is old, the Applications `substrate-atespaces` and `<name>-registration` fail, and the accounts have no rights until you correct it.
 
@@ -859,20 +873,43 @@ Change `agents.<key>.namespace`, and make the new namespace with its labels and 
 
 > **Warning:** with `registration.unregister: true`, this deletes the actors and their state. You cannot undo this.
 
-1. Delete the entry from the file that defines it. An empty map or `null` in a later file removes nothing.
-2. Let Argo CD sync.
+1. If the actors must go too, set `registration.unregister: true`, and let Argo CD sync.
+2. Delete the entry from the file that defines it. An empty map or `null` in a later file removes nothing.
+3. Let Argo CD sync, and wait until the Application `<name>` is gone.
+4. Sync `substrate-atespaces` again. Its Job deletes the atespace if it is empty.
 
 Argo CD deletes the Applications of the instance before its project. It does not delete the namespace or your Secrets.
 
-By default, the actors, their templates and the atespace stay registered in Agent Substrate. With `registration.unregister: true`, a hook deletes everything in the atespace first, also the actors that a client created at run time. Set it and sync before you delete the entry.
+By default, the actors, their templates and the atespace stay registered in Agent Substrate. With `registration.unregister: true`, a hook deletes everything in the atespace first, also the actors that a client created at run time. The hook keeps the empty atespace and its access policy, so it can run again after a failure. The operator deletes the empty atespace.
 
 Keep `false` for pr-agent and opencode if you want to keep the state: `true` deletes the saved sessions of each user. A type whose clients create actors at run time needs `true`, because nothing else removes those actors.
 
-With `false`, the atespace stays as it was, also its owner: the account `<name>-registration` of the removed instance. That account no longer exists, but a new account with the same name and namespace gets its role. The Job of the operator names each such atespace in its log. Delete the actors, the templates and the atespace with `kubectl ate delete` when you do not need them.
+With `false`, the atespace stays as it was, also its owner: the account `<name>-registration` of the removed instance. That account no longer exists, but a new account with the same name and namespace gets its role. The Job of the operator names each such atespace in its log, with its bindings. Before you give the namespace to another instance:
 
-The hook succeeds only when it has seen that the atespace is gone or empty. If its account has no role there, it fails, because the server then gives the same answer for a full atespace and for a deleted one. As the operator, run `kubectl ate get atespace <name>`. If it answers NotFound, nothing is left.
+1. Delete the actors, the templates and the tags of the atespace as the operator, with `kubectl ate delete`.
+2. Sync `substrate-atespaces`. Its Job deletes the empty atespace. It fails if an account in the namespace of another instance has a role in an atespace that stays.
 
-If the hook fails or hangs, the sync of the whole stack waits. Delete the hook Job, or remove the finalizer of the Application, to go on. Then delete the actor, the templates and the atespace with `kubectl ate delete`.
+### If the hook of a removal fails
+
+The sync of the whole stack waits for the hook. The hook only deletes, and it accepts what is gone already, so it can run again at any time.
+
+1. Read the log of the hook: `kubectl logs -n <namespace> -l app.kubernetes.io/instance=<name>-registration --tail=-1`.
+2. Correct the cause. For example, stop a client that still creates actors.
+3. Delete the Job whose name ends in `-unregister`. Argo CD makes it again.
+
+If the log says `PermissionDenied`, the account has no role in the atespace. Verify it as the operator with `kubectl ate get atespace <key>`:
+
+- If the answer is `NotFound`, nothing is left in Agent Substrate. The operator deleted the empty atespace before the hook could report. Remove the finalizer as below.
+- If the atespace exists, delete its actors, templates and tags with `kubectl ate delete`. Then remove the finalizer as below.
+
+> **Warning:** without its finalizer, the Application goes at once and the hook does not run again. Argo CD then leaves its objects behind.
+
+1. Remove the finalizers: `kubectl patch application <name>-registration -n argocd --type merge -p '{"metadata":{"finalizers":null}}'`.
+2. Delete what stays in the namespace of the instance: the Jobs, the ConfigMap and the service account. Run `kubectl delete jobs,configmaps,serviceaccounts -n <namespace> -l app.kubernetes.io/instance=<name>-registration`.
+3. If a Job does not go, remove its finalizer: `kubectl patch job <job> -n <namespace> --type merge -p '{"metadata":{"finalizers":null}}'`.
+4. Sync `substrate-atespaces`. Its Job deletes the empty atespace.
+
+The other Applications of the instance keep their finalizers, so Argo CD deletes their objects.
 
 ### Use the key again
 

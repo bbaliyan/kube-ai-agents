@@ -207,6 +207,13 @@
           },
           "idleSuspend": {
             "type": "boolean"
+          },
+          "editors": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^user:system:serviceaccount:[a-z0-9-]+:[a-z0-9.-]+$"
+            }
           }
         }
       }
