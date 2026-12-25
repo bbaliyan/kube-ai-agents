@@ -1,0 +1,45 @@
+{{- /*
+One route for all tasks. The gate finds the task by the host, so a new task needs no change here. The ForwardAuth
+only verifies the login. The gate compares the user with the record.
+*/ -}}
+{{- $name := .Values.name }}
+{{- $a := .Values.access }}
+{{- $labels := dict "app.kubernetes.io/name" $name }}
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ $name }}-auth
+  labels: {{ toYaml $labels | nindent 4 }}
+spec:
+  forwardAuth:
+    address: {{ $a.forwardAuthUrl | quote }}
+    # Traefik removes each of these headers from the request of the client, then copies the one of the answer.
+    authResponseHeaders: [{{ $a.userHeader | quote }}]
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: {{ $name }}
+  labels: {{ toYaml $labels | nindent 4 }}
+spec:
+  entryPoints: {{ toJson $a.entryPoints }}
+  {{- $host := printf "HostRegexp(`^t[0-9a-f]{12}\\.%s$`)" (.Values.baseHost | replace "." "\\.") }}
+  {{- $matches := list (dict "match" $host "signIn" (list)) }}
+  {{- /* A sign-in redirect sets a cookie. If a background request got one, it would break a sign-in that waits. */}}
+  {{- if $a.signInMiddlewares }}
+  {{- $matches = prepend $matches (dict "match" (printf "%s && HeaderRegexp(`Accept`, `text/html`)" $host) "signIn" $a.signInMiddlewares) }}
+  {{- end }}
+  routes:
+    {{- range $matches }}
+    - match: {{ .match | quote }}
+      kind: Rule
+      middlewares:
+        {{- range concat ($a.middlewares | default list) .signIn }}
+        - {{ toJson . }}
+        {{- end }}
+        - {name: {{ $name }}-auth}
+      services:
+        - {name: {{ $name }}, port: 8080}
+    {{- end }}
+  {{- /* Without a tls block, Traefik serves the route over plain HTTP only. */}}
+  tls: {{ ternary (dict "secretName" $a.tlsSecretName) dict (not (empty $a.tlsSecretName)) | toJson }}

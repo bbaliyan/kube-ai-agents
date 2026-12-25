@@ -1,0 +1,122 @@
+{{- $name := .Values.name }}
+{{- $labels := dict "app.kubernetes.io/name" $name }}
+{{- $ca := dict "signerName" "servicedns.podcert.ate.dev/identity" "labelSelector" (dict "matchLabels" (dict "podcert.ate.dev/canarying" "live")) "path" "ca.pem" }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name | quote }}
+  labels: {{ toYaml $labels | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name | quote }}
+  labels: {{ toYaml $labels | nindent 4 }}
+rules:
+  - apiGroups: [bbaliyan.github.io]
+    resources: [agenttasks]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name | quote }}
+  labels: {{ toYaml $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name | quote }}}
+subjects:
+  - {kind: ServiceAccount, name: {{ $name | quote }}, namespace: {{ .Release.Namespace | quote }}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name | quote }}
+  labels: {{ toYaml $labels | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  selector:
+    matchLabels: {{ toYaml $labels | nindent 6 }}
+  template:
+    metadata:
+      labels: {{ toYaml $labels | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $name | quote }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: task-gate
+          image: {{ .Values.image }}
+          args:
+            - task
+            - -router={{ .Values.router }}
+            - -api={{ .Values.api }}
+            - -namespace={{ .Release.Namespace }}
+            - -atespace={{ .Values.atespace }}
+            - -base-host={{ .Values.baseHost }}
+            - -user-header={{ .Values.access.userHeader }}
+            - -server-password={{ .Values.serverPassword }}
+          ports:
+            - {name: web, containerPort: 8080}
+            - {name: publish, containerPort: 8081}
+            - {name: probe, containerPort: 8082}
+          readinessProbe:
+            tcpSocket: {port: web}
+          resources: {{ toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65532
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
+          volumeMounts:
+            - {name: router, mountPath: /var/run/router, readOnly: true}
+            - {name: ate-api, mountPath: /var/run/ate-api, readOnly: true}
+      volumes:
+        # The pod certificate gives the router the SPIFFE ID of the ServiceAccount.
+        - name: router
+          projected:
+            sources:
+              - podCertificate:
+                  signerName: podidentity.podcert.ate.dev/identity
+                  keyType: ECDSAP256
+                  credentialBundlePath: credential-bundle.pem
+              - clusterTrustBundle: {{ toYaml $ca | nindent 18 }}
+        # ate-api-server takes a token whose audience is its own host name.
+        - name: ate-api
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: {{ first (splitList ":" .Values.api) }}
+                  expirationSeconds: 3600
+                  path: token
+              - clusterTrustBundle: {{ toYaml $ca | nindent 18 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name | quote }}
+  labels: {{ toYaml $labels | nindent 4 }}
+spec:
+  selector: {{ toYaml $labels | nindent 4 }}
+  ports:
+    - {name: web, port: 8080, targetPort: web}
+    - {name: publish, port: 8081, targetPort: publish}
+    - {name: probe, port: 8082, targetPort: probe}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name | quote }}
+  labels: {{ toYaml $labels | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{ toYaml $labels | nindent 6 }}
+  policyTypes: [Ingress]
+  {{- /* An empty `from` admits every sender, so a port with no peers gets no rule. */}}
+  {{- $rules := list }}
+  {{- range list (list "web" 8080) (list "publish" 8081) (list "probe" 8082) }}
+  {{- $peers := index $.Values.allowFrom (first .) }}
+  {{- if $peers }}{{ $rules = append $rules (dict "from" $peers "ports" (list (dict "port" (last .) "protocol" "TCP"))) }}{{ end }}
+  {{- end }}
+  ingress: {{ toYaml $rules | nindent 4 }}

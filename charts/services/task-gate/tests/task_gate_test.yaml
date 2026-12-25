@@ -1,0 +1,74 @@
+suite: task-gate
+set:
+  name: a-task-gate
+  atespace: a
+  baseHost: tasks.example.test
+  access.forwardAuthUrl: http://oauth2-proxy.auth.svc:4180/oauth2/auth
+  allowFrom.publish: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: runner-publish}}}]
+  allowFrom.probe: [{podSelector: {matchLabels: {app.kubernetes.io/name: a-idle-suspend}}}]
+release:
+  namespace: ns-a
+tests:
+  - it: makes Traefik replace the user header, so a client cannot name another user
+    template: templates/route.yaml
+    documentSelector: {path: kind, value: Middleware}
+    set:
+      access.userHeader: X-Auth-Request-Email
+    asserts:
+      - equal: {path: spec.forwardAuth.authResponseHeaders, value: [X-Auth-Request-Email]}
+  - it: compares the same header in the gate
+    template: templates/task-gate.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      access.userHeader: X-Auth-Request-Email
+    asserts:
+      - contains: {path: 'spec.template.spec.containers[0].args', content: -user-header=X-Auth-Request-Email}
+  - it: runs the login on the route of a page load and on the route of every other request
+    template: templates/route.yaml
+    documentSelector: {path: kind, value: IngressRoute}
+    set:
+      access.signInMiddlewares: [{name: sign-in, namespace: auth}]
+    asserts:
+      - equal: {path: 'spec.routes[0].match', value: 'HostRegexp(`^t[0-9a-f]{12}\.tasks\.example\.test$`) && HeaderRegexp(`Accept`, `text/html`)'}
+      - equal: {path: 'spec.routes[0].middlewares', value: [{name: sign-in, namespace: auth}, {name: a-task-gate-auth}]}
+      - equal: {path: 'spec.routes[1].match', value: 'HostRegexp(`^t[0-9a-f]{12}\.tasks\.example\.test$`)'}
+      - equal: {path: 'spec.routes[1].middlewares', value: [{name: a-task-gate-auth}]}
+      - equal: {path: spec.tls, value: {}}
+  - it: cannot write a task record
+    template: templates/task-gate.yaml
+    documentSelector: {path: kind, value: Role}
+    asserts:
+      - equal: {path: rules, value: [{apiGroups: [bbaliyan.github.io], resources: [agenttasks], verbs: [get, list, watch]}]}
+  - it: gives each port its own senders
+    template: templates/task-gate.yaml
+    documentSelector: {path: kind, value: NetworkPolicy}
+    asserts:
+      - equal:
+          path: spec.ingress
+          value:
+            - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: traefik}}, podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}}]
+              ports: [{port: 8080, protocol: TCP}]
+            - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: runner-publish}}}]
+              ports: [{port: 8081, protocol: TCP}]
+            - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: a-idle-suspend}}}]
+              ports: [{port: 8082, protocol: TCP}]
+  - it: admits no one on a port with no senders, because an empty list of a NetworkPolicy admits everyone
+    template: templates/task-gate.yaml
+    documentSelector: {path: kind, value: NetworkPolicy}
+    set:
+      allowFrom.web: []
+      allowFrom.publish: []
+      allowFrom.probe: []
+    asserts:
+      - equal: {path: spec.ingress, value: []}
+      - equal: {path: spec.policyTypes, value: [Ingress]}
+  - it: refuses an empty peer, which would admit every pod
+    set:
+      allowFrom.publish: [{}]
+    asserts:
+      - failedTemplate: {}
+  - it: refuses to render without a login
+    set:
+      access.forwardAuthUrl: ""
+    asserts:
+      - failedTemplate: {}

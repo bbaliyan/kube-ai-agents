@@ -1,0 +1,58 @@
+# The session-gate image of this repository. Pin the digest. The all-zero digest never pulls.
+image: ghcr.io/bbaliyan/kube-ai-agents/session-gate@sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+# The name of the Deployment, the Service, the ServiceAccount, the Role and the route.
+name: task-gate
+
+# The address of atenet-router. The host is also the name on its serving certificate.
+router: atenet-router.ate-system.svc:443
+
+# The address of ate-api-server. The host is also the audience of the token of the gate.
+api: api.ate-system.svc:443
+
+# Required. The atespace of the instance. The gate reaches no actor outside it.
+atespace: ""
+
+# Required. Each task has the host <task ID>.<baseHost>. Use a domain that has no other application.
+baseHost: ""
+
+# The password of the OpenCode server in each actor. It is not a secret: only the gate reaches an actor.
+serverPassword: opencode
+
+# The login in front of the web address.
+access:
+  # Required. The /oauth2/auth address of oauth2-proxy, for example http://oauth2-proxy.auth.svc:4180/oauth2/auth.
+  forwardAuthUrl: ""
+  # The header of the answer of forwardAuthUrl that names the user. It must equal webUser in the record of the task.
+  # Traefik replaces or removes this header on each request, so a client cannot send its own.
+  userHeader: X-Auth-Request-User
+  # Middlewares that run before the ForwardAuth, as {name, namespace}. They must not set userHeader.
+  middlewares: []
+  # Middlewares for page loads only (an Accept header with text/html), after `middlewares`. Use one that sends a user
+  # with no session to the sign-in page: the ForwardAuth only answers 401. Other requests keep the 401.
+  signInMiddlewares: []
+  entryPoints: [websecure]
+  # The Secret of the wildcard certificate for *.<baseHost>. Empty uses the default certificate of Traefik.
+  tlsSecretName: ""
+
+# The NetworkPolicy peers that reach each port. An empty list admits no one.
+allowFrom:
+  # Port 8080, the web address. Admit only the ingress that verifies the login: the gate trusts userHeader.
+  web:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: traefik
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: traefik
+  # Port 8081, GET /tasks/<task ID>/bundle: the fetch step of the publisher.
+  publish: []
+  # Port 8082, the busy probe: idle suspend.
+  probe: []
+
+replicas: 2
+
+resources:
+  requests: {cpu: 10m, memory: 64Mi}
+  limits: {memory: 256Mi}
+nodeSelector: {}
