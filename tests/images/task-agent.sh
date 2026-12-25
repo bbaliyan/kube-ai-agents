@@ -97,7 +97,7 @@ ready() {
   done
   fail "the server did not answer"
 }
-in_repo() { docker exec -w /workspace/repo "$run" "$@"; }
+in_repo() { docker exec -i -w /workspace/repo "$run" "$@"; }
 ready
 [ "$(in_repo git rev-parse HEAD refs/heads/task | sort -u)" = "$base" ] || fail "the branch task is not at the base commit"
 [ "$(in_repo git symbolic-ref HEAD)" = refs/heads/task ] || fail "the workspace is not on the branch task"
@@ -200,6 +200,24 @@ for broken in pack-objects commit-tree; do
   in_repo git commit --quiet --allow-empty -m 'after the fault'
   check_bundle "the fault is gone"
 done
+# The branch moves 30 times while the hook makes a bundle, as with hooks that overlap. One commit runs the hook a few times.
+in_repo sh -euc 'cat >/tmp/broken/git; chmod +x /tmp/broken/git
+  sed -i "2i PATH=/tmp/broken:\$PATH" .git/hooks/reference-transaction' <<'GIT'
+#!/bin/sh
+git() { /usr/bin/git -c core.hooksPath=/dev/null "$@"; }
+if [ "$1" = pack-objects ] && [ "$(cat /tmp/moves 2>/dev/null | wc -l)" -lt 30 ]; then
+  echo move >>/tmp/moves
+  blob=$(git hash-object -w /tmp/moves)
+  tree=$({ git ls-tree refs/heads/task | grep -v moves; printf '100644 blob %s\tmoves\n' "$blob"; } | git mktree)
+  git update-ref refs/heads/task "$(git commit-tree "$tree" -p refs/heads/task -m move)"
+fi
+exec /usr/bin/git "$@"
+GIT
+work_in_repo 'change moving'
+in_repo sed -i 2d .git/hooks/reference-transaction
+check_bundle "a branch that moves while the hook runs"
+[ "$(in_repo cat /tmp/moves | wc -l)" -eq 30 ] || fail "the branch did not move while the hook ran"
+in_repo git reset --quiet --hard
 # The hook cannot remove the old bundle here, so the start does.
 work_in_repo 'chmod a-w .task; change "not in the bundle"'
 

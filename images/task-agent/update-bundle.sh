@@ -25,7 +25,7 @@ export GIT_COMMITTER_NAME=task GIT_COMMITTER_EMAIL=task GIT_COMMITTER_DATE="@0 +
 base="$(git config task.base)" || base=""
 
 # Again after each new bundle, because the branch can move while this makes one.
-for _ in 1 2 3 4 5; do
+while :; do
   tree="$(git rev-parse --quiet --verify "refs/heads/task^{tree}")" || tree=""
   tip="$(git commit-tree "$tree" -p "$base" -m task 2>/dev/null)" || tip=""
   if [ -n "$tip" ] && [ "$(git bundle list-heads "$bundle" 2>/dev/null)" = "$tip refs/heads/task" ]; then exit 0; fi
@@ -43,5 +43,3 @@ for _ in 1 2 3 4 5; do
   # A rename, so that a reader never sees half a file.
   mv "$new" "$bundle"
 done
-# The branch did not stand still. The hook of the last change makes the bundle.
-rm -f "$bundle"
