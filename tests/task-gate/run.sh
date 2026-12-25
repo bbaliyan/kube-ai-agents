@@ -10,7 +10,10 @@ run="task-gate-$$"
 created=()
 cleanup() {
   local status=$?
-  if [ "$status" != 0 ]; then docker logs "$run-gate" 2>&1 | tail -n 40 >&2 || true; fi
+  if [ "$status" != 0 ]; then
+    docker logs "$run-gate" 2>&1 | grep -v code=404 | tail -n 40 >&2 || true
+    docker exec "$run-opencode" sh -c 'grep -h level=ERROR /home/opencode/.local/share/opencode/log/*' 2>&1 | tail -n 10 | cut -c1-600 >&2 || true
+  fi
   if [ "${KEEP:-0}" = 1 ]; then echo "kept: ${created[*]}, the network $run and the volume $run"; return; fi
   [ "${#created[@]}" = 0 ] || docker rm -f "${created[@]}" >/dev/null 2>&1 || true
   docker volume rm "$run" "$run-out" >/dev/null 2>&1 || true

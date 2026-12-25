@@ -50,8 +50,12 @@ async function openTask(id, context = ann) {
   page.hosts = new Set()
   page.errors = []
   page.on('request', (q) => page.hosts.add(new URL(q.url()).host))
+  page.on('response', async (r) => { if (r.status() >= 500) console.log(`${r.status()} ${r.request().method()} ${r.url()} ${await r.text().catch(() => '')}`.slice(0, 500)) })
   page.on('pageerror', (e) => page.errors.push(String(e)))
+  // Until the UI has its location, it opens a session in the directory "." and OpenCode answers 500.
+  const located = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/location' && r.ok(), { timeout: 60000 }).then((r) => r.finished())
   await page.goto(at(id))
+  await located
   // The UI refuses a prompt until it has read the models.
   await page.getByRole('button', { name: 'Choose model: mock' }).waitFor({ state: 'attached', timeout: 60000 })
   return page
@@ -206,7 +210,11 @@ const tests = {
   },
 }
 
-const results = await Promise.allSettled(Object.values(tests).map((test) => test()))
+// The first one is the longest and draws the most, so it runs alone: a CI runner has 4 cores and Chromium draws on them.
+const [first, ...others] = Object.values(tests)
+const results = await Promise.allSettled([first()])
+await Promise.all(ann.pages().map((page) => page.close()))
+results.push(...(await Promise.allSettled(others.map((test) => test()))))
 Object.keys(tests).forEach((name, i) => console.log(results[i].status === 'fulfilled' ? `ok: ${name}` : `FAIL: ${name}\n${results[i].reason.stack}`))
 const leaked = lab.routed.filter(({ headers: h }) => h.cookie || h['x-auth-request-user'] || h.authorization !== authorization)
 console.log(leaked.length ? `FAIL: ${leaked.length} requests carried a cookie or a login header to an actor` : `ok: none of ${lab.routed.length} requests carried a cookie or a login header to an actor`)
