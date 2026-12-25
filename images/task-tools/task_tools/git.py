@@ -23,7 +23,7 @@ class Repo:
             "GIT_ATTR_NOSYSTEM": "1",
             "GIT_NO_REPLACE_OBJECTS": "1",
             "GIT_TERMINAL_PROMPT": "0",
-            "GIT_ALLOW_PROTOCOL": "https",
+            "GIT_ALLOW_PROTOCOL": "",  # Remote allows its own.
         }
         # An empty template: no hooks.
         self.run("init", "--quiet", "--bare", "--template=", self.path, failure="git init failed")
@@ -118,7 +118,7 @@ class Remote:
         """The credential goes through the environment, so it is not on the command line."""
         basic = base64.b64encode(f"task-tools:{self.token}".encode()).decode()
         settings = {"http.extraHeader": f"Authorization: Basic {basic}", "http.followRedirects": "false"}
-        env = {"GIT_CONFIG_COUNT": str(len(settings))}
+        env = {"GIT_ALLOW_PROTOCOL": self.url.partition(":")[0], "GIT_CONFIG_COUNT": str(len(settings))}
         for number, (key, value) in enumerate(settings.items()):
             env |= {f"GIT_CONFIG_KEY_{number}": key, f"GIT_CONFIG_VALUE_{number}": value}
         return env | ({"GIT_SSL_CAINFO": self.ca_file} if self.ca_file else {})

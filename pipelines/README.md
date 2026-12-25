@@ -59,6 +59,14 @@ Use one runner for each step, with its own tag. Make each one protected, locked 
 - Limit the CPU, the memory and the ephemeral storage of every pod.
 - If GitLab has a private CA, mount it and set `ca-file`.
 
+### The address of GitLab
+
+`gitlab-url` is the address that the jobs use. `gitlab-issuer` is the external address of GitLab, which GitLab writes into the ID tokens as the issuer. Set it when the two are not the same. The keys for the ID tokens come from `gitlab-url`.
+
+**Use https.** `http://` is possible only for a Service of the cluster (a name that ends with `.svc` or `.svc.cluster.local`), when the jobs cannot reach the external address. Then you must set `gitlab-issuer`.
+
+> **Warning:** with http, the GitLab token of a step crosses the network of the cluster in clear text, as the token of the runner does in such a setup. The keys for the ID tokens also arrive with no protection. A person who can change this traffic can act as another person.
+
 ### The way to Agent Substrate
 
 `task-start` and `task-clean-up` call the Service `api` in `ate-system`, the only namespace that Agent Substrate installs in. The token must have the audience `api.ate-system.svc`. A NetworkPolicy of Agent Substrate admits only pods in a namespace with the label `ate.dev/api-access=true`.

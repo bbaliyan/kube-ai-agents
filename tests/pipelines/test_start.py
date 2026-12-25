@@ -72,8 +72,18 @@ class Start(WorldCase):
                 self.refused("start", "ID token of the job", token)
         self.assert_nothing_left()
 
-    def test_an_issuer_without_tls_is_refused(self):
-        self.refused("start", "https", TASK_GITLAB_URL="http://localhost:1")
+    def test_the_address_and_the_issuer_of_gitlab(self):
+        for address in (
+            "http://localhost:1", "http://gitlab.example.test", "http://x.svc.example.test", "http://gitlab.example.test/x.svc",
+            "http://a.svc@gitlab.example.test", "http://asvc", "ftp://gitlab.demo.svc", "file:///x.svc",
+        ):
+            with self.subTest(address=address):
+                self.refused("start", "TASK_GITLAB_URL is not valid", TASK_GITLAB_URL=address, TASK_GITLAB_ISSUER=self.gitlab.url)
+        service = {"TASK_GITLAB_URL": "http://gitlab.demo.svc:1"}
+        self.refused("start", "TASK_GITLAB_ISSUER is not set", **service)
+        self.refused("start", "TASK_GITLAB_ISSUER is not valid", TASK_GITLAB_ISSUER="http://gitlab.demo.svc", **service)
+        self.refused("start", "InvalidIssuerError", TASK_GITLAB_ISSUER="https://gitlab.example.test")
+        self.assert_nothing_left()
 
     def test_people_who_cannot_start(self):
         for member in (None, {"state": "active", "access_level": 20}, {"state": "blocked", "access_level": 40}):

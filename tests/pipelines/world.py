@@ -22,14 +22,18 @@ class WorldCase(TestCase):
     def setUp(self):
         super().setUp()
         self.project = Project(self.file("project"), BASE_FILES | OPT_IN)
-        self.gitlab = GitLabMock(self.project, self.server_file)
-        self.addCleanup(self.gitlab.server.stop)
+        self.gitlab = self.new_gitlab(self.server_file)
         self.gate = GateMock()
         self.addCleanup(self.gate.server.stop)
         self.cluster = ClusterStub(self.work)
         os.makedirs(self.file("job"))
         with open(self.file("token"), "w") as file:
             file.write(TOKEN + "\n")
+
+    def new_gitlab(self, server_file):
+        gitlab = GitLabMock(self.project, server_file)
+        self.addCleanup(gitlab.server.stop)
+        return gitlab
 
     def token(self, **changes):
         return id_token(self.gitlab.url, **changes)

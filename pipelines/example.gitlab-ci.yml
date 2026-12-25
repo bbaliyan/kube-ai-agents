@@ -29,6 +29,7 @@ include:
       base-host: tasks.example.test
       gate-url: http://task-gate.ai-agents-demo.svc:8081
       gitlab-url: https://gitlab.example.test
+      gitlab-issuer: https://gitlab.example.test
       project: team/repo
       control-project-id: "20"
       audit-issue: "1"
