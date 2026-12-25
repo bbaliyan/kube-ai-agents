@@ -1,6 +1,7 @@
 // Command session-gate is a reverse proxy in front of atenet-router. While an actor is
 // suspended, it answers the background requests of an open browser tab itself, so the
 // tab does not wake the actor. Every other request goes to the router, which wakes it.
+// "session-gate task" is the gate of the agent type task, see task.go.
 package main
 
 import (
@@ -24,6 +25,10 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "task" {
+		taskMain(os.Args[2:])
+		return
+	}
 	listen := flag.String("listen", ":8080", "address to serve on")
 	router := flag.String("router", "atenet-router.ate-system.svc:443", "address of atenet-router")
 	routerCert := flag.String("router-cert", "/var/run/router/credential-bundle.pem", "pod certificate and key for the router")
@@ -49,11 +54,11 @@ func main() {
 	}
 }
 
-// routerProxy forwards to the router over mTLS. The files are read on each handshake,
+// routerTransport connects to the router over mTLS. The files are read on each handshake,
 // so a rotated pod certificate is used without a restart.
-func routerProxy(addr, certFile, caFile string) http.Handler {
+func routerTransport(addr, certFile, caFile string) *http.Transport {
 	host, _, _ := net.SplitHostPort(addr)
-	transport := &http.Transport{
+	return &http.Transport{
 		DialTLSContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 			cfg, err := tlsConfig(host, caFile)
 			if err != nil {
@@ -72,9 +77,12 @@ func routerProxy(addr, certFile, caFile string) http.Handler {
 		},
 		IdleConnTimeout: 90 * time.Second,
 	}
+}
+
+func routerProxy(addr, certFile, caFile string) http.Handler {
 	target := &url.URL{Scheme: "https", Host: addr}
 	return &httputil.ReverseProxy{
-		Transport: transport,
+		Transport: routerTransport(addr, certFile, caFile),
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(target)
 			// Rewrite drops X-Forwarded-*; keep what the ingress recorded about the client.
