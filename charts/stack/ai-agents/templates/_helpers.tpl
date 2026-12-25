@@ -23,7 +23,7 @@ monitoring:
 {{- define "ai-agent.imageDefaults" -}}
 prAgent: pragent/pr-agent:0.51.0-gitlab_webhook@sha256:b86902d057a6729cb45fe6f1a04370e3d000439d801aac7a7c9bcae5acd9ee1e
 opencodeAgent: ghcr.io/bbaliyan/kube-ai-agents/opencode-agent:main-c12f74e@sha256:a9766222eb7d06640732ff9dcb2060be64823ad8b23070e0d926591b3def856f
-sessionGate: ghcr.io/bbaliyan/kube-ai-agents/session-gate:main-a3f0ede@sha256:7ee6188b78888cc9e0d88e0f4371edc5d1720b256edc1822e06ca955935c23a2
+sessionGate: ghcr.io/bbaliyan/kube-ai-agents/session-gate:main-e9b3be8@sha256:a9767386a75b0600bb2e989f91150c32a83a9fdfdadb3894a5446c6e6587764b
 taskAgent: ghcr.io/bbaliyan/kube-ai-agents/task-agent:main-c7826e9@sha256:7214c61a78f9f50c17289abc7e41ba76aad60587d2954576fea1377bce916d8f
 registration: sha256:1dd73ddaaacc8fd8f6e88cd6efb64b31dae8e907759522a2885396f884abeee9
 {{- end -}}
