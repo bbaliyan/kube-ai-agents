@@ -64,7 +64,7 @@ Each pin has a default in the chart. Set one to use your own image.
 | `modelGateway.trustedCaPem` | none | A CA of a model server. |
 | `idleSuspend.enabled` | `false` | Suspend idle actors. |
 | `idleSuspend.idleMinutes`, `idleSuspend.schedule` | `10`, `"*/1 * * * *"` | How long to wait and how often to check. |
-| `registration.unregister` | `false` | Delete every actor of the instance when you remove it, also those created at run time. |
+| `registration.unregister` | `false` | Delete every actor of the instance when you remove it, also those created at run time. With `false`, the actors, their saved sessions and the atespace stay. |
 
 ## pr-agent only
 

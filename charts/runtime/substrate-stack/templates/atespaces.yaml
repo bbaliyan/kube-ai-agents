@@ -1,5 +1,9 @@
-# The operator of the control plane, the only bootstrap owner. Its Job makes the atespace of each agent and gives the
-# registration account of that agent the owner role in it, and in no other atespace.
+{{- if not .Values.substrate.registrationImageDigest }}
+{{- /* An older parent chart does not pass it. The old bootstrap owners would go, and the operator could not start. */}}
+{{- fail "substrate.registrationImageDigest is empty. The Application that renders the chart ai-agents is older than sources.agents.revision: set its targetRevision and sources.agents.revision to the same version, in one commit" }}
+{{- end -}}
+# The operator of the control plane, the only bootstrap owner. Its Job makes the atespace of each agent and makes the
+# registration account of that agent the only owner of it.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -25,6 +29,7 @@ spec:
         {{- $bindings = append $bindings (dict "atespace" .atespace "role" "owner" "members" (list (printf "user:system:serviceaccount:%s:%s-registration" .namespace .name))) -}}
         {{- end }}
         {{- toYaml (dict
+          "operator" true
           "actors" list
           "accessBindings" $bindings
           "substrate" (dict "namespace" .Values.runtime.namespace)

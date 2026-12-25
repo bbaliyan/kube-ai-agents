@@ -1,0 +1,3 @@
+# The parent chart always passes the digest. The chart does not render without it.
+substrate:
+  registrationImageDigest: sha256:1dd73ddaaacc8fd8f6e88cd6efb64b31dae8e907759522a2885396f884abeee9

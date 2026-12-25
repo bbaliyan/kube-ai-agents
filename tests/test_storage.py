@@ -91,7 +91,7 @@ class Storage(unittest.TestCase):
                 self.assertNotEqual(stack.returncode, 0, "the chart accepted the values")
                 self.assertIn("/runtime/storage", stack.stderr)
 
-        stack = contract.template(RUNTIME, "substrate", [{"runtime": {"storage": AWS}}])
+        stack = contract.template(RUNTIME, "substrate", [{"runtime": {"storage": AWS}, "substrate": {"registrationImageDigest": "sha256:0"}}])
         self.assertEqual(stack.returncode, 0, stack.stderr)
         self.assertEqual(values_of(stack.stdout, "substrate-install")["storage"], AWS)
 

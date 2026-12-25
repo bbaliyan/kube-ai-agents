@@ -3,9 +3,9 @@
 {{- printf "%s-deployer" .Values.agent.name -}}
 {{- end -}}
 
-{{- /* The Roles that the charts of the registration and of the idle suspend make in the namespace of the control plane, as JSON. They are the only Roles that the account may write there. */ -}}
+{{- /* The Roles that the charts of the registration and of the idle suspend made in the namespace of the control plane in earlier versions, as JSON. The account may only delete them. */ -}}
 {{- define "agent.controlPlaneRoles" -}}
-{{- /* The names that the charts substrate-registration and substrate-idle-suspend give their Role and RoleBinding. */ -}}
+{{- /* The names that the charts substrate-registration and substrate-idle-suspend gave their Role and RoleBinding. */ -}}
 {{- $controlPlaneRoles := list -}}
 {{- range list (list "registration" "substrate-registration") (list "idle-suspend" "substrate-idle-suspend") -}}
 {{- $release := printf "%s-%s" $.Values.agent.name (index . 0) -}}

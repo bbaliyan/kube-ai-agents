@@ -46,7 +46,8 @@ VALUE="" NOW="" BODY=""
 
 log() { printf '%s\n' "$*"; }
 err() { printf 'ERROR: %s\n' "$*" >&2; }
-ate() { kubectl-ate --preview --token-file "$TOKEN_FILE" "$@"; }
+# Without --endpoint, kubectl ate forwards a port to a pod, which this account may not do.
+ate() { kubectl-ate --preview --endpoint "dns:///api.$NS.svc:443" --token-file "$TOKEN_FILE" "$@"; }
 
 # Reads the settings without running the file as shell code.
 load_config() {

@@ -132,7 +132,7 @@ for override in substrate.install.helmValues.config.ingressAllowedSPIFFEIDs=spif
   [ $? -ne 0 ] && grep -qiE 'additional propert' <<<"$out"
   is "the stack chart refuses the override $override" "$?" "$out"
 done
-out="$(helm template stack "$repo/charts/runtime/substrate-stack")"
+out="$(helm template stack "$repo/charts/runtime/substrate-stack" --set substrate.registrationImageDigest=sha256:0)"
 [ "$(install_value <(printf '%s\n' "$out") config.ateapi.authz.bootstrapOwners)" = 'system:serviceaccount:ate-system:substrate-operator' ] && [ "$(install_value <(printf '%s\n' "$out") config.atenet.egress.credentialProvider)" = '{"enabled":false}' ] && [ -z "$(install_value <(printf '%s\n' "$out") config.ingressAllowedSPIFFEIDs)" ]
 is "with no agent the install keeps the operator as owner, and has no credential provider and no allow-list" "$?"
 
@@ -183,11 +183,20 @@ spec = next(d["spec"] for d in yaml.safe_load_all(open(sys.argv[1])) if d["metad
 values = spec["source"]["helm"]["valuesObject"]
 want = {"coder": "coder:coder", "reviewer": "reviewer:reviewer", "reviewer-docs": "reviewer-docs-agent:reviewer-docs"}
 assert values["accessBindings"] == [{"atespace": k, "role": "owner", "members": [f"user:system:serviceaccount:{v}-registration"]} for k, v in want.items()], values["accessBindings"]
-assert values["actors"] == [] and values["serviceAccount"] == {"name": "substrate-operator"}, values
+assert values["operator"] is True and values["actors"] == [] and values["serviceAccount"] == {"name": "substrate-operator"}, values
 assert spec["destination"]["namespace"] == "ate-system" and spec["project"] == "ai-agents-stack", spec
 PY
 )"
-is "the operator makes the registration account of each agent the owner of the atespace of that agent only" "$?" "$out"
+is "the operator makes the registration account of each agent the only owner of the atespace of that agent only" "$?" "$out"
+python3 - "$work/external/parent.yaml" >"$work/old-parent.yaml" <<'PY'
+import sys, yaml
+values = next(d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] == "Application" and d["metadata"]["name"] == "substrate")["spec"]["source"]["helm"]["valuesObject"]
+del values["substrate"]["registrationImageDigest"]
+yaml.safe_dump(values, sys.stdout)
+PY
+out="$(helm template substrate "$repo/charts/runtime/substrate-stack" -f "$work/old-parent.yaml" 2>&1)"
+[ $? -ne 0 ] && grep -q 'set its targetRevision and sources.agents.revision to the same version' <<<"$out"
+is "the control plane does not render under an older parent chart, and the error names the revisions" "$?" "$out"
 [ "$(install_value "$work/external/stack.yaml" config.ingressAllowedSPIFFEIDs)" = 'spiffe://cluster.local/ns/coder/sa/coder-session-gate,spiffe://cluster.local/ns/reviewer/sa/reviewer-webhook' ]
 is "only the agent with a webhook and the session gate of the opencode agent are on the router allow-list" "$?"
 grep -q 'atespace: "reviewer-docs"$' "$work/external/policy.yaml" && grep -q '  - "reviewer-docs-agent"$' "$work/external/policy.yaml"
@@ -299,7 +308,7 @@ PY
 is "each agent project names its deployment account for every destination, and the stack project can make that account's rights" "$?"
 
 # Everything that the local child charts of an agent make must be covered by the rights of the account, and the account
-# must hold every rule that a Role of an agent grants in the control plane namespace.
+# must make nothing in the control plane namespace.
 python3 - "$incluster" "$work/routed.yaml" <<'PY'
 import sys, yaml
 values = yaml.safe_load(open(sys.argv[1]))
@@ -365,25 +374,21 @@ for app in (d for d in tree if d["kind"] == "Application"):
                 problems.append(f"{release}: the policy refuses the NetworkPolicy {obj}")
         resource = plural(doc["kind"])
         rules = roles.get(namespace, [])
-        for verb in ("create", "patch", "delete") + (("get",) if namespace == plane else ()):
+        if namespace == plane:
+            problems.append(f"{release}: an agent makes the {doc['kind']} {obj} in {plane}")
+        if doc["kind"] in ("Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding"):
+            problems.append(f"{release}: an agent grants a right with the {doc['kind']} {obj}")
+        for verb in ("create", "patch", "delete"):
             if not allows(rules, group, resource, verb, None if verb == "create" else obj):
                 problems.append(f"{release}: the account cannot {verb} {doc['kind']} {namespace}/{obj}")
-        if doc["kind"] == "Role" and namespace == plane:
-            for rule in doc["rules"]:
-                for g in rule["apiGroups"]:
-                    for r in rule["resources"]:
-                        for v in rule["verbs"]:
-                            for n in rule.get("resourceNames", [None]):
-                                if not allows(rules, g, r, v, n):
-                                    problems.append(f"{release}: Role {obj} grants {v} {r}, which the account does not hold")
 held = roles[plane]
-# Argo CD applies a Role with kubectl auth reconcile, which reads the namespace first. Without this, only a first install fails.
-if not allows(held, "", "namespaces", "get", plane):
-    problems.append(f"the account cannot get the namespace {plane}, so Argo CD cannot make a Role there")
+old = [f"{name}-registration-substrate-registration"[:40].rstrip("-"), f"{name}-idle-suspend-substrate-idle-suspend"[:40].rstrip("-")]
+if held != [{"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["roles", "rolebindings"], "resourceNames": old, "verbs": ["get", "delete"]}]:
+    problems.append(f"the account has other rights in {plane} than the removal of the old Roles: {held}")
 policies = {d["metadata"]["name"]: d["spec"] for d in tree if d["kind"] == "ValidatingAdmissionPolicy"}
 bound = {d["spec"]["policyName"] for d in tree if d["kind"] == "ValidatingAdmissionPolicyBinding" and d["spec"]["validationActions"] == ["Deny"]}
 user = f"request.userInfo.username == 'system:serviceaccount:argocd:{name}-deployer'"
-for policy, resource in ((f"{name}-deployer-roles", "roles"), (f"{name}-deployer-bindings", "rolebindings"), (f"{name}-deployer-routes", "ingressroutes"), (f"{name}-deployer-middlewares", "middlewares"), (f"{name}-deployer-services", "services"), (f"{name}-deployer-monitors", "servicemonitors"), (f"{name}-deployer-networkpolicies", "networkpolicies")):
+for policy, resource in ((f"{name}-deployer-routes", "ingressroutes"), (f"{name}-deployer-middlewares", "middlewares"), (f"{name}-deployer-services", "services"), (f"{name}-deployer-monitors", "servicemonitors"), (f"{name}-deployer-networkpolicies", "networkpolicies")):
     spec = policies.get(policy)
     if not spec or policy not in bound or spec["failurePolicy"] != "Fail" or spec["matchConditions"][0]["expression"] != user             or spec["matchConstraints"]["resourceRules"][0]["resources"] != [resource]:
         problems.append(f"the policy {policy} is missing, not bound with Deny, or does not match the account and {resource}")
@@ -414,11 +419,6 @@ for made in network_policies:
 own = next(d for d in parent if d["kind"] == "AppProject" and d["metadata"]["name"] == "ai-agent-" + name)
 if "argocd" in {d["namespace"] for d in own["spec"]["destinations"]}:
     problems.append("the agent project reaches argocd, where its deployment account lives")
-for rule in held:
-    if {"pods", "secrets", "serviceaccounts", "deployments", "jobs", "*"} & set(rule["resources"]) and set(rule["verbs"]) - {"list"}:
-        problems.append(f"the account has too much in {plane}: {rule}")
-    if {"bind", "escalate", "impersonate", "*"} & set(rule["verbs"]):
-        problems.append(f"the account can widen its rights: {rule}")
 if any("secrets" in r["resources"] or "*" in r["resources"] or "roles" in r["resources"] for r in roles[agent_ns]):
     problems.append("the account can reach Secrets or Roles in the namespace of the agent")
 if not checked:
@@ -426,7 +426,7 @@ if not checked:
 print("\n".join(sorted(set(problems))))
 sys.exit(1 if problems else 0)
 PY
-is "the deployment account of the $deployed agent covers what its child charts make, and holds no more in the control plane namespace than their Roles need" "$?"
+is "the deployment account of the $deployed agent covers what its child charts make, and in the control plane namespace it can only delete the two Roles of earlier versions" "$?"
 done
 
 out="$(helm template d "$repo/charts/instance/agent" -f "$repo/tests/values/agent/minimal.yaml" --set agent.webhook=null --show-only templates/access/deployer-rbac.yaml --show-only templates/access/deployer-policies.yaml)"
