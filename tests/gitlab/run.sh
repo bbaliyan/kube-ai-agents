@@ -55,9 +55,10 @@ want() { # what it means, path of the API, jq condition
   body="$(curl --silent --show-error --max-time 60 --header "PRIVATE-TOKEN: $token" "$url/api/v4/$2")"
   jq -e "$3" <<<"$body" >/dev/null || { echo "Wrong: $1. GitLab says: $body" >&2; return 1; }
 }
-work_is_there() { # group
-  want "the commit is gone" "projects/$1%2Fdemo/repository/commits?ref_name=main" 'any(.title == "Initial commit")' &&
-    want "the issue is gone" "projects/$1%2Fdemo/issues?state=opened" 'any(.title == "Work")' &&
+gitlab() { curl --silent --show-error --fail --max-time 60 --header "PRIVATE-TOKEN: $token" "$url/api/v4/$1"; } # path of the API
+work_is_there() { # group, SHA of the commit, ID of the issue
+  want "the commit is gone" "projects/$1%2Fdemo/repository/commits?ref_name=main" "any(.id == \"$2\")" &&
+    want "the issue is gone" "projects/$1%2Fdemo/issues?state=opened" "any(.id == $3)" &&
     want "the audit issue is not closed" "projects/$1%2Fdemo/issues?state=closed" 'any(.title == "Audit record of the task agents")' &&
     want "a text is gone" "projects/$1%2Fdemo" '.description == "The work of the team" and .merge_commit_template == "merge %{title}"
       and .squash_commit_template == "squash %{title}" and .suggestion_commit_message == "suggestion"'
@@ -65,13 +66,15 @@ work_is_there() { # group
 # The parts use different groups, so they run at the same time.
 consumer() { # group, archived or kept
   export TF_VAR_group="$1"
-  local state="$work/$1.tfstate"
+  local state="$work/$1.tfstate" commit issue
+  commit="$(gitlab "projects/$1%2Fdemo/repository/commits/main" | jq -er .id)" || return 1
+  issue="$(gitlab "projects/$1%2Fdemo/issues" | jq -er '.[] | select(.title == "Work").id')" || return 1
   tofu -chdir="$here" apply -no-color -auto-approve -state="$state" || return 1
   # The exit code is 2 when the plan has a change.
   tofu -chdir="$here" plan -no-color -detailed-exitcode -state="$state" || { echo "The second plan is not empty" >&2; return 1; }
   if [ "$2" = kept ]; then tofu -chdir="$here" state rm -state="$state" 'module.tasks.gitlab_project.this["repository"]' || return 1; fi
   tofu -chdir="$here" destroy -no-color -auto-approve -suppress-forget-errors -state="$state" || return 1
-  work_is_there "$1" || return 1
+  work_is_there "$1" "$commit" "$issue" || return 1
   if [ "$2" = kept ]; then
     want "the repo is archived" "projects/$1%2Fdemo" '.archived == false and .marked_for_deletion_on == null'
   else

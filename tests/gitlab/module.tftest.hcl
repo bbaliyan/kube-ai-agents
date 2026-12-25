@@ -28,7 +28,7 @@ run "apply" {
   variables {
     maintainers   = { team-maintainer = run.users.ids["team-maintainer"] }
     developers    = { team-developer = run.users.ids["team-developer"], team-leaver = run.users.ids["team-leaver"] }
-    group_members = { root = run.users.ids["root"] }
+    group_members = { root = { id = run.users.ids["root"], role = "owner" } }
   }
   assert {
     condition     = length(output.other_members) + length(output.other_rules) == 0
@@ -218,6 +218,9 @@ run "drift" {
   variables {
     calls = {
       member = { method = "POST", path = "projects/team%2Fdemo/members", body = jsonencode({ user_id = run.users.ids["team-stranger"], access_level = 40 }) }
+      # This person is accepted as a Reporter of the group, and then made a Maintainer of the repo.
+      accepted = { method = "POST", path = "groups/team/members", body = jsonencode({ user_id = run.users.ids["team-accepted"], access_level = 20 }) }
+      raised   = { method = "POST", path = "projects/team%2Fdemo/members", body = jsonencode({ user_id = run.users.ids["team-accepted"], access_level = 40 }) }
       # Their roles come from the group. The first one is in no list, and the second one is only a developer.
       manager   = { method = "POST", path = "groups/team/members", body = jsonencode({ user_id = run.users.ids["team-manager"], access_level = 40 }) }
       developer = { method = "POST", path = "groups/team/members", body = jsonencode({ user_id = run.users.ids["team-developer"], access_level = 40 }) }
@@ -228,7 +231,7 @@ run "drift" {
     }
   }
   assert {
-    condition     = output.status == { member = 201, manager = 201, developer = 201, unprotect = 204, runner = 204, rule = 201, setting = 200 }
+    condition     = output.status == { accepted = 201, raised = 201, member = 201, manager = 201, developer = 201, unprotect = 204, runner = 204, rule = 201, setting = 200 }
     error_message = "The drift was not made: ${jsonencode(output.status)}"
   }
 }
@@ -260,7 +263,7 @@ run "repair" {
   providers = { gitlab = gitlab, gitlab.bot = gitlab.bot }
   variables {
     maintainers   = { team-maintainer = run.users.ids["team-maintainer"] }
-    group_members = { root = run.users.ids["root"] }
+    group_members = { root = { id = run.users.ids["root"], role = "owner" }, team-accepted = { id = run.users.ids["team-accepted"], role = "reporter" } }
     # Only the ID counts: an old name and a second spelling are the same person.
     developers       = { old-name = run.users.ids["team-developer"], Team-Developer = run.users.ids["team-developer"] }
     repository_files = {}
@@ -271,7 +274,7 @@ run "repair" {
   }
   expect_failures = [check.no_other_member, check.main_has_no_other_rule]
   assert {
-    condition = alltrue([for member in ["demo: team-stranger (maintainer)", "demo: team-manager (maintainer)", "demo: team-developer (maintainer)"] :
+    condition = alltrue([for member in ["demo: team-stranger (maintainer)", "demo: team-manager (maintainer)", "demo: team-accepted (maintainer)", "demo: team-developer (maintainer)"] :
     contains(output.other_members, member)]) && !strcontains(join(" ", output.other_members), "root")
     error_message = "The output does not name the right people: ${jsonencode(output.other_members)}"
   }
@@ -281,10 +284,29 @@ run "repair" {
   }
 }
 
+# What the provider can only report, a person removes. The next run needs it: it proves the rights of a Developer.
+run "the_manual_steps" {
+  module { source = "./call" }
+  variables {
+    calls = {
+      manager    = { method = "DELETE", path = "groups/team/members/${run.users.ids["team-manager"]}" }
+      developer  = { method = "DELETE", path = "groups/team/members/${run.users.ids["team-developer"]}" }
+      member     = { method = "DELETE", path = "projects/team%2Fdemo/members/${run.users.ids["team-stranger"]}" }
+      other_rule = { method = "DELETE", path = "projects/team%2Ftask-control/protected_branches/m%2A" }
+      raised     = { method = "DELETE", path = "projects/team%2Fdemo/members/${run.users.ids["team-accepted"]}" }
+    }
+  }
+  assert {
+    condition     = alltrue([for status in values(output.status) : status == 204])
+    error_message = "The manual steps failed: ${jsonencode(output.status)}"
+  }
+}
+
 run "after_the_repair" {
   module { source = "./call" }
   variables {
     calls = {
+      role       = { path = "projects/team%2Ftask-control/members/all/${run.users.ids["team-developer"]}" }
       rule       = { path = "projects/team%2Fdemo/protected_branches/main" }
       runners    = { path = "projects/team%2Ftask-control/runners?type=project_type" }
       repository = { path = "projects/team%2Fdemo" }
@@ -307,12 +329,11 @@ run "after_the_repair" {
           Q
         })
       }
-      # What the provider can only report, a person removes.
-      manager    = { method = "DELETE", path = "groups/team/members/${run.users.ids["team-manager"]}" }
-      developer  = { method = "DELETE", path = "groups/team/members/${run.users.ids["team-developer"]}" }
-      member     = { method = "DELETE", path = "projects/team%2Fdemo/members/${run.users.ids["team-stranger"]}" }
-      other_rule = { method = "DELETE", path = "projects/team%2Ftask-control/protected_branches/m%2A" }
     }
+  }
+  assert {
+    condition     = output.body.role.access_level == 30
+    error_message = "The person who starts the pipeline is not only a Developer."
   }
   assert {
     condition     = try(output.body.developer_run.data.pipelineCreate.pipeline.id, null) != null
@@ -338,10 +359,6 @@ run "after_the_repair" {
     condition     = output.status.leaver == 404
     error_message = "A person who left the list still sees the repo."
   }
-  assert {
-    condition     = output.status.member == 204 && output.status.manager == 204 && output.status.developer == 204 && output.status.other_rule == 204
-    error_message = "The manual steps failed."
-  }
 }
 
 run "rotation" {
@@ -350,7 +367,7 @@ run "rotation" {
   variables {
     maintainers    = { team-maintainer = run.users.ids["team-maintainer"] }
     developers     = { team-developer = run.users.ids["team-developer"] }
-    group_members  = { root = run.users.ids["root"] }
+    group_members  = { root = { id = run.users.ids["root"], role = "owner" }, team-accepted = { id = run.users.ids["team-accepted"], role = "reporter" } }
     token_rotation = { rotate_before_days = 363 }
   }
   assert {

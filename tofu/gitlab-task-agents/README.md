@@ -43,7 +43,7 @@ module "tasks" {
   # User name to user ID. Only the ID counts, because a user name can move to another person.
   maintainers   = { alex = 12 }
   developers    = { robin = 15, sam = 16 }
-  group_members = { kim = 3 } # The Owner of the group, whose role reaches every project.
+  group_members = { kim = { id = 3, role = "owner" } } # A role in the group reaches every project.
 
   repository_files    = { ".gitlab/task-agents.yml" = "# The agents can work on this repo.\n" }
   repository_pipeline = file("repository.gitlab-ci.yml")

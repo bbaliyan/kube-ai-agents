@@ -52,9 +52,13 @@ variable "developers" {
 }
 
 variable "group_members" {
-  description = "The people whose role comes from the group, and whom you accept in the three projects with that role: user name to user ID. An example is the Owner of the group. The output other_members names everybody else."
-  type        = map(number)
+  description = "The people whose role comes from the group, and whom you accept in the three projects with exactly that role: user name to user ID and role. An example is the Owner of the group. The output other_members names everybody else."
+  type        = map(object({ id = number, role = string }))
   default     = {}
+  validation {
+    condition     = alltrue([for member in values(var.group_members) : contains(["guest", "planner", "reporter", "security_manager", "developer", "maintainer", "owner"], member.role)])
+    error_message = "A role is guest, planner, reporter, security_manager, developer, maintainer or owner."
+  }
 }
 
 variable "bot" {

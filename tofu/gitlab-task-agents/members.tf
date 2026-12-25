@@ -50,13 +50,14 @@ locals {
 
   expected_members = { for project, people in local.roles : project => concat(
     [for id, role in people : "${id} ${role}"],
+    [for member in values(var.group_members) : "${member.id} ${member.role}"],
     ["${local.bot_id} ${local.bot_roles[project]}"],
     # GitLab makes a member for each project token.
     project == "repository" ? [for token in gitlab_project_access_token.step : "${token.user_id} reporter"] : [],
   ) }
   other_members = flatten([for project, list in data.gitlab_project_membership.this : [
     for member in list.members : "${local.projects[project].name}: ${member.username} (${member.access_level})"
-    if !contains(values(var.group_members), member.id) && !contains(local.expected_members[project], "${member.id} ${member.access_level}")
+    if !contains(local.expected_members[project], "${member.id} ${member.access_level}")
   ]])
 }
 

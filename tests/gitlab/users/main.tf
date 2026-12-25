@@ -6,7 +6,7 @@ terraform {
 }
 
 data "gitlab_user" "this" {
-  for_each = toset(["root", "team-maintainer", "team-developer", "team-leaver", "team-stranger", "team-manager"])
+  for_each = toset(["root", "team-maintainer", "team-developer", "team-leaver", "team-stranger", "team-manager", "team-accepted"])
   username = each.key
 }
 

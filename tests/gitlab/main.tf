@@ -54,7 +54,7 @@ module "tasks" {
   control_pipeline    = "# ${module.tasks.control_project_id} ${module.tasks.audit_issue}\ntest:\n  script: [\"true\"]\n"
   maintainers         = { existing-maintainer = var.user_ids["existing-maintainer"] }
   developers          = { existing-developer = var.user_ids["existing-developer"] }
-  group_members       = { root = 1, existing-owner = var.user_ids["existing-owner"] }
+  group_members       = { root = { id = 1, role = "owner" }, existing-owner = { id = var.user_ids["existing-owner"], role = "owner" } }
   bot                 = { user_id = var.user_ids["existing-bot"] }
 }
 
