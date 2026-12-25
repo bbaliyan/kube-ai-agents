@@ -1,0 +1,21 @@
+# The smallest GitLab that serves the API, Git over HTTP and the CI. It lives for one test run.
+external_url 'http://gitlab.example.test'
+nginx['listen_port'] = 80
+
+prometheus_monitoring['enable'] = false
+registry['enable'] = false
+gitlab_pages['enable'] = false
+gitlab_kas['enable'] = false
+gitlab_rails['gitlab_kas_enabled'] = false
+gitlab_rails['usage_ping_enabled'] = false
+gitlab_rails['smtp_enable'] = false
+gitlab_rails['gitlab_email_enabled'] = false
+logrotate['enable'] = false
+
+# A new GitLab has no cache to clear, and each clearing boots Rails.
+gitlab_rails['rake_cache_clear'] = false
+
+puma['worker_processes'] = 0
+sidekiq['concurrency'] = 5
+postgresql['shared_buffers'] = '128MB'
+gitlab_rails['env'] = { 'MALLOC_CONF' => 'dirty_decay_ms:1000,muzzy_decay_ms:1000' }

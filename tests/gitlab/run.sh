@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Starts a GitLab of its own in Docker, runs `tofu test` against it, then removes it.
+# Why a script: a server, a test and a clean-up in order need a sequence, and no declarative tool gives one.
+# Needs docker, tofu and curl, and about 4 GB of memory. GITLAB_VERSION picks another release.
+# Run: tests/gitlab/run.sh
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+# renovate: datasource=docker depName=gitlab/gitlab-ce
+image="gitlab/gitlab-ce:${GITLAB_VERSION:-19.7.0}-ce.0"
+token="glpat-$(od -An -N10 -tx1 /dev/urandom | tr -d ' \n')"
+# The Dev box caps and removes the containers on this network.
+network="${KIND_EXPERIMENTAL_DOCKER_NETWORK:-bridge}"
+container=""
+
+cleanup() {
+  local status=$?
+  if [ -n "$container" ]; then
+    [ "$status" = 0 ] || docker logs --tail 30 "$container" >&2 || true
+    docker rm --force --volumes "$container" >/dev/null 2>&1 || true
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
+
+# The files go in as a copy, because the Docker host can be another machine than this one.
+container="$(docker create --network "$network" --memory 5g --shm-size 256m --publish 127.0.0.1::80 \
+  --env TEST_ADMIN_TOKEN="$token" "$image")"
+docker cp "$here/gitlab.rb" "$container:/etc/gitlab/gitlab.rb" >/dev/null
+docker cp "$here/seed.rb" "$container:/opt/gitlab/embedded/service/gitlab-rails/db/fixtures/production/999_test.rb" >/dev/null
+docker start "$container" >/dev/null
+url="http://$(docker port "$container" 80/tcp | head -n 1)"
+
+started=$SECONDS
+until curl --silent --fail --max-time 5 --output /dev/null --header "PRIVATE-TOKEN: $token" "$url/api/v4/user"; do
+  [ "$(docker inspect --format '{{.State.Running}}' "$container")" = true ] || { echo "GitLab stopped" >&2; exit 1; }
+  [ $((SECONDS - started)) -lt 600 ] || { echo "GitLab did not start in 10 minutes" >&2; exit 1; }
+  sleep 2
+done
+echo "GitLab answered after $((SECONDS - started)) seconds, with $(docker stats --no-stream --format '{{.MemUsage}}' "$container")"
+
+started=$SECONDS
+export TF_VAR_gitlab_url="$url" TF_VAR_admin_token="$token" GITLAB_BASE_URL="$url/api/v4/" GITLAB_TOKEN="$token"
+tofu -chdir="$here" init -no-color -input=false >/dev/null
+tofu -chdir="$here" test -no-color
+echo "The tests took $((SECONDS - started)) seconds, and GitLab has $(docker stats --no-stream --format '{{.MemUsage}}' "$container")"
