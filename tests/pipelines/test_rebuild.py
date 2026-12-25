@@ -435,7 +435,7 @@ class Limits(RebuildCase):
         for name in ("base", "fetch"):
             os.makedirs(self.file(f"job/{name}"), exist_ok=True)
         self.project.base_pack(self.file("job/base/pack"))
-        with open(self.file("job/base/commit"), "w") as file:
+        with open(self.file("job/base/baseCommit"), "w") as file:
             file.write(self.project.base + "\n")
         os.replace(bundle, self.file("job/fetch/bundle"))
         return subprocess.run(["task-tools", "rebuild"], cwd=self.file("job"), text=True, capture_output=True, check=False,

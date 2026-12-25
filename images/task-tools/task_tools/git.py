@@ -1,5 +1,6 @@
 """Git plumbing on a bare repository that this program makes. Nothing is ever checked out."""
 
+import base64
 import os
 import subprocess
 
@@ -22,6 +23,7 @@ class Repo:
             "GIT_ATTR_NOSYSTEM": "1",
             "GIT_NO_REPLACE_OBJECTS": "1",
             "GIT_TERMINAL_PROMPT": "0",
+            "GIT_ALLOW_PROTOCOL": "https",
         }
         # An empty template: no hooks.
         self.run("init", "--quiet", "--bare", "--template=", self.path, failure="git init failed")
@@ -61,6 +63,20 @@ class Repo:
             raise Refused("the pack of the base does not hold the base commit")
         return objects
 
+    def fetch_commit(self, remote, commit):
+        self.run(
+            "fetch", "--quiet", "--depth=1", "--no-tags", remote.url, commit, env=remote.env(),
+            failure="the base commit cannot be fetched from GitLab",
+        )
+
+    def push(self, remote, commit, branch, expected):
+        """Replaces `branch` only when it still is at `expected`, or does not exist when that is empty."""
+        ref = f"refs/heads/{branch}"
+        self.run(
+            "push", "--quiet", f"--force-with-lease={ref}:{expected}", remote.url, f"{commit}:{ref}", env=remote.env(),
+            failure="GitLab refused the push, or the branch changed in the meantime",
+        )
+
     def describe(self, objects):
         """Maps each object ID to its type and size. A missing object has the type "missing"."""
         lines = self.run(
@@ -79,3 +95,23 @@ class Repo:
             "pack-objects", "--quiet", "--revs", "--no-reuse-object", "--stdout", data=f"{commit}\n^{base}\n".encode(), stdout=file,
             failure="the new objects cannot be packed",
         )
+
+    def export_base(self, commit, file):
+        self.run(
+            "pack-objects", "--quiet", "--revs", "--stdout", data=f"{commit}\n".encode(), stdout=file,
+            failure="the base cannot be packed",
+        )
+
+
+class Remote:
+    def __init__(self, url, token, ca_file):
+        self.url, self.token, self.ca_file = url, token, ca_file
+
+    def env(self):
+        """The credential goes through the environment, so it is not on the command line."""
+        basic = base64.b64encode(f"task-tools:{self.token}".encode()).decode()
+        settings = {"http.extraHeader": f"Authorization: Basic {basic}", "http.followRedirects": "false"}
+        env = {"GIT_CONFIG_COUNT": str(len(settings))}
+        for number, (key, value) in enumerate(settings.items()):
+            env |= {f"GIT_CONFIG_KEY_{number}": key, f"GIT_CONFIG_VALUE_{number}": value}
+        return env | ({"GIT_SSL_CAINFO": self.ca_file} if self.ca_file else {})

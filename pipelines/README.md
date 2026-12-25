@@ -2,7 +2,105 @@
 
 These are the GitLab pipelines of the agent type `task`. Everything that comes from an actor is hostile. The code of each step is in the image `images/task-tools`, so a job checks nothing out.
 
-## Publish: rebuild
+| Pipeline | How it starts | What it does |
+|---|---|---|
+| start | A person, with the number of a ticket | Makes an actor, its egress policy and the task record. Puts the link on the ticket. |
+| publish | The same person, with the ID of the task | Turns the work of the actor into a draft merge request. |
+
+The files:
+
+- `task.gitlab-ci.yml` holds the jobs. You include it.
+- `example.gitlab-ci.yml` is an example of the CI file of one instance.
+
+## Set up the control project
+
+The control project is the place where people run the pipelines. Make one for each instance. **Nothing in it is trusted**, because a developer needs the right to merge there to run a pipeline on a protected branch.
+
+GitLab 17.11 or later is necessary, on any tier. These are the features and the first release of each:
+
+| Feature | GitLab |
+|---|---|
+| Inputs of a pipeline that a person starts | 17.11 |
+| `ci_pipeline_variables_minimum_override_role: no_one_allowed` | 17.1 |
+| `artifacts:access: none` | 16.11 |
+| `regex` of an input | 16.5 |
+| `id_tokens`, with the claims `user_id`, `user_login`, `project_id` and `ref_protected` | 15.7 |
+
+1. Make a second project for the CI file, which only the platform owners can change. Copy `example.gitlab-ci.yml` there and set the inputs.
+2. Make the control project. Give the developers the role Developer. Give no developer the role Maintainer, because a Maintainer can set CI/CD variables.
+3. Set the CI/CD configuration file of the control project to the file of the second project.
+4. Protect the branch `main`. Allow developers to merge, and allow no one to push.
+5. Set the minimum role for pipeline variables to `no_one_allowed`. Pipeline variables replace the variables of GitLab, so this is necessary.
+6. Set the visibility of CI/CD to "Only Project Members". Put no project on the job token allowlist. `access: none` does not stop a job token.
+7. In the repo, open an issue for the audit record, with a platform owner as its author. Set its number in `audit-issue`. See [Audit record](#audit-record).
+8. In the repo, add the opt-in file `.gitlab/task-agents.yml` to the default branch. The start reads only if it exists.
+
+## Runners
+
+Use one runner for each step, with its own tag. Make each one protected, locked to the control project and not privileged.
+
+| Runner tag | Kubernetes account | GitLab token | Network |
+|---|---|---|---|
+| `task-start` | start | Yes: `api`, role Reporter | GitLab, the Kubernetes API |
+| `task-base` | publish | Yes: `read_repository`, role Reporter | GitLab, the Kubernetes API |
+| `task-fetch` | none | No | GitLab, port 8081 of the gate |
+| `task-rebuild` | none | No | GitLab |
+| `task-push` | publish | Yes: `api`, `write_repository`, role Developer | GitLab, the Kubernetes API |
+
+- Mount the GitLab token as the file `/var/run/task/gitlab/token`. Use the token of a bot. Do not use a CI/CD variable: every job of the project gets it.
+- Mount no service account token in the pods of `task-fetch` and `task-rebuild`.
+- Every pod needs GitLab, because the runner moves the artifacts in the pod of the job. So a NetworkPolicy cannot block the Git address for *fetch* and *rebuild*. They have no credential that can push. *rebuild* also blocks its own network.
+- `task-start` needs a token for Agent Substrate, with the audience `api.ate-system.svc`, as the file `/var/run/ate/token`. Use a projected service account token. The account also needs the role `editor` in the atespace, and in the namespace of Agent Substrate the right to read the Service `api`, to list Pods and to forward a port to a Pod.
+- Limit the CPU, the memory and the ephemeral storage of every pod.
+- If GitLab has a private CA, mount it and set `ca-file`.
+
+## Start
+
+`task-tools start` does this:
+
+1. It verifies the ID token of the job: the signature, the issuer, the audience, the expiry, the project and the protected branch.
+2. It checks in GitLab that the person is an active member of the repo with the role Developer or higher.
+3. It reads the head of the default branch, the opt-in file and the ticket. The ticket must be open.
+4. It counts the task records of the person. The limit is 5.
+5. It makes the actor, then its egress policy, then the notes, then the record.
+
+The record comes last because it opens the task. The gate wakes no actor that has no record. When a step fails, the program removes the actor and the notes.
+
+### The user of the web login
+
+The gate compares the user of the web login with `webUser` of the record. `web-user-claim` names the claim that `start` writes there. It must be the value that your login sends.
+
+| Claim | Risk |
+|---|---|
+| `user_id` (default) | None of this kind: GitLab never gives an ID to a second person. |
+| `user_login` | A person can change their login. Then another person can take it, and can open the tasks of the first one. |
+| `user_email` | An address can go to another person, for example after someone leaves. The new owner can open the tasks. |
+
+With `user_login` or `user_email`, close the tasks of a person when their login or address changes. The publisher always compares the user ID.
+
+## Publish
+
+Four jobs run one after the other: *base*, *fetch*, *rebuild* and *push*.
+
+- *base*, *fetch* and *push* each verify the ID token of their own job and compare it with the record. So another person cannot retry a job of the pipeline.
+- *base* reads the record and gets the base commit from GitLab.
+- *fetch* gets the bundle from the gate, with a limit on size and time. It follows no redirect.
+- *rebuild* makes one clean commit. It is described below.
+- *push* reads the record again and gets the base from GitLab again. It takes only the new objects from *rebuild*, and checks the commit and every change again. Then it pushes `agent/<task>` and opens a draft merge request.
+
+A new publish replaces the commit on the branch. The merge request becomes a draft before the push, and *push* checks this again after it. This is not a lock: use a blocking manual job at the end of the pipeline of the branch.
+
+*push* refuses when the merge request is merged or closed, and when a person pushed to the branch.
+
+The pipelines need the right to force a push to `agent/*`. GitLab allows it for a Developer when the branch is not protected.
+
+## Audit record
+
+`start` writes a note on the audit issue: the requester, the ticket, the hash of its text, the base commit, the model and the image digest. The first publish adds the merge request. The record of a task is gone after the task closes, but these notes stay.
+
+The notes are not on the ticket alone, because the author of an issue can delete it with all its notes. Only a Maintainer or an Owner of the repo can change a note of another person, and GitLab then shows that it was edited. GitLab allows 5000 notes on an issue. Open a new audit issue before that.
+
+## The step rebuild
 
 `task-tools rebuild` turns the Git bundle of an actor into one clean commit. It has no credential and no network. It checks nothing out and runs no hook.
 
@@ -10,13 +108,13 @@ It reads:
 
 | File | From | Content |
 |---|---|---|
-| `base/commit` | The step *base* | The base commit of the task |
+| `base/baseCommit` | The step *base* | The base commit of the task |
 | `base/pack` | The step *base* | A Git pack with this commit and its files, with no history |
 | `fetch/bundle` | The step *fetch* | The bundle of the actor |
 
 It writes `rebuild/pack`: the new commit and the objects that the base does not have. The commit has the base as its only parent, a fixed author and a fixed message. The commits of the actor stay behind.
 
-### What it accepts
+### Accepted changes
 
 - The bundle has one ref, `refs/heads/task`, and one prerequisite, the base commit.
 - Each change adds, changes or deletes a regular file. A new file is not executable. The mode of a file does not change.

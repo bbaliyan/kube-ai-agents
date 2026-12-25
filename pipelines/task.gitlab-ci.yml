@@ -1,0 +1,196 @@
+# The pipelines of one instance of the agent type `task`. A consumer includes this file in the CI file of the control
+# project. Read README.md first: the settings of the control project and of the runners are part of the protection.
+spec:
+  inputs:
+    action:
+      description: What the person asks for, start or publish. The consumer passes its own pipeline input on.
+      options: [start, publish]
+      default: start
+    ticket:
+      description: The number of the ticket, for start.
+      regex: ^([1-9][0-9]{0,8})?$
+      default: ""
+    task:
+      description: The ID of the task, for publish.
+      regex: ^(t[0-9a-f]{12})?$
+      default: ""
+
+    image:
+      description: The image task-tools, pinned by digest.
+      regex: ^[A-Za-z0-9._:/-]+@sha256:[0-9a-f]{64}$
+    instance:
+      description: The key of the instance. It is also the atespace.
+      regex: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
+    namespace:
+      description: The namespace of the instance, which holds the task records.
+      regex: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
+    base-host:
+      description: The parent domain of the task addresses.
+      regex: ^[a-z0-9.-]+$
+    gate-url:
+      description: The address of the gate for the publisher (port 8081).
+      regex: ^https?://[A-Za-z0-9.:-]+$
+    gitlab-url:
+      description: The address of GitLab. It is also the issuer of the ID tokens.
+      regex: ^https://[A-Za-z0-9.:/-]+$
+    project:
+      description: The path of the repo that the agents work on.
+      regex: ^[A-Za-z0-9_./-]+$
+    control-project-id:
+      description: The ID of the control project.
+      regex: ^[1-9][0-9]*$
+    control-ref:
+      description: The protected branch that the pipelines run on.
+      default: main
+    audit-issue:
+      description: The number of the issue in the repo that keeps the record of every task.
+      regex: ^[1-9][0-9]*$
+
+    web-user-claim:
+      description: The claim of the ID token that equals the user of the web login.
+      options: [user_id, user_login, user_email]
+      default: user_id
+    max-open-tasks:
+      default: "5"
+    max-days:
+      description: A task closes after this time, also when it is in use.
+      default: "30"
+    opt-in-file:
+      description: The repo takes part when this file is on its default branch.
+      default: .gitlab/task-agents.yml
+    allowed-paths:
+      description: Glob patterns of the files that an agent can change, with a space between them.
+      default: docs/** src/** tests/**
+    protected-paths:
+      description: More patterns of files that an agent cannot change.
+      default: ""
+    max-bundle-bytes:
+      default: "20971520"
+    max-blob-bytes:
+      default: "1048576"
+    ca-file:
+      description: A file in each runner with the CA of GitLab. Empty means the CAs of the image.
+      default: ""
+
+    start-tag:
+      default: task-start
+    base-tag:
+      default: task-base
+    fetch-tag:
+      default: task-fetch
+    rebuild-tag:
+      default: task-rebuild
+    push-tag:
+      default: task-push
+---
+# A push to the control project starts nothing.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_REF_PROTECTED == "true"
+
+stages: [start, base, fetch, rebuild, push]
+
+.task:
+  image: $[[ inputs.image ]]
+  inherit:
+    default: false
+    variables: false
+  interruptible: false
+  variables: &settings
+    GIT_STRATEGY: none
+    TASK_INSTANCE: $[[ inputs.instance ]]
+    TASK_NAMESPACE: $[[ inputs.namespace ]]
+    TASK_GITLAB_URL: $[[ inputs.gitlab-url ]]
+    TASK_PROJECT: $[[ inputs.project ]]
+    TASK_CONTROL_PROJECT_ID: "$[[ inputs.control-project-id ]]"
+    TASK_CONTROL_REF: $[[ inputs.control-ref ]]
+    TASK_AUDIT_ISSUE: "$[[ inputs.audit-issue ]]"
+    TASK_CA_FILE: "$[[ inputs.ca-file ]]"
+
+.publish:
+  extends: .task
+  rules:
+    - if: '"$[[ inputs.action ]]" == "publish"'
+  variables:
+    <<: *settings
+    TASK_ID: "$[[ inputs.task ]]"
+    TASK_ALLOWED_PATHS: "$[[ inputs.allowed-paths ]]"
+    TASK_PROTECTED_PATHS: "$[[ inputs.protected-paths ]]"
+    TASK_MAX_BUNDLE_BYTES: "$[[ inputs.max-bundle-bytes ]]"
+    TASK_MAX_BLOB_BYTES: "$[[ inputs.max-blob-bytes ]]"
+
+start:
+  extends: .task
+  stage: start
+  tags: ["$[[ inputs.start-tag ]]"]
+  timeout: 10 minutes
+  # One start at a time, so two runs cannot both be the last one below the limit.
+  resource_group: start
+  rules:
+    - if: '"$[[ inputs.action ]]" == "start"'
+  id_tokens: &identity
+    TASK_ID_TOKEN:
+      aud: task-agents:$[[ inputs.instance ]]
+  variables:
+    <<: *settings
+    TASK_TICKET: "$[[ inputs.ticket ]]"
+    TASK_BASE_HOST: $[[ inputs.base-host ]]
+    TASK_WEB_USER_CLAIM: $[[ inputs.web-user-claim ]]
+    TASK_MAX_OPEN: "$[[ inputs.max-open-tasks ]]"
+    TASK_MAX_DAYS: "$[[ inputs.max-days ]]"
+    TASK_OPT_IN_FILE: $[[ inputs.opt-in-file ]]
+  script: [task-tools start]
+
+base:
+  extends: .publish
+  stage: base
+  tags: ["$[[ inputs.base-tag ]]"]
+  timeout: 10 minutes
+  id_tokens: *identity
+  dependencies: []
+  script: [task-tools base]
+  artifacts:
+    access: none
+    expire_in: 1 hour
+    paths: [base/]
+
+fetch:
+  extends: .publish
+  stage: fetch
+  tags: ["$[[ inputs.fetch-tag ]]"]
+  timeout: 10 minutes
+  id_tokens: *identity
+  dependencies: [base]
+  variables:
+    <<: *settings
+    TASK_ID: "$[[ inputs.task ]]"
+    TASK_GATE_URL: $[[ inputs.gate-url ]]
+    TASK_MAX_BUNDLE_BYTES: "$[[ inputs.max-bundle-bytes ]]"
+  script: [task-tools fetch]
+  artifacts:
+    access: none
+    expire_in: 1 hour
+    paths: [fetch/bundle]
+
+# No ID token and no credential.
+rebuild:
+  extends: .publish
+  stage: rebuild
+  tags: ["$[[ inputs.rebuild-tag ]]"]
+  timeout: 15 minutes
+  dependencies: [base, fetch]
+  script: [task-tools rebuild]
+  artifacts:
+    access: none
+    expire_in: 1 hour
+    paths: [rebuild/pack]
+
+push:
+  extends: .publish
+  stage: push
+  tags: ["$[[ inputs.push-tag ]]"]
+  timeout: 10 minutes
+  resource_group: push-$[[ inputs.task ]]
+  id_tokens: *identity
+  dependencies: [rebuild]
+  script: [task-tools push]

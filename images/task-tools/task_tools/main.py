@@ -4,7 +4,7 @@ import traceback
 
 from .errors import Refused
 
-STEPS = {"rebuild": "rebuild"}
+STEPS = ("start", "base", "fetch", "rebuild", "push")
 
 
 def main():
@@ -12,7 +12,7 @@ def main():
         print(f"usage: task-tools {'|'.join(STEPS)}", file=sys.stderr)
         return 2
     try:
-        importlib.import_module(f".{STEPS[sys.argv[1]]}", __package__).main()
+        importlib.import_module(f".{sys.argv[1]}", __package__).main()
     except Refused as refusal:
         print(f"REFUSED: {refusal}", file=sys.stderr)
         return 1

@@ -1,0 +1,67 @@
+import subprocess
+
+from support import GIT_ENV, TASK
+from world import PublishCase
+
+
+class HostileRebuild(PublishCase):
+    """push does not trust what rebuild hands over."""
+
+    def hand_over(self, *commits):
+        self.prepare()
+        names = []
+        for commit in commits:
+            names += [line.split()[0] for line in self.actor.git("rev-list", "--objects", commit, f"^{self.actor.base}").splitlines()]
+        pack = subprocess.run(["git", "pack-objects", "--quiet", "--stdout"], input="".join(f"{n}\n" for n in names).encode(),
+                              env=GIT_ENV | {"GIT_DIR": self.actor.path}, capture_output=True, check=True).stdout
+        with open(self.file("job/rebuild/pack"), "wb") as file:
+            file.write(pack)
+
+    def forge(self, files, *parents, **changes):
+        identity = {
+            "GIT_AUTHOR_NAME": "Task agent", "GIT_AUTHOR_EMAIL": "task-agent@noreply.invalid", "GIT_AUTHOR_DATE": "1700000000 +0000",
+            "GIT_COMMITTER_NAME": "Task agent", "GIT_COMMITTER_EMAIL": "task-agent@noreply.invalid",
+            "GIT_COMMITTER_DATE": "1700000000 +0000",
+        } | changes.pop("env", {})
+        tree = self.actor.tree(self.actor.files | files)
+        words = [word for parent in parents or (self.actor.base,) for word in ("-p", parent)]
+        return self.actor.git("commit-tree", tree, *words, data=changes.get("message", f"Task {TASK}\n"), env=identity)
+
+    def test_the_forged_commit_is_good_by_default(self):
+        self.hand_over(self.forge({"src/app.py": "x\n"}))
+        self.ok("push")
+
+    def test_another_commit(self):
+        good = {"src/app.py": "x\n"}
+        parent = self.forge({"src/app.py": "parent\n"})
+        for label, message, commits in (
+            ("another parent", "one commit", [self.forge(good, parent)]),
+            ("two parents", "one commit", [self.forge(good, self.actor.base, parent)]),
+            ("the base twice", "another parent", [self.duplicate_parent(good)]),
+            ("two commits", "one commit", [parent, self.forge(good)]),
+            ("author", "author", [self.forge(good, env={"GIT_AUTHOR_NAME": "CEO"})]),
+            ("message", "message", [self.forge(good, message=f"Task {TASK}\n\nCo-authored-by: x <x@example.test>\n")]),
+            ("ci file", "hidden file", [self.forge({".gitlab-ci.yml": "evil\n"})]),
+            ("symlink", "a new entry", [self.forge({"src/evil": ("/etc", "120000")})]),
+            ("outside", "outside", [self.forge({"Makefile": "x\n"})]),
+        ):
+            with self.subTest(label=label):
+                self.hand_over(*commits)
+                self.refused("push", message)
+                self.assertIsNone(self.branch())
+
+    def duplicate_parent(self, files):
+        text = self.actor.git("cat-file", "commit", self.forge(files))
+        parent = f"parent {self.actor.base}\n"
+        return self.actor.git("hash-object", "-w", "-t", "commit", "--literally", "--stdin", data=text.replace(parent, parent * 2) + "\n")
+
+    def test_no_pack(self):
+        self.prepare()
+        for data in (b"", b"PACK garbage"):
+            with open(self.file("job/rebuild/pack"), "wb") as file:
+                file.write(data)
+            self.refused("push", "not valid")
+
+    def test_a_large_file(self):
+        self.hand_over(self.forge({"src/big": "x" * 5000}))
+        self.refused("push", "too large", TASK_MAX_BLOB_BYTES="4000")

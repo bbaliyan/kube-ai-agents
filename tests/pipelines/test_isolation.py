@@ -16,7 +16,7 @@ class Isolation(TestCase):
         for name in ("base", "fetch"):
             os.makedirs(self.file(f"job/{name}"))
         project.base_pack(self.file("job/base/pack"))
-        with open(self.file("job/base/commit"), "w") as file:
+        with open(self.file("job/base/baseCommit"), "w") as file:
             file.write(project.base)
         with open(self.file("job/secret"), "w") as file:
             file.write("secret")

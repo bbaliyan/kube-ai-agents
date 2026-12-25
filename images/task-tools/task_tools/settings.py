@@ -18,5 +18,26 @@ def text(name, default=None, pattern=None):
     return value
 
 
-def number(name, default):
-    return int(text(name, str(default), r"[1-9][0-9]{0,11}"))
+def number(name, default=None):
+    return int(text(name, None if default is None else str(default), r"[1-9][0-9]{0,11}"))
+
+
+def secret(name, default):
+    """The content of the file that the variable names."""
+    try:
+        with open(text(name, default)) as file:
+            return file.read().strip()
+    except OSError:
+        raise Refused(f"the file of {name} cannot be read") from None
+
+
+def gitlab_url():
+    return text("TASK_GITLAB_URL").rstrip("/")
+
+
+def instance():
+    return text("TASK_INSTANCE", pattern=r"[a-z0-9]([a-z0-9-]*[a-z0-9])?")
+
+
+def task_id():
+    return text("TASK_ID", pattern=TASK_ID)
