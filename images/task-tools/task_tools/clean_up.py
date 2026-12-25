@@ -106,11 +106,12 @@ class CleanUp:
         return self.gitlab.find("the issue", "issues", issue) is not None
 
     def notify(self, ticket, text):
-        """Writes the notice once, and returns when it was written."""
+        """Writes the notice once, and returns when it got this text."""
         issue = ticket if self.issue_exists(ticket) else self.audit_issue
         for note in self.gitlab.my_notes(issue):
             if note["body"] == text:
-                return parse_time(note["created_at"])
+                # A Maintainer can edit an old note of the bot into this one.
+                return max(parse_time(note["created_at"]), parse_time(note["updated_at"]))
         self.gitlab.add_note(issue, text)
         return self.now
 

@@ -31,7 +31,7 @@ class CleanUp(WorldCase):
     def add_notice(self, days, author=900):
         """Makes the notice of an earlier run `days` old."""
         for note in self.gitlab.notes.values():
-            note |= {"created_at": ago(days=days), "author": {"id": author}}
+            note |= {"created_at": ago(days=days), "updated_at": ago(days=days), "author": {"id": author}}
 
     def bodies(self, issue):
         return [note["body"] for note in self.gitlab.notes.values() if note["issue"] == issue]
@@ -78,6 +78,14 @@ class CleanUp(WorldCase):
         self.add_notice(days=25 / 24)
         self.ok("clean-up")
         self.assert_closed("is closed")
+
+    def test_an_old_note_that_was_edited_into_the_notice_is_a_new_notice(self):
+        self.merge_request("closed", closed_at=ago(days=9))
+        self.ok("clean-up")
+        [note] = self.gitlab.notes.values()
+        note["created_at"] = ago(days=30)
+        self.ok("clean-up")
+        self.assert_open()
 
     def test_the_time_after_the_notice_is_a_setting(self):
         self.merge_request("closed", closed_at=ago(days=9))

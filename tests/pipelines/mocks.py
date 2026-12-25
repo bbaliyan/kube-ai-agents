@@ -167,7 +167,8 @@ class GitLabMock:
                 self.next_id += 1
                 created = datetime.datetime.now(datetime.UTC).isoformat()
                 self.notes[self.next_id] = {
-                    "id": self.next_id, "issue": int(number), "body": body["body"], "created_at": created, "author": {"id": 900}}
+                    "id": self.next_id, "issue": int(number), "body": body["body"], "created_at": created, "updated_at": created,
+                    "author": {"id": 900}}
                 return 201, self.notes[self.next_id]
             case ["DELETE", "issues", _, "notes", note]:
                 self.removed_notes.append(self.notes.pop(int(note)))
