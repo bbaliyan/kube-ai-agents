@@ -23,13 +23,13 @@ The directories of `charts/` name the job of each chart. A chart is in one direc
 | `charts/stack/ai-agents` | The parent. The Argo CD project `ai-agents-stack`, one project for each agent, the Application `substrate` and one Application for each agent. | You. One Application of yours points at it. |
 | `charts/runtime/substrate-stack` | The shared control plane as four Applications: the credential policy, the install, the atespaces and the workers. | The Application `substrate` of the parent. |
 | `charts/runtime/credential-policy` | The namespace policy of the credential provider, built from the list of agents. | The Application `substrate-credential-policy` of the stack. |
-| `charts/runtime/agent-task` | The custom resource `AgentTask`, the record of one task. See [Task record](#task-record). | No Application yet. The agent type `task` will use it. |
-| `charts/instance/agent` | One agent of type `pr-agent` or `opencode`. The Applications of its actors, its registration, idle suspend and model gateway, and the Applications of its type. Also its deployment account: the Roles, the bindings and the admission policies. | The Application of the agent, from the parent. |
+| `charts/runtime/agent-task` | The custom resource `AgentTask`, the record of one task. See [Task record](#task-record). | The Application `substrate-agent-task` of the stack, once, when an agent of type `task` exists. |
+| `charts/instance/agent` | One agent of type `pr-agent`, `opencode` or `task`. The Applications of its actors, its registration, idle suspend and model gateway, and the Applications of its type. Also its deployment account: the Roles, the bindings and the admission policies. | The Application of the agent, from the parent. |
 | `charts/services/idle-suspend` | A CronJob that suspends idle actors, from Prometheus metrics or from a busy probe that asks the actor. | The Application `<name>-idle-suspend` of the agent. |
 | `charts/services/model-gateway` | A LiteLLM proxy that serves one agent its models, a mock model and scripted mock models for tests. | The Application `<name>-model-gateway` of the agent. |
 | `charts/services/session-gate` | A proxy in front of atenet-router that keeps an open OpenCode tab from waking a suspended actor, and the routes of the users. | The Application `<name>-session-gate` of an OpenCode agent. |
-| `charts/services/task-gate` | The session gate in task mode: one web address for each task, the port of the publisher and the port of the busy probe. See [Task gate](#task-gate). | No Application yet. The agent type `task` will use it. |
-| `charts/services/access-proxy` | An Envoy between the actors of one instance and its repo, packages and model. See [Access proxy](#access-proxy). | No Application yet. The agent type `task` will use it. |
+| `charts/services/task-gate` | The session gate in task mode: one web address for each task, the port of the publisher and the port of the busy probe. See [Task gate](#task-gate). | The Application `<name>-task-gate` of a task agent. |
+| `charts/services/access-proxy` | An Envoy between the actors of one instance and its repo, packages and model. See [Access proxy](#access-proxy). | The Application `<name>-access-proxy` of a task agent. |
 | `charts/services/mock-mcp` | A mock MCP server for tests: the reference server `server-everything`. | The Application `<name>-mock-mcp` of an OpenCode agent. |
 | `charts/types/pr-agent/webhook` | The GitLab webhook shim, an Envoy proxy. | The Application `<name>-webhook` of an agent with `webhook` set. |
 | `charts/types/pr-agent/metrics` | An OpenTelemetry collector for the metrics of pr-agent, and its dashboard. | The Application `<name>-metrics` of an agent with `metricsCollector.enabled`. |
@@ -44,7 +44,8 @@ The directory of a chart is not its name. The `name` in `Chart.yaml`, the releas
 | `applications/` | The Applications that every type has: `actor`, `registration`, `idle-suspend` and `model-gateway`. |
 | `types/pr-agent/` | The actor builder `_actors.tpl`, the route input `_routes.tpl` and the Applications `webhook` and `metrics`. |
 | `types/opencode/` | The actor builder `_actors.tpl`, the route input `_routes.tpl` and the Applications `session-gate` and `mock-mcp`. |
-| `access/` | The deployment account of the agent. `deployer-rbac.yaml` holds the account, its Roles and its bindings. `deployer-policies.yaml` holds the admission policies that limit it. No Application is made here. |
+| `types/task/` | The actor builder `_actors.tpl`, the route input `_routes.tpl` and the Applications `access-proxy` and `task-gate`. |
+| `access/` | The deployment account of the agent. `deployer-rbac.yaml` holds the account, its Roles and its bindings. `deployer-policies.yaml` holds the admission policies that limit it. `task-accounts.yaml` holds the rights of the runner accounts of a task agent. No Application is made here. |
 
 The code of the inline patch of pr-agent is `files/pr-agent/actor_patch.py`.
 
@@ -132,7 +133,8 @@ The command renders the parent chart and every chart of this repository below it
 | `minimal.yaml` | One reviewer. |
 | `reviewer.yaml` | https with actor trust, the gateway, the webhook, the dashboard and idle suspend. |
 | `opencode.yaml` | OpenCode with users, a connector and idle suspend. |
-| `mixed.yaml` | Both types in one stack. |
+| `task.yaml` | One instance for the tasks of one repo. |
+| `mixed.yaml` | A pr-agent and an OpenCode agent in one stack. |
 | `overlays/second-reviewer.yaml` | One more reviewer on top of `mixed.yaml`. |
 | `empty.yaml` | The control plane with no instance. |
 | `aws.yaml` | The snapshot store on AWS. |
@@ -352,6 +354,30 @@ opencode:
 
 The mocks do not test the model: not the choice of tools, not a long context and not the speed of a real model.
 
+## Task agents
+
+An agent of type `task` works on tickets of one repo. Each task has its own actor, which lives from the start of the task to its end. [task.yaml](examples/task.yaml) is an example, and [docs/agent-values.md](docs/agent-values.md#task-only) lists the values.
+
+The agent is not trusted. These rules hold also when a ticket or a file takes over the session:
+
+- The actor holds no credential. It reaches only the [access proxy](#access-proxy), which reads one repo, your package paths and one model. It cannot push.
+- The chart makes the actor template and no actor. A pipeline makes one actor and one [task record](#task-record) for each task.
+- No snapshot is shared. Each actor starts from the image and clones the repo at the commit in its own name.
+- [Idle suspend](#actors-of-tasks) stops an actor when its record is gone, has expired or names another actor. It also stops an actor that is awake for `maxActiveMinutes`. You cannot turn it off.
+- The three pipeline accounts have separate rights. The chart refuses one account for two uses.
+
+To add one:
+
+1. Make a hosted Python repository, a deploy token with only `read_repository` and an account that can only read the packages.
+2. In the namespace of the instance, make the Secrets of `task.git`, `task.packages` and the model.
+3. In `task.modelTo`, name the model server. The gateway reaches no other address.
+4. In `task.accounts`, name the ServiceAccounts of the runners. In `task.publishFrom`, name the Pods of the publisher.
+5. Point the DNS name `*.<baseHost>` at your ingress, with a certificate for it.
+
+The pipeline reads what it needs to make an actor from the ConfigMap `<key>-task`: `template`, `egress-policy.yaml`, `image` and `model`.
+
+Only the person of `webUser` reaches the web address of a task. See [Task gate](#task-gate).
+
 ## Session gate
 
 The router of Agent Substrate wakes a suspended actor on every request. An open OpenCode tab polls `GET /api/info` every 10 seconds, polls `GET /api/experimental/automation` every 30 seconds and reconnects its event stream 1 second after it breaks, so it wakes the actor again within seconds of a suspend. `charts/services/session-gate` fixes this until upstream can tell keepalives from real traffic (agent-substrate/substrate#465).
@@ -431,7 +457,7 @@ A body can have 32 MiB, attachments included. The gate refuses every WebSocket. 
 
 On a slow connection, a first message that is sent before the page has loaded fully can hang at "Starting session": reload the page and send it again (a fault of the OpenCode UI, also in 2.6.7).
 
-To install it:
+An agent of type `task` does steps 1, 3, 4 and 6 for you. To install it by hand:
 
 1. Install the chart [agent-task](#task-record) once for each cluster.
 2. Set the label `ate.dev/api-access=true` on the namespace of the instance. The NetworkPolicy of ate-api-server admits only such namespaces.
@@ -528,16 +554,17 @@ The charts need no other change: each agent project names the account for every 
 
 The account can do this:
 
-- In the namespace of the agent: manage the kinds that the charts of an agent make, Traefik routes and Middlewares included. It cannot read or write a Secret, and it cannot make a Role.
+- In the namespace of the agent: manage the kinds that the charts of an agent make, Traefik routes and Middlewares included. It cannot read or write a Secret. It cannot make a Role, except for the two Roles of a task agent that read the task records.
 - In the namespace of the control plane: delete the two Roles, and their bindings, that an earlier version made for the agent. It can make and change nothing there.
 
 RBAC says nothing about what an object holds. Five [ValidatingAdmissionPolicies](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/) limit what the account writes:
 
-- Traefik routes: only `Host` with the host of `webhook.ingressRoute`, or of a user of an opencode agent, on their entry points, to Services of the namespace of the agent. A route has no priority and no TLS setting other than the name of a Secret. The route of the webhook has no Middleware. The route of a user has only the Middlewares of `opencode.access.middlewares` and the two of that user. An agent without these hosts can make no route.
+- For a task agent, two more policies. Roles: only those of the task gate and of idle suspend in its own namespace, with no other rule than reading the task records. Bindings: only to these two, and only for service accounts of the namespace of the agent.
+- Traefik routes: only `Host` with the host of `webhook.ingressRoute`, or of a user of an opencode agent, or of the tasks of a task agent, on their entry points, to Services of the namespace of the agent. A route has no priority and no TLS setting other than the name of a Secret. The route of the webhook has no Middleware. The route of a user has only the Middlewares of `opencode.access.middlewares` and the two of that user. An agent without these hosts can make no route.
 - Traefik Middlewares: only the two of each user. One is a ForwardAuth to `opencode.access.forwardAuthUrl`. The other sets only `ate-target-actor` and `Authorization`.
 - Services: only `ClusterIP`, with no external IP.
 - ServiceMonitors: only Services of their own namespace, with no credential, proxy or change of the target address.
-- NetworkPolicies: only those of the shim, the metrics collector, the model gateway, the session gate and the mock MCP server. Each one selects only the Pods that have its own name, covers only incoming traffic and allows it only from named senders. It does not limit outgoing traffic. The account can still change the senders in them, or delete them.
+- NetworkPolicies: only those of the shim, the metrics collector, the model gateway, the session gate and the mock MCP server. Each one selects only the Pods that have its own name, covers only incoming traffic and allows it only from named senders. It does not limit outgoing traffic. For a task agent they are those of the access proxy, the task gate and the model gateway, and the last one must also limit where the gateway connects. The account can still change the senders in them, or delete them.
 
 **You must also enforce a Pod Security level on the namespace of each agent.** The account makes Deployments and Jobs there. Without this, a Pod can be privileged or mount the disk of its node, and that gives control of the cluster. The Pods of the charts pass the strictest level:
 
@@ -617,7 +644,7 @@ modelGateway:
 
 ### Clients that are not trusted
 
-A gateway behind the [access proxy](#access-proxy) needs these values. No agent type sets them yet. [task.yaml](tests/values/model-gateway/task.yaml) is an example.
+A gateway behind the [access proxy](#access-proxy) needs these values. The agent type `task` sets them. [task.yaml](tests/values/model-gateway/task.yaml) is an example.
 
 - `untrustedClients: true` makes the gateway take only the fields of a chat completion, and refuse any other field with a 400. Without it, LiteLLM takes an `api_key` and `extra_headers` from the body and sends them to the model server. It also refuses a file or an image by its address: LiteLLM fetches it, and the name in the address can carry data to a DNS server. Text and images as `data:` URLs pass. A tool must have the type `function`, because a model server can run other tools itself and call an address in them. The gateway prints one JSON line for each answer, with the user, the model and the tokens. A client cannot turn that line off. It needs `allowFrom` and `allowTo`.
 - `allowFrom` must name the pods of the access proxy. The default is the egress gateway of Agent Substrate, which would let the actors go round the proxy, so the chart does not render without this value.
@@ -827,7 +854,7 @@ make test-commit
 
 - `make charts` finds every `Chart.yaml` under `charts/`, lints each chart and validates what it renders, with the test values in `tests/values/<directory of the chart>/`. A new chart needs no entry in the Makefile.
 - `make test-charts` runs the helm-unittest tests of every chart that has a `tests/*_test.yaml`, among them those of `substrate-idle-suspend`.
-- `make test-scripts` runs the unit tests of the patch (`tests/test_actor_patch.py`) and of the scripted mock (`tests/test_scripted_mock.py`), the idle suspend script against stubs of `kubectl-ate` and `curl` (`charts/services/idle-suspend/tests/idle_suspend_test.sh` and `task_suspend_test.sh`, which need bash and jq) and `tests/render.sh`. It renders the parent, the stack and each agent for the two GitLab examples and for the stacks in `tests/values/ai-agents/` (pr-agent, OpenCode and both), and it checks the failures, the ownership of each agent and that every chart is reached by an Application. `tests/test_examples.py` renders every file in `examples/` through every chart of this repository below the parent. `tests/test_keyed_schema.py`, `tests/test_contract.py` and `tests/test_storage.py` check the values schema, the contract cases in `tests/contract/` and the storage profiles. `tests/test_task_image.py` checks that both OpenCode images have the same OpenCode version.
+- `make test-scripts` runs the unit tests of the patch (`tests/test_actor_patch.py`) and of the scripted mock (`tests/test_scripted_mock.py`), the idle suspend script against stubs of `kubectl-ate` and `curl` (`charts/services/idle-suspend/tests/idle_suspend_test.sh` and `task_suspend_test.sh`, which need bash and jq) and `tests/render.sh`. It renders the parent, the stack and each agent for the two GitLab examples and for the stacks in `tests/values/ai-agents/` (each type alone, and all types), and it checks the failures, the ownership of each agent and that every chart is reached by an Application. `tests/test_examples.py` renders every file in `examples/` through every chart of this repository below the parent. `tests/test_keyed_schema.py`, `tests/test_contract.py` and `tests/test_storage.py` check the values schema, the contract cases in `tests/contract/` and the storage profiles. `tests/test_task_image.py` checks that both OpenCode images have the same OpenCode version.
 
 `make test-shim` needs Docker. It runs the webhook shim with the config of the chart against a router that is slow or fails. `make test-images` includes it.
 

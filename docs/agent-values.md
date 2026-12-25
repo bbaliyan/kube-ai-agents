@@ -5,7 +5,7 @@ These are the values of the chart `charts/stack/ai-agents`. The schema is [value
 ## Rules
 
 - `agents` is a map. The key is the name of the instance. It is also its atespace and, unless you set `namespace`, its namespace.
-- Every object is closed. The chart refuses a field that it does not know, and a field of the other type.
+- Every object is closed. The chart refuses a field that it does not know, and a field of another type.
 - Never set a value to `null`. To use a default, omit the field.
 - Helm merges maps from file to file, and a later list replaces the earlier list.
 - Define each instance in one file. A later file can change one of its fields.
@@ -47,22 +47,23 @@ Each pin has a default in the chart. Set one to use your own image.
 | Field | Value |
 |---|---|
 | `prAgent`, `opencodeAgent`, `sessionGate` | An image with a `sha256` digest. |
+| `taskAgent` | The same, for the type `task`. The default does not exist until the first image is published, so set it. |
 | `registration` | The `sha256:` digest of the registration image. Idle suspend uses it too. |
 
 ## Every instance
 
 | Field | Default | Meaning |
 |---|---|---|
-| `type` | required | `pr-agent` or `opencode`. |
+| `type` | required | `pr-agent`, `opencode` or `task`. |
 | `namespace` | the key | The namespace of the instance. |
-| `model` | required | `ollama/` or `openai/` for pr-agent, `openai/` for opencode. |
+| `model` | required | `ollama/` or `openai/` for pr-agent, `openai/` for opencode and task. |
 | `cpuMillicores`, `memoryBytes` | `1000`, `2147483648` | The size of each actor. |
-| `modelGateway.enabled` | `false` | Required `true` for opencode. |
+| `modelGateway.enabled` | `false` | Required `true` for opencode and task. |
 | `modelGateway.routes` | `[]` | Each has `name`, `provider` (`ollama` or `openai`), `url`, and optionally `model` and `apiKeySecret` (`name`, `key`). |
-| `modelGateway.mock.enabled` | `true` | Serve the mock models. |
-| `modelGateway.timeoutSeconds` | `modelTimeoutSeconds` - 10 | The limit of a call to a model server. For opencode, the default is 290 and the maximum is 299. |
+| `modelGateway.mock.enabled` | `true` | Serve the mock models. The default for task is `false`: a task gateway serves one model, the mock or one route. |
+| `modelGateway.timeoutSeconds` | `modelTimeoutSeconds` - 10 | The limit of a call to a model server. For opencode and task, the default is 290 and the maximum is 299. |
 | `modelGateway.trustedCaPem` | none | A CA of a model server. |
-| `idleSuspend.enabled` | `false` | Suspend idle actors. |
+| `idleSuspend.enabled` | `false` | Suspend idle actors. Always `true` for task. |
 | `idleSuspend.idleMinutes`, `idleSuspend.schedule` | `10`, `"*/1 * * * *"` | How long to wait and how often to check. |
 | `registration.unregister` | `false` | Delete every actor of the instance when you remove it, also those created at run time. With `false`, the actors, their saved sessions and the atespace stay. |
 
@@ -116,6 +117,25 @@ Each pin has a default in the chart. Set one to use your own image.
 
 A credential has `secretName` and `key`, and optionally `header` (`Authorization`) and `prefix` (`Bearer `, or `Basic ` on `Authorization` for a git connector). `{user}` in `secretName` is the user name. URLs of a connector are https only.
 
+## task only
+
+`task` takes these fields:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `git.url`, `git.project` | required | The address of GitLab and the path of the one repo, such as `group/shop`. |
+| `git.secret` | required | `name` and `key` of a Secret with the base64 form of `<user>:<password>`. Use a deploy token with only `read_repository`. |
+| `packages.url`, `packages.paths`, `packages.secret` | none | The package server, the paths that an actor can read and the Secret, in the same form. Each path starts and ends with `/`. Set all three or none. |
+| `trustedCaPem` | none | A CA of GitLab and of the package server. |
+| `baseHost` | required | The host of a task is `<task id>.<baseHost>`. |
+| `access` | | The fields of `opencode.access`. |
+| `access.userHeader` | `X-Auth-Request-User` | The header of the login with the user. The gate compares it with `webUser` of the record. |
+| `contextLength`, `outputLength` | required | The limits of the model in tokens. |
+| `maxActiveMinutes` | `120` | Suspend an actor that is awake for this long, busy or not. |
+| `accounts.start`, `accounts.publish`, `accounts.cleanUp` | required | `namespace` and `name` of three different ServiceAccounts of your runners. |
+| `publishFrom` | `[]` | The NetworkPolicy senders that can read a bundle. With no entry, nobody can. |
+| `modelTo` | `[]` | The NetworkPolicy receivers of the model server. Required with a route. |
+
 ## Generated values
 
 You cannot set these.
@@ -123,12 +143,12 @@ You cannot set these.
 | Value | What the chart makes |
 |---|---|
 | Atespace | The key of the instance. |
-| Actor | `pr-agent` for pr-agent. The user name for opencode. |
+| Actor | `pr-agent` for pr-agent. The user name for opencode. For task, the pipeline makes `<task id>-<base commit>`. |
 | Applications | `<key>` and `<key>-<part>`. |
 | Projects | `ai-agents-stack` and `ai-agent-<key>`. |
-| Accounts | `<key>-deployer`, `<key>-registration`, `<key>-webhook`, `<key>-session-gate`, `<key>-idle-suspend`. |
+| Accounts | `<key>-deployer`, `<key>-registration`, `<key>-webhook`, `<key>-session-gate`, `<key>-task-gate`, `<key>-idle-suspend`. |
 | Trust lists | The owner of each atespace, the router allow-list and the credential policy. |
-| Internal values | The token between the shim and the actor, and the password between the session gate and the actor. |
+| Internal values | The token between the shim and the actor, and the password between the gate and the actor. |
 
 ## What the chart refuses
 
@@ -145,4 +165,6 @@ The command is offline and has limits. See [Check your values](../README.md#chec
 - A namespace that two instances share, or `argocd`, `default`, `ate-system` or `kube-*`.
 - Two instances that would make the same Application name or the same host.
 - An actor that is not smaller than a worker.
+- A task gateway that serves more than one model, or one with a route and no `task.modelTo`.
+- One account for two of `task.accounts`.
 - A `helmValues` field, or any other field that the schema does not list.
