@@ -32,7 +32,9 @@ metadata:
   name: {{ $name | quote }}
   labels: {{ toYaml $labels | nindent 4 }}
 spec:
-  replicas: {{ .Values.replicas }}
+  # The gate keeps in memory which actor wakes. Two pods would not agree, so there is one, also during a rollout.
+  replicas: 1
+  strategy: {type: Recreate}
   selector:
     matchLabels: {{ toYaml $labels | nindent 6 }}
   template:
@@ -59,8 +61,10 @@ spec:
             - {name: web, containerPort: 8080}
             - {name: publish, containerPort: 8081}
             - {name: probe, containerPort: 8082}
+            - {name: ready, containerPort: 8083}
           readinessProbe:
-            tcpSocket: {port: web}
+            httpGet: {path: /, port: ready}
+            periodSeconds: 2
           resources: {{ toYaml .Values.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false

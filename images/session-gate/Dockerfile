@@ -31,5 +31,5 @@ LABEL org.opencontainers.image.source="https://github.com/bbaliyan/kube-ai-agent
 COPY --from=build /out/session-gate /usr/local/bin/session-gate
 COPY --from=ui /ui /usr/share/session-gate/ui
 USER 65532:65532
-EXPOSE 8080 8081 8082
+EXPOSE 8080 8081 8082 8083
 ENTRYPOINT ["session-gate"]

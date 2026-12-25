@@ -23,7 +23,7 @@ serverPassword: opencode
 access:
   # Required. The /oauth2/auth address of oauth2-proxy, for example http://oauth2-proxy.auth.svc:4180/oauth2/auth.
   forwardAuthUrl: ""
-  # The header of the answer of forwardAuthUrl that names the user. It must equal webUser in the record of the task.
+  # The header of the answer of forwardAuthUrl that names the user. It starts with X- or Remote-. It must equal webUser in the record of the task.
   # Traefik replaces or removes this header on each request, so a client cannot send its own.
   userHeader: X-Auth-Request-User
   # Middlewares that run before the ForwardAuth, as {name, namespace}. They must not set userHeader.
@@ -49,8 +49,6 @@ allowFrom:
   publish: []
   # Port 8082, the busy probe: idle suspend.
   probe: []
-
-replicas: 2
 
 resources:
   requests: {cpu: 10m, memory: 64Mi}

@@ -185,7 +185,15 @@ const tests = {
     assert.equal(actorOf(SLEEPING).state, lab.SUSPENDED)
     assert.equal(routedTo(SLEEPING).length, 0)
     // The user of the task wakes it with a visit.
-    await openTask(SLEEPING)
+    const page = await openTask(SLEEPING)
+    assert.equal(actorOf(SLEEPING).state, lab.RUNNING)
+    // On the next visit, the service worker of the UI answers the page and the gate does not see it.
+    await page.evaluate(() => navigator.serviceWorker.ready.then(() => true))
+    await page.close()
+    actorOf(SLEEPING).state = lab.SUSPENDED
+    lab.cut(actorOf(SLEEPING))
+    const again = await openTask(SLEEPING)
+    assert.ok(await again.evaluate(() => performance.getEntriesByType('navigation')[0].workerStart > 0), 'the page came from the service worker')
     assert.equal(actorOf(SLEEPING).state, lab.RUNNING)
   },
 

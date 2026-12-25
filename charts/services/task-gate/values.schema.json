@@ -30,7 +30,7 @@
       "required": ["forwardAuthUrl", "userHeader"],
       "properties": {
         "forwardAuthUrl": {"type": "string", "pattern": "^https?://[^?#\\s]+$"},
-        "userHeader": {"type": "string", "pattern": "^[A-Za-z0-9-]+$"},
+        "userHeader": {"type": "string", "pattern": "^([Xx]|[Rr][Ee][Mm][Oo][Tt][Ee])-[A-Za-z0-9-]+$"},
         "middlewares": {"$ref": "#/definitions/middlewares"},
         "signInMiddlewares": {"$ref": "#/definitions/middlewares"},
         "entryPoints": {"type": "array", "minItems": 1, "items": {"type": "string"}},
@@ -46,7 +46,6 @@
         "probe": {"$ref": "#/definitions/peers"}
       }
     },
-    "replicas": {"type": "integer", "minimum": 1},
     "resources": {"type": "object"},
     "nodeSelector": {"type": "object"}
   }

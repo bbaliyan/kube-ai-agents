@@ -402,7 +402,8 @@ When you remove the last task instance, the chart goes too. Kubernetes then dele
 |---|---|---|
 | 8080 | The ingress, `allowFrom.web` | The web UI, and the API requests that a session needs. The list is in `images/session-gate/task_paths.go`. |
 | 8081 | The publisher, `allowFrom.publish` | `GET /tasks/<task ID>/bundle`: the file `.task/bundle` of the actor, up to 64 MiB. |
-| 8082 | Idle suspend, `allowFrom.probe` | The two busy probes of OpenCode. This port never wakes an actor. |
+| 8082 | Idle suspend, `allowFrom.probe` | The two busy probes of OpenCode, for an actor that runs. |
+| 8083 | The kubelet | Readiness: 200 while the task records are up to date. The Service does not have this port. |
 
 For each request on port 8080, the gate finds the task by the host and reads its [task record](#task-record). It forwards the request only if all of these are true:
 
@@ -414,7 +415,17 @@ For each request on port 8080, the gate finds the task by the host and reads its
 
 If a check fails, or its answer is not known, the gate refuses the request.
 
-The gate watches the records and lists them again every 5 seconds. If the last good list is older than 15 seconds, the gate refuses all tasks. Before the gate wakes an actor, it reads the record from the API server. When a task closes or expires, its open streams end in seconds.
+The gate watches the records and lists them again every 5 seconds. If the last good list is older than 15 seconds, the gate refuses all tasks and is not ready. It looks at the record again as the last step before it forwards a request. When a task closes or expires, its open streams end in seconds.
+
+These limits remain:
+
+- If the watch hangs, the gate can forward a request to a running actor for up to 15 seconds after its task closed. Before the gate wakes an actor, it reads the record from the API server.
+- If an actor is suspended between the state check and the forward, the request can wake it again. Port 8082 has this limit too. Idle suspend sends its probe before its suspend, in one process, so its own probe cannot do this.
+- The publisher can read the bundle of every open task of the instance.
+- The page is static and holds no data. The service worker of the UI keeps it in the browser, so it can load for a closed task, or for another user of the same browser profile. The gate still refuses every API request.
+- The web address must use port 443. The gate does not know a host with a port.
+
+The chart runs one pod, and a rollout stops the old pod first. The gate keeps in memory which actor wakes, so two pods would refuse some requests of a page that loads. A restart ends the open streams and stops the web address for some seconds. The UI connects again.
 
 A body can have 32 MiB, attachments included. The gate refuses every WebSocket. These parts of the UI do not work: the terminal, the artifact preview, the UI of plugins, goals, and undo, fork and revert.
 
@@ -427,9 +438,9 @@ To install it:
 3. Add `spiffe://cluster.local/ns/<namespace>/sa/<name>` to the router's `ingressAllowedSPIFFEIDs`.
 4. Grant `user:system:serviceaccount:<namespace>:<name>` the `viewer` role in the atespace, with `accessBindings` of the registration chart.
 5. Make a DNS record and a certificate for `*.<baseHost>`. Use a domain that has no other application.
-6. Set `atespace`, `baseHost`, `access.forwardAuthUrl` and `allowFrom`, then install the chart in the namespace of the records.
+6. Set `image` to the published image with its digest, and set `atespace`, `baseHost`, `access.forwardAuthUrl` and `allowFrom`, then install the chart in the namespace of the records.
 
-The gate trusts `access.userHeader`. Admit only the ingress in `allowFrom.web`. Traefik replaces or removes this header on each request.
+The gate trusts `access.userHeader`. The name must start with `X-` or `Remote-`, so it is no header that the actor gets. Admit only the ingress in `allowFrom.web`. Traefik replaces or removes this header on each request.
 
 The actor must start OpenCode in `/workspace/repo`, because the path of the bundle is relative to that directory.
 

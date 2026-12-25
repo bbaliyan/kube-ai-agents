@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"testing/iotest"
 	"time"
 
 	"github.com/andybalholm/brotli"
@@ -154,7 +155,7 @@ func newLab(t *testing.T) *lab {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.gate = &taskGate{records: newTaskRecords(client.Resource(agentTasks).Namespace("ns")), ate: l.actors,
+	l.gate = &taskGate{bundleTimeout: time.Minute, probeTimeout: time.Minute, records: newTaskRecords(client.Resource(agentTasks).Namespace("ns")), ate: l.actors,
 		router: limited(router.Client().Transport.(*http.Transport)), routerAddr: router.Listener.Addr().String(), atespace: "a",
 		baseHost: "tasks.example.test", userHeader: "X-Auth-Request-User", password: "pw", ui: ui, woke: map[string]time.Time{}}
 	ctx, stop := context.WithCancel(context.Background())
@@ -221,6 +222,14 @@ func (l *lab) refused(what string, got *http.Response, code int) {
 		l.Errorf("%s: %d requests reached the actor", what, n)
 	}
 	l.seen.Store(0)
+}
+
+// pastExpiry moves the clock over the end of the unchanged records, with a fresh local copy.
+func (l *lab) pastExpiry() {
+	l.gate.records.mu.Lock()
+	defer l.gate.records.mu.Unlock()
+	l.gate.records.now = func() time.Time { return time.Now().Add(61 * time.Minute) }
+	l.gate.records.proven = l.gate.records.now()
 }
 
 func (l *lab) sleepActor() { l.actorState(ateapi.ActorState_ACTOR_STATE_SUSPENDED) }
@@ -388,7 +397,7 @@ func TestARedirectOfTheActorIsAnError(t *testing.T) {
 }
 
 func TestOnlyPlainTypesKeepTheirType(t *testing.T) {
-	for in, want := range map[string]string{"application/json; charset=utf-8": "application/json; charset=utf-8", "text/event-stream": "text/event-stream", "image/png": "image/png",
+	for in, want := range map[string]string{"application/json; charset=utf-8": "application/json", "text/plain;x=1, text/html": "text/plain", `text/plain; x="`: "text/plain", "text/event-stream": "text/event-stream", "image/png": "image/png",
 		"text/html": "application/octet-stream", "image/svg+xml": "application/octet-stream", "text/javascript": "application/octet-stream", "": "application/octet-stream",
 		"application/jsonx": "application/octet-stream", "text/plain, text/html": "application/octet-stream", "Text/HTML": "application/octet-stream"} {
 		if got := safeType(in); got != want {
@@ -494,13 +503,7 @@ func TestAnOpenStreamEndsWhenTheTaskCloses(t *testing.T) {
 		"closed": func(l *lab) {
 			l.kube.events <- object{"type": "DELETED", "object": record(taskA, "ann", uidA, time.Now())}
 		},
-		"expired": func(l *lab) {
-			l.gate.records.mu.Lock()
-			o := l.gate.records.tasks[taskA]
-			o.expires = time.Now()
-			l.gate.records.tasks[taskA] = o
-			l.gate.records.mu.Unlock()
-		},
+		"expired": func(l *lab) { l.pastExpiry() },
 		"stale": func(l *lab) {
 			l.gate.records.mu.Lock()
 			l.gate.records.now = func() time.Time { return time.Now().Add(-time.Hour) }
@@ -570,11 +573,15 @@ func TestAnOpenTabDoesNotWakeTheActor(t *testing.T) {
 	for path := range backgroundRequests {
 		l.refused(path, l.send("GET", path), 503)
 	}
-	if got := l.send("GET", "/").StatusCode; got != 200 || l.seen.Load() != 0 {
-		t.Errorf("the page got %d and the actor %d requests", got, l.seen.Load())
+	if got := l.send("GET", "/").StatusCode; got != 200 {
+		t.Errorf("the page got %d", got)
 	}
-	if got := l.send("GET", "/api/info").StatusCode; got != 200 {
-		t.Errorf("after the user opened the page, the UI got %d", got)
+	// The service worker of the UI answers a second load, so the page itself can wake nothing.
+	l.refused("the page is no wake", l.send("GET", "/api/info"), 503)
+	for _, path := range []string{"/api/location", "/api/info"} { // what a page load sends
+		if got := l.send("GET", path).StatusCode; got != 200 {
+			t.Errorf("a page load got %d for %s", got, path)
+		}
 	}
 }
 
@@ -597,6 +604,94 @@ func TestATabDoesNotWakeTheActorAgainAfterAWakeAndASuspend(t *testing.T) {
 	l.seen.Store(0)
 	l.sleepActor()
 	l.refused("the event stream connects again", l.send("GET", "/api/event"), 503)
+}
+
+func TestATaskThatClosesWhileTheControlPlaneAnswersGetsNoRequest(t *testing.T) {
+	for name, end := range map[string]func(*lab){
+		"closed":        func(l *lab) { delete(l.gate.records.tasks, taskA) },
+		"another actor": func(l *lab) { o := l.gate.records.tasks[taskA]; o.actorUID = uidB; l.gate.records.tasks[taskA] = o },
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newLab(t)
+			l.gate.ate = getActor(func(ctx context.Context, in *ateapi.GetActorRequest) (*ateapi.Actor, error) {
+				l.gate.records.mu.Lock()
+				defer l.gate.records.mu.Unlock()
+				end(l)
+				return l.actors.GetActor(ctx, in)
+			})
+			l.refused("a running actor", l.send("POST", "/api/session"), 404)
+		})
+	}
+}
+
+type getActor func(context.Context, *ateapi.GetActorRequest) (*ateapi.Actor, error)
+
+func (f getActor) GetActor(ctx context.Context, in *ateapi.GetActorRequest, _ ...grpc.CallOption) (*ateapi.Actor, error) {
+	return f(ctx, in)
+}
+
+func TestARequestWithTwoFetchHeadersIsRefused(t *testing.T) {
+	l := newLab(t)
+	for _, name := range []string{"Sec-Fetch-Site", "Sec-Fetch-Dest"} {
+		r := browserRequest("GET", "/api/info")
+		r.Header.Add(name, "cross-site")
+		w := httptest.NewRecorder()
+		l.gate.web(w, r)
+		l.refused(name, w.Result(), 403)
+	}
+}
+
+func TestTheUserHeaderIsNoHeaderThatAnActorGets(t *testing.T) {
+	for _, name := range append([]string{"Authorization", "Cookie", "Host", "Origin", "User-Agent", "ate-target-actor", "Sec-Fetch-Site", "X-", ""}, forwardedHeaders...) {
+		if userHeaderName.MatchString(name) {
+			t.Errorf("%q is accepted", name)
+		}
+	}
+	for _, name := range []string{"X-Auth-Request-User", "x-forwarded-user", "Remote-User"} {
+		if !userHeaderName.MatchString(name) {
+			t.Errorf("%q is refused", name)
+		}
+	}
+}
+
+func TestTheGateIsReadyOnlyWithFreshRecords(t *testing.T) {
+	l := newLab(t)
+	ready := func() int {
+		w := httptest.NewRecorder()
+		l.gate.ready(w, plainGet("/"))
+		return w.Code
+	}
+	if got := ready(); got != 200 {
+		t.Errorf("got %d", got)
+	}
+	l.gate.records = newTaskRecords(nil)
+	if got := ready(); got != 503 {
+		t.Errorf("before the first list: got %d", got)
+	}
+}
+
+func TestATimeoutEndsAWriteToAClientThatDoesNotRead(t *testing.T) {
+	l := newLab(t)
+	l.gate.bundleTimeout, l.gate.probeTimeout = 300*time.Millisecond, 300*time.Millisecond
+	l.actor = func(w http.ResponseWriter, _ *http.Request) { _, _ = io.Copy(w, io.LimitReader(zeros{}, maxBundle)) }
+	done := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(done)
+		l.gate.bundle(w, r)
+	}))
+	defer server.Close()
+	conn, err := net.Dial("tcp", server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.(*net.TCPConn).SetReadBuffer(4 << 10)
+	fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: x\r\n\r\n", bundleURI)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Error("the write still blocks")
+	}
 }
 
 func TestAWakeAsksTheAPIServerForTheRecord(t *testing.T) {
@@ -697,6 +792,11 @@ func TestThePublisherReadsOneFileOfAnOpenTask(t *testing.T) {
 	w = httptest.NewRecorder()
 	l.gate.bundle(w, plainGet(bundleURI))
 	l.refused("a task that has just closed", w.Result(), 404)
+	l.kube.set(func() { l.kube.records[taskA] = record(taskA, "ann", uidA, time.Now().Add(time.Hour)) })
+	l.pastExpiry()
+	w = httptest.NewRecorder()
+	l.gate.bundle(w, plainGet(bundleURI))
+	l.refused("an expired task", w.Result(), 404)
 }
 
 func TestABundleThatIsTooLargeOrARedirectIsAnError(t *testing.T) {
@@ -726,7 +826,20 @@ func TestABundleThatIsTooLargeOrARedirectIsAnError(t *testing.T) {
 	}
 }
 
-func TestTheProbeIsTwoRequestsAndNeverWakesAnActor(t *testing.T) {
+func TestABundleThatBreaksOffAtTheLimitIsNotComplete(t *testing.T) {
+	for name, c := range map[string]struct {
+		end  error
+		good bool
+	}{"a read error": {io.ErrUnexpectedEOF, false}, "the end": {io.EOF, true}} {
+		body := io.NopCloser(io.MultiReader(strings.NewReader("1234"), iotest.ErrReader(c.end)))
+		err := limitedAnswer(httptest.NewRecorder(), "x/y", 4)(&http.Response{StatusCode: 200, ContentLength: -1, Body: body})
+		if (err == nil) != c.good {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+}
+
+func TestTheProbeIsTwoRequestsAndRefusesASuspendedActor(t *testing.T) {
 	l := newLab(t)
 	probe := func(uri string, headers ...string) *http.Response {
 		w := httptest.NewRecorder()
@@ -748,6 +861,6 @@ func TestTheProbeIsTwoRequestsAndNeverWakesAnActor(t *testing.T) {
 		l.refused(target, probe(probeRequests[0], "ate-target-actor", target), 404)
 	}
 	l.sleepActor()
-	l.gate.wake(taskA) // the user has just opened the page
+	l.gate.wake(taskA) // a request of the user has just woken it
 	l.refused("a suspended actor", probe(probeRequests[0], "ate-target-actor", "a/"+actorA), 503)
 }

@@ -34,6 +34,28 @@ tests:
       - equal: {path: 'spec.routes[1].match', value: 'HostRegexp(`^t[0-9a-f]{12}\.tasks\.example\.test$`)'}
       - equal: {path: 'spec.routes[1].middlewares', value: [{name: a-task-gate-auth}]}
       - equal: {path: spec.tls, value: {}}
+  - it: runs one gate, also during a rollout
+    template: templates/task-gate.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal: {path: spec.replicas, value: 1}
+      - equal: {path: spec.strategy, value: {type: Recreate}}
+  - it: refuses a number of replicas
+    set:
+      replicas: 2
+    asserts:
+      - failedTemplate: {}
+  - it: is ready only with fresh records
+    template: templates/task-gate.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal: {path: 'spec.template.spec.containers[0].readinessProbe.httpGet', value: {path: /, port: ready}}
+      - contains: {path: 'spec.template.spec.containers[0].ports', content: {name: ready, containerPort: 8083}}
+  - it: refuses a user header that the actor would get
+    set:
+      access.userHeader: Accept
+    asserts:
+      - failedTemplate: {}
   - it: cannot write a task record
     template: templates/task-gate.yaml
     documentSelector: {path: kind, value: Role}

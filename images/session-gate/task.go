@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -22,16 +23,16 @@ import (
 )
 
 const (
-	maxUpload     = 32 << 20 // the body of one request of the browser, attachments included
-	maxBundle     = 64 << 20
-	bundleTimeout = 5 * time.Minute
-	probeTimeout  = 30 * time.Second
+	maxUpload = 32 << 20 // the body of one request of the browser, attachments included
+	maxBundle = 64 << 20
 	// recheck is how often an open request looks at its record again.
 	recheck = time.Second
 )
 
 // taskGate is the only way to the actors of the type task. Every actor and all of its answers are hostile.
 type taskGate struct {
+	bundleTimeout, probeTimeout time.Duration
+
 	records              *taskRecords
 	ate                  actorGetter
 	router               http.RoundTripper
@@ -41,7 +42,7 @@ type taskGate struct {
 	ui                   http.Handler
 
 	mu   sync.Mutex
-	woke map[string]time.Time // task ID -> when the user last opened the page or sent a request that wakes the actor
+	woke map[string]time.Time // task ID -> when a request last woke the actor
 }
 
 func taskMain(args []string) {
@@ -66,6 +67,9 @@ func taskMain(args []string) {
 				return fmt.Errorf("-%s is required", name)
 			}
 		}
+		if !userHeaderName.MatchString(*userHeader) {
+			return fmt.Errorf("-user-header %q must start with X- or Remote-", *userHeader)
+		}
 		files, err := loadUI(os.DirFS(*ui))
 		if err != nil {
 			return err
@@ -84,13 +88,14 @@ func taskMain(args []string) {
 			return err
 		}
 		g := &taskGate{
+			bundleTimeout: 5 * time.Minute, probeTimeout: 30 * time.Second,
 			records: newTaskRecords(client.Resource(agentTasks).Namespace(*namespace)),
 			ate:     ate, router: limited(routerTransport(*router, *routerCert, *routerCA)), routerAddr: *router, atespace: *atespace, baseHost: *baseHost,
 			userHeader: *userHeader, password: *password, ui: files, woke: map[string]time.Time{},
 		}
 		go g.records.run(context.Background())
 		failed := make(chan error)
-		for addr, h := range map[string]http.HandlerFunc{":8080": g.web, ":8081": g.bundle, ":8082": g.probe} {
+		for addr, h := range map[string]http.HandlerFunc{":8080": g.web, ":8081": g.bundle, ":8082": g.probe, ":8083": g.ready} {
 			srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 			go func() { failed <- srv.ListenAndServe() }()
 		}
@@ -99,6 +104,16 @@ func taskMain(args []string) {
 	}()
 	slog.Error("task gate", "err", err)
 	os.Exit(1)
+}
+
+// Every other name could be one that the gate forwards to the actor, or one that a browser or a proxy sets.
+var userHeaderName = regexp.MustCompile(`^(?i:X|Remote)-[A-Za-z0-9-]+$`)
+
+// ready answers the kubelet (port 8083): the gate refuses all tasks while its records are not up to date.
+func (g *taskGate) ready(w http.ResponseWriter, _ *http.Request) {
+	if !g.records.fresh() {
+		http.Error(w, errStale.Error(), http.StatusServiceUnavailable)
+	}
 }
 
 // limited sets the limits for a hostile actor, which can answer never or with endless headers.
@@ -146,9 +161,6 @@ func (g *taskGate) web(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 	path := rawPath(r)
 	if !strings.HasPrefix(path, "/api/") {
-		if path == "/" && r.Method == http.MethodGet {
-			g.wake(id)
-		}
 		g.ui.ServeHTTP(w, r)
 		return
 	}
@@ -182,12 +194,12 @@ func (g *taskGate) fromOwnPage(r *http.Request, origin string) error {
 			return refusal{http.StatusForbidden, "another origin"}
 		}
 	}
-	if h.Get("Sec-Fetch-Site") != "same-origin" {
+	if site := h.Values("Sec-Fetch-Site"); len(site) != 1 || site[0] != "same-origin" {
 		return refusal{http.StatusForbidden, "not from the page of the task"}
 	}
 	// Any other destination, such as a document, a frame, a script or a worker, gives the content of the actor a use
 	// beyond data.
-	if d := h.Get("Sec-Fetch-Dest"); d != "empty" && d != "image" {
+	if d := h.Values("Sec-Fetch-Dest"); len(d) != 1 || d[0] != "empty" && d[0] != "image" {
 		return refusal{http.StatusForbidden, "the answer of an actor is data only"}
 	}
 	if len(h.Values("Service-Worker")) > 0 {
@@ -260,8 +272,13 @@ var forwardedHeaders = []string{"Accept", "Content-Type", "Range", "Last-Event-I
 // It is not a httputil.ReverseProxy, because that passes on the 1xx answers and the trailers of a hostile actor.
 func (g *taskGate) forward(w http.ResponseWriter, r *http.Request, t task, uri string, body io.ReadCloser, answer func(*http.Response) error) {
 	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
-	go g.cutWhenClosed(ctx, cancel, http.NewResponseController(w), t)
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		g.cutWhenClosed(ctx, cancel, http.NewResponseController(w), t)
+	}()
+	// The server may use the connection for another request after this one, so no deadline may come later.
+	defer func() { cancel(); <-watched }()
 
 	u, err := url.ParseRequestURI(uri)
 	if err != nil {
@@ -287,6 +304,11 @@ func (g *taskGate) forward(w http.ResponseWriter, r *http.Request, t task, uri s
 	out.Header.Set("ate-target-actor", g.atespace+"/"+t.actor)
 	out.SetBasicAuth("opencode", g.password)
 
+	// The task can have closed since the first look, for example while the control plane answered.
+	if now, err := g.records.find(t.id); err != nil || now != t {
+		refuse(w, t.id, cmp.Or(err, errNoTask))
+		return
+	}
 	in, err := g.router.RoundTrip(out)
 	if err != nil {
 		if errors.As(err, new(*http.MaxBytesError)) {
@@ -309,33 +331,40 @@ func (g *taskGate) forward(w http.ResponseWriter, r *http.Request, t task, uri s
 	}
 }
 
-// cutWhenClosed ends an open request, such as the event stream, when the task closes or expires, or when the gate can
-// no longer tell.
+// cutWhenClosed ends an open request, such as the event stream, when the task closes or expires, when the gate can no
+// longer tell, or when the time of the request is up.
 func (g *taskGate) cutWhenClosed(ctx context.Context, cancel context.CancelFunc, client *http.ResponseController, t task) {
 	tick := time.NewTicker(recheck)
 	defer tick.Stop()
+	// A client that does not read blocks a write, and a cancelled context does not end that.
+	cut := func() {
+		cancel()
+		_ = client.SetWriteDeadline(time.Now())
+		_ = client.SetReadDeadline(time.Now())
+	}
 	for {
 		select {
 		case <-ctx.Done():
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				cut()
+			}
 			return
 		case <-tick.C:
 			if now, err := g.records.find(t.id); err != nil || now != t {
-				cancel()
-				// A client that does not read blocks a write, and a cancelled context does not end that.
-				_ = client.SetWriteDeadline(time.Now())
-				_ = client.SetReadDeadline(time.Now())
+				cut()
 				return
 			}
 		}
 	}
 }
 
-// Types that a browser shows as data. Any other answer of an actor, HTML and SVG included, is bytes.
+// Types that a browser shows as data. Any other answer of an actor, HTML and SVG included, is bytes. The parameters
+// stay behind: a browser reads the last type of a list, and a parameter can hide one.
 var dataTypes = regexp.MustCompile(`^(application/json|text/event-stream|text/plain|image/(png|jpeg|gif|webp))( *;.*)?$`)
 
 func safeType(contentType string) string {
-	if dataTypes.MatchString(contentType) {
-		return contentType
+	if m := dataTypes.FindStringSubmatch(contentType); m != nil {
+		return m[1]
 	}
 	return "application/octet-stream"
 }
@@ -400,7 +429,7 @@ func (g *taskGate) bundle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r = plainRequest(r)
-	ctx, cancel := context.WithTimeout(r.Context(), bundleTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), g.bundleTimeout)
 	defer cancel()
 	r = r.WithContext(ctx)
 	t, err := g.records.find(match[1])
@@ -419,7 +448,7 @@ func (g *taskGate) bundle(w http.ResponseWriter, r *http.Request) {
 
 var probeRequests = []string{"/api/session/active", "/api/session?limit=1"}
 
-// probe answers whether a running actor is busy (port 8082). It never wakes one.
+// probe answers whether a running actor is busy (port 8082). It does not wait for a suspended one.
 func (g *taskGate) probe(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet || !slices.Contains(probeRequests, r.RequestURI) {
 		refuse(w, "", refusal{http.StatusNotFound, "not a probe request"})
@@ -444,7 +473,7 @@ func (g *taskGate) probe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r = plainRequest(r)
-	ctx, cancel := context.WithTimeout(r.Context(), probeTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), g.probeTimeout)
 	defer cancel()
 	g.forward(w, r.WithContext(ctx), t, r.RequestURI, nil, limitedAnswer(w, "application/json", 1<<20))
 }
@@ -475,8 +504,10 @@ func limitedAnswer(w http.ResponseWriter, contentType string, limit int64) func(
 			return err
 		}
 		if n == limit {
-			if extra, _ := in.Body.Read(make([]byte, 1)); extra > 0 {
+			if _, err := io.ReadFull(in.Body, make([]byte, 1)); err == nil {
 				return fmt.Errorf("the answer is larger than %d bytes", limit)
+			} else if err != io.EOF {
+				return err
 			}
 		}
 		return nil

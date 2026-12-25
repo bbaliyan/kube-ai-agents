@@ -54,6 +54,12 @@ func newTaskRecords(api dynamic.ResourceInterface) *taskRecords {
 	return &taskRecords{api: api, now: time.Now, tasks: map[string]task{}}
 }
 
+func (r *taskRecords) fresh() bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.now().Sub(r.proven) <= maxAge
+}
+
 // find returns the task when its record exists and has not expired.
 func (r *taskRecords) find(id string) (task, error) {
 	r.mu.RLock()
