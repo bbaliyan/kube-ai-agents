@@ -95,8 +95,7 @@ func taskMain(args []string) {
 		}
 		go g.records.run(context.Background())
 		failed := make(chan error)
-		for addr, h := range map[string]http.HandlerFunc{":8080": g.web, ":8081": g.bundle, ":8082": g.probe, ":8083": g.ready} {
-			srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+		for _, srv := range g.servers() {
 			go func() { failed <- srv.ListenAndServe() }()
 		}
 		slog.Info("serving", "atespace", *atespace, "base-host", *baseHost, "ui files", len(files))
@@ -104,6 +103,17 @@ func taskMain(args []string) {
 	}()
 	slog.Error("task gate", "err", err)
 	os.Exit(1)
+}
+
+func (g *taskGate) servers() (list []*http.Server) {
+	for _, s := range []struct {
+		addr    string
+		handler http.HandlerFunc
+		limit   time.Duration // of a whole request, for a client that does not read or send. The web address has streams.
+	}{{":8080", g.web, 0}, {":8081", g.bundle, g.bundleTimeout}, {":8082", g.probe, g.probeTimeout}, {":8083", g.ready, 10 * time.Second}} {
+		list = append(list, &http.Server{Addr: s.addr, Handler: s.handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, ReadTimeout: s.limit, WriteTimeout: s.limit})
+	}
+	return list
 }
 
 // Every other name could be one that the gate forwards to the actor, or one that a browser or a proxy sets.
@@ -172,14 +182,15 @@ func (g *taskGate) web(w http.ResponseWriter, r *http.Request) {
 		refuse(w, id, err)
 		return
 	}
-	mayWake := !(r.Method == http.MethodGet && backgroundRequests[path]) || g.waking(id)
-	asleep, err := g.checkActor(r.Context(), t, mayWake)
+	background := r.Method == http.MethodGet && backgroundRequests[path]
+	asleep, err := g.checkActor(r.Context(), t, !background || g.waking(id))
 	if err != nil {
 		refuse(w, id, err)
 		return
 	}
-	// A request to a running actor must not open the wake window: a busy tab would then wake the actor after a suspend.
-	if asleep {
+	// Only a request of the user that finds the actor asleep opens the wake window. A busy tab would wake the actor
+	// after a suspend, and a tab that reconnects would renew the window without an end when the wake fails.
+	if asleep && !background {
 		g.wake(id)
 	}
 	g.forward(w, r, t, r.RequestURI, http.MaxBytesReader(w, r.Body, maxUpload), browserAnswer(w))
@@ -331,27 +342,21 @@ func (g *taskGate) forward(w http.ResponseWriter, r *http.Request, t task, uri s
 	}
 }
 
-// cutWhenClosed ends an open request, such as the event stream, when the task closes or expires, when the gate can no
-// longer tell, or when the time of the request is up.
+// cutWhenClosed ends an open request, such as the event stream, when the task closes or expires, or when the gate can
+// no longer tell.
 func (g *taskGate) cutWhenClosed(ctx context.Context, cancel context.CancelFunc, client *http.ResponseController, t task) {
 	tick := time.NewTicker(recheck)
 	defer tick.Stop()
-	// A client that does not read blocks a write, and a cancelled context does not end that.
-	cut := func() {
-		cancel()
-		_ = client.SetWriteDeadline(time.Now())
-		_ = client.SetReadDeadline(time.Now())
-	}
 	for {
 		select {
 		case <-ctx.Done():
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				cut()
-			}
 			return
 		case <-tick.C:
 			if now, err := g.records.find(t.id); err != nil || now != t {
-				cut()
+				cancel()
+				// A client that does not read blocks a write, and a cancelled context does not end that.
+				_ = client.SetWriteDeadline(time.Now())
+				_ = client.SetReadDeadline(time.Now())
 				return
 			}
 		}

@@ -670,27 +670,78 @@ func TestTheGateIsReadyOnlyWithFreshRecords(t *testing.T) {
 	}
 }
 
-func TestATimeoutEndsAWriteToAClientThatDoesNotRead(t *testing.T) {
-	l := newLab(t)
-	l.gate.bundleTimeout, l.gate.probeTimeout = 300*time.Millisecond, 300*time.Millisecond
-	l.actor = func(w http.ResponseWriter, _ *http.Request) { _, _ = io.Copy(w, io.LimitReader(zeros{}, maxBundle)) }
-	done := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer close(done)
-		l.gate.bundle(w, r)
-	}))
-	defer server.Close()
-	conn, err := net.Dial("tcp", server.Listener.Addr().String())
-	if err != nil {
-		t.Fatal(err)
+// oneConn is a listener with one connection.
+type oneConn chan net.Conn
+
+func (l oneConn) Accept() (net.Conn, error) {
+	if c, ok := <-l; ok {
+		return c, nil
 	}
-	defer conn.Close()
-	_ = conn.(*net.TCPConn).SetReadBuffer(4 << 10)
-	fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: x\r\n\r\n", bundleURI)
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Error("the write still blocks")
+	return nil, net.ErrClosed
+}
+func (l oneConn) Close() error   { return nil }
+func (l oneConn) Addr() net.Addr { return &net.TCPAddr{} }
+
+func TestAClientThatDoesNotReadOrSendCannotHoldAConnection(t *testing.T) {
+	const halfBody = "Content-Length: 9\r\n"
+	for name, c := range map[string]struct {
+		port        int
+		uri, header string
+		size        int64
+		reads       bool
+	}{
+		"a bundle that nobody reads":        {1, bundleURI, "", maxBundle, false},
+		"a small bundle that nobody reads":  {1, bundleURI, "", 10, false},
+		"a bundle request with half a body": {1, bundleURI, halfBody, 10, true},
+		"a probe that nobody reads":         {2, probeRequests[0], "", 10, false},
+		"a probe request with half a body":  {2, probeRequests[0], halfBody, 10, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newLab(t)
+			l.gate.bundleTimeout, l.gate.probeTimeout = 500*time.Millisecond, 500*time.Millisecond
+			l.actor = func(w http.ResponseWriter, _ *http.Request) { _, _ = io.Copy(w, io.LimitReader(zeros{}, c.size)) }
+			closed := make(chan struct{})
+			server := l.gate.servers()[c.port]
+			server.ConnState = func(_ net.Conn, s http.ConnState) {
+				if s == http.StateClosed {
+					close(closed)
+				}
+			}
+			client, conn := net.Pipe() // no buffer, so each write waits for the client
+			defer client.Close()
+			listener := make(oneConn, 1)
+			listener <- conn
+			close(listener)
+			go server.Serve(listener)
+			fmt.Fprintf(client, "GET %s HTTP/1.1\r\nHost: x\r\nate-target-actor: a/%s\r\n%s\r\n", c.uri, actorA, c.header)
+			if c.reads {
+				go func() { _, _ = io.Copy(io.Discard, client) }()
+			}
+			select {
+			case <-closed:
+			case <-time.After(3 * time.Second):
+				t.Error("the connection is still open")
+			}
+		})
+	}
+}
+
+func TestATabDoesNotRenewTheWakeWindow(t *testing.T) {
+	l := newLab(t)
+	l.sleepActor()
+	l.send("POST", "/api/session")
+	opened := time.Now().Add(time.Second - wakeWindow)
+	l.gate.mu.Lock()
+	l.gate.woke[taskA] = opened
+	l.gate.mu.Unlock()
+	// The wake fails, so the actor stays suspended while the tab connects again.
+	if got := l.send("GET", "/api/event").StatusCode; got != 200 {
+		t.Errorf("in the window: got %d", got)
+	}
+	l.gate.mu.Lock()
+	defer l.gate.mu.Unlock()
+	if got := l.gate.woke[taskA]; !got.Equal(opened) {
+		t.Errorf("the tab moved the window by %s", got.Sub(opened))
 	}
 }
 
