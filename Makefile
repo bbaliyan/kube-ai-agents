@@ -67,8 +67,9 @@ test-scripts:
 	bash charts/services/idle-suspend/tests/idle_suspend_test.sh
 	tests/render.sh
 
-# The pipelines of pipelines/ are checked against the CI schema of one GitLab release.
-GITLAB_SCHEMA        := https://gitlab.com/gitlab-org/gitlab/-/raw/v18.11.0-ee/app/assets/javascripts/editor/schema/ci.json
+# The pipelines of pipelines/ are checked against the CI schema of one GitLab release. gitlab.com limits the requests of
+# shared CI runners, so the file comes from the public mirror of GitLab through a CDN. The checksum proves the content.
+GITLAB_SCHEMA        := https://cdn.jsdelivr.net/gh/gitlabhq/gitlabhq@v18.11.0/app/assets/javascripts/editor/schema/ci.json
 GITLAB_SCHEMA_SHA256 := fe7dcbabd9e0b441b59395a335d5cd480a770b90d9707f2511969a1564066a53
 
 lint-pipelines:
