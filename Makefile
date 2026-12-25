@@ -39,7 +39,7 @@ UNIT_CHARTS  := $(foreach chart,$(CHARTS),$(if $(wildcard $(chart)/tests/*_test.
 YAML_FILES   := $(shell find charts \( -name Chart.yaml -o -name values.yaml -o -path '*/tests/*.yaml' \) | sort) $(wildcard tests/values/*/*.yaml)
 
 lint-yaml:
-	yamllint -d '{extends: relaxed, rules: {line-length: disable}}' .github/workflows renovate.json examples $(YAML_FILES)
+	yamllint -d '{extends: relaxed, rules: {line-length: disable}}' .github/workflows renovate.json examples pipelines $(YAML_FILES)
 
 # Lint every chart and validate what it renders. Argo CD, External Secrets and Prometheus own most of the
 # kinds, and no catalog has a schema for all of them, so a missing schema is skipped.
@@ -67,8 +67,13 @@ test-scripts:
 	bash charts/services/idle-suspend/tests/idle_suspend_test.sh
 	tests/render.sh
 
+# The pipelines of pipelines/ are checked against the CI schema of one GitLab release.
+GITLAB_SCHEMA        := https://gitlab.com/gitlab-org/gitlab/-/raw/v18.11.0-ee/app/assets/javascripts/editor/schema/ci.json
+GITLAB_SCHEMA_SHA256 := fe7dcbabd9e0b441b59395a335d5cd480a770b90d9707f2511969a1564066a53
+
 lint-pipelines:
 	$(CHECKS)/pipeline-lint.sh .
+	curl -sSfL --retry 3 $(GITLAB_SCHEMA) | python3 tests/pipelines/lint.py $(GITLAB_SCHEMA_SHA256)
 
 lint-renovate:
 	python3 -c "import json; json.load(open('renovate.json'))"

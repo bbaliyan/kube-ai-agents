@@ -103,11 +103,11 @@ def rebuild(base_pack, base, bundle, task, output, rules, max_bytes, max_objects
 def main():
     enter("rebuild", read=("base", "fetch"), write="rebuild")
     limit_job()
-    with open("base/commit") as file:
+    with open("base/baseCommit") as file:
         base = file.read().strip()
     if not settings.COMMIT.fullmatch(base):
         raise Refused("the base commit is not valid")
     count = rebuild(
-        "base/pack", base, "fetch/bundle", settings.text("TASK_ID", pattern=settings.TASK_ID), "rebuild/pack",
+        "base/pack", base, "fetch/bundle", settings.task_id(), "rebuild/pack",
         Rules.from_environment(), settings.number("TASK_MAX_BUNDLE_BYTES", 20 << 20), settings.number("TASK_MAX_OBJECTS", 20000))
     print(f"One commit with {count} changed files is ready for the push.")

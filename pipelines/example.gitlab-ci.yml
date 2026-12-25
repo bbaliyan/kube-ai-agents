@@ -1,0 +1,34 @@
+# The CI file of one instance. Keep it in a project that only the platform owners can change, and name it in the control
+# project as `demo.yml@platform/task-pipelines` (Settings > CI/CD > General pipelines > CI/CD configuration file).
+# The inputs of this file are the form that a person sees in "New pipeline".
+spec:
+  inputs:
+    action:
+      options: [start, publish]
+      default: start
+    ticket:
+      description: The number of the ticket, for start.
+      regex: ^([1-9][0-9]{0,8})?$
+      default: ""
+    task:
+      description: The ID of the task, for publish.
+      regex: ^(t[0-9a-f]{12})?$
+      default: ""
+---
+include:
+  - project: platform/kube-ai-agents
+    ref: 0123456789abcdef0123456789abcdef01234567
+    file: /pipelines/task.gitlab-ci.yml
+    inputs:
+      action: $[[ inputs.action ]]
+      ticket: "$[[ inputs.ticket ]]"
+      task: "$[[ inputs.task ]]"
+      image: registry.example.test/task-tools@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      instance: demo
+      namespace: ai-agents-demo
+      base-host: tasks.example.test
+      gate-url: http://task-gate.ai-agents-demo.svc:8081
+      gitlab-url: https://gitlab.example.test
+      project: team/repo
+      control-project-id: "20"
+      audit-issue: "1"
