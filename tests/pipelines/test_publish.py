@@ -1,7 +1,10 @@
 """base, fetch, rebuild and push with a real Git server over TLS."""
 
 from support import TASK
-from world import BRANCH, PublishCase
+from world import BRANCH, PublishCase, foreign_request
+
+AGENT = {"GIT_AUTHOR_NAME": "Task agent", "GIT_AUTHOR_EMAIL": "task-agent@noreply.invalid"}
+BOTH = AGENT | {name.replace("AUTHOR", "COMMITTER"): value for name, value in AGENT.items()}
 
 
 class Publish(PublishCase):
@@ -55,24 +58,162 @@ class Publish(PublishCase):
         self.assertEqual(self.branch(), first)
 
     def test_a_request_of_a_fork_does_not_count(self):
-        self.gitlab.merge_requests.append({"iid": 1, "source_branch": BRANCH, "state": "closed", "source_project_id": 9, "target_project_id": 1})
+        self.gitlab.merge_requests.append(foreign_request("closed", source_project_id=9, author={"id": 900}))
         self.publish({"src/app.py": "1\n"})
         self.assertIsNotNone(self.branch())
 
+    def test_a_closed_request_of_another_person_does_not_count(self):
+        self.gitlab.merge_requests.append(foreign_request("closed"))
+        self.publish({"src/app.py": "1\n"})
+        self.assertIsNotNone(self.branch())
+
+    def move_branch(self, commit):
+        self.project.git("update-ref", f"refs/heads/{BRANCH}", commit)
+
+    def amended(self, content):
+        """`git commit --amend` of a person: the author and the parent stay, the committer is the person."""
+        tree = self.project.tree(self.project.files | {"src/app.py": content})
+        return self.project.git("commit-tree", tree, "-p", self.project.base, data=f"Task {TASK}\n", env=AGENT)
+
     def test_the_commit_of_a_person_is_not_removed(self):
-        by_hand = self.project.change({"src/app.py": "by hand\n"})
-        self.project.git("update-ref", f"refs/heads/{BRANCH}", by_hand)
+        self.publish({"src/app.py": "1\n"})
+        self.prepare({"src/app.py": "2\n"})
+        ours = self.branch()
+        for label, commit in (
+            ("new commit", self.project.change({"src/app.py": "by hand\n"})), ("amend", self.amended("by hand\n")),
+            ("on top", self.project.git("commit-tree", f"{ours}^{{tree}}", "-p", ours, data="x\n", env=BOTH)),
+        ):
+            with self.subTest(label=label):
+                self.move_branch(commit)
+                self.refused("push", "a person pushed")
+                self.assertEqual(self.branch(), commit)
+
+    def test_a_branch_that_this_pipeline_did_not_make(self):
+        """Its request can have another target, and its commit can look like ours."""
+        bait = self.project.git("commit-tree", self.project.tree(self.project.files), "-p", self.project.base, data="x\n", env=BOTH)
+        self.move_branch(bait)
         self.prepare()
-        self.refused("push", "a person pushed")
-        self.assertEqual(self.branch(), by_hand)
+        self.refused("push", "opened no merge request")
+        self.gitlab.merge_requests.append(foreign_request("opened", target_branch="release", description="/merge"))
+        self.refused("push", "opened no merge request")
+        self.assertEqual((self.branch(), self.gitlab.notes), (bait, {}))
+
+    def test_every_open_request_of_the_branch_is_a_draft_before_and_after_the_push(self):
+        self.publish({"src/app.py": "1\n"})
+        requests = self.gitlab.merge_requests
+        requests[0] |= {"draft": False, "title": "Ready"}
+        requests.insert(0, foreign_request("opened", title="Draft: decoy", draft=True))
+        requests += [foreign_request("opened", iid=60 + number) for number in range(120)]
+        requests.append(foreign_request("closed", iid=300))
+        self.prepare({"src/app.py": "2\n"})
+        drafts = []
+
+        def on_push():
+            drafts.append([item["draft"] for item in requests if item["state"] == "opened"])
+            for item in requests:
+                item |= {"draft": False, "title": "Ready"}
+
+        self.gitlab.on_push = on_push
+        self.ok("push")
+        self.assertEqual(drafts, [[True] * 122])
+        self.assertEqual({item["draft"] for item in requests if item["state"] == "opened"}, {True})
+        self.assertFalse(requests[-1]["draft"])
+
+    def test_a_request_that_ends_just_before_the_push(self):
+        self.publish({"src/app.py": "1\n"})
+        first = self.branch()
+        self.prepare({"src/app.py": "2\n"})
+        self.gitlab.on_fetch = lambda: self.gitlab.merge_requests[0].update(state="merged")
+        pushes = []
+        self.gitlab.on_push = lambda: pushes.append(1)
+        self.refused("push", "merged or closed")
+        self.assertEqual((self.branch(), pushes), (first, []))
+
+    def test_a_task_that_ends_just_before_the_push(self):
+        self.prepare()
+        self.gitlab.on_fetch = lambda: self.cluster.change(tasks={})
+        pushes = []
+        self.gitlab.on_push = lambda: pushes.append(1)
+        self.refused("push", "NotFound")
+        self.assertEqual((self.branch(), pushes), (None, []))
+
+    def test_a_request_or_a_task_that_ends_during_the_push_brings_the_old_commit_back(self):
+        self.publish({"src/app.py": "1\n"})
+        first, tasks = self.branch(), self.cluster.read()["tasks"]
+        for label, end, message in (
+            ("closed", lambda: self.gitlab.merge_requests[0].update(state="closed"), "merged or closed"),
+            ("clean-up", lambda: self.cluster.change(tasks={}), "NotFound"),
+        ):
+            with self.subTest(label=label):
+                self.prepare({"src/app.py": f"{label}\n"})
+                tips = []
+
+                def on_push(end=end, tips=tips):
+                    tips.append(self.branch())
+                    end()
+
+                self.gitlab.on_push = on_push
+                self.refused("push", message)
+                # One push for the new commit and one for the way back.
+                self.assertEqual((len(tips), tips[0], self.branch()), (2, first, first))
+                self.assertNotEqual(tips[1], first)
+                self.gitlab.on_push = lambda: None
+                self.gitlab.merge_requests[0]["state"] = "opened"
+                self.cluster.change(tasks=tasks)
+
+    def test_the_way_back_does_not_remove_a_later_commit_of_a_person(self):
+        self.publish({"src/app.py": "1\n"})
+        by_hand = self.amended("by hand\n")
+        self.prepare({"src/app.py": "2\n"})
+        pushes = []
+
+        def before_push():
+            pushes.append(1)
+            if len(pushes) == 1:
+                self.gitlab.on_push = lambda: self.gitlab.merge_requests[0].update(state="closed")
+            else:
+                self.move_branch(by_hand)
+
+        self.gitlab.before_push = before_push
+        self.refused("push", "the branch changed in the meantime")
+        self.assertEqual((len(pushes), self.branch()), (2, by_hand))
+
+    def test_a_first_publish_that_fails_leaves_no_branch_and_can_run_again(self):
+        self.prepare()
+        self.gitlab.fail = {("POST", "merge_requests"): 500}
+        self.refused("push", "GitLab answered 500")
+        self.assertIsNone(self.branch())
+        self.gitlab.fail = {}
+        self.ok("push")
+        self.assertIsNotNone(self.branch())
+
+    def test_a_missing_note_is_written_on_the_next_publish(self):
+        self.prepare()
+        self.gitlab.fail = {("POST", "issues/1/"): 500}
+        self.refused("push", "GitLab answered 500")
+        self.assertEqual((len(self.gitlab.merge_requests), self.gitlab.notes), (1, {}))
+        self.gitlab.fail = {}
+        # The same text of another person, on a full first page, is not our note.
+        text = f"Task `{TASK}`: merge request !1"
+        self.gitlab.notes = {number: {"id": number, "issue": 1, "body": text, "author": {"id": 43}} for number in range(100)}
+        for _ in range(2):
+            self.ok("push")
+            ours = [(note["issue"], note["body"]) for note in self.gitlab.notes.values() if note["author"]["id"] == 900]
+            self.assertEqual(ours, [(1, text), (7, text)])
 
     def test_a_push_of_a_person_at_the_same_time_wins(self):
         by_hand = self.project.change({"src/app.py": "by hand\n"})
         self.prepare()
         for moment in ("before_push", "on_push"):
             with self.subTest(moment=moment):
-                setattr(self.gitlab, moment, lambda: self.project.git("update-ref", f"refs/heads/{BRANCH}", by_hand))
+                tries = []
+
+                def push_by_hand(tries=tries):
+                    tries.append(1)
+                    self.move_branch(by_hand)
+
+                setattr(self.gitlab, moment, push_by_hand)
                 self.refused("push", "refused the push")
-                self.assertEqual(self.branch(), by_hand)
+                self.assertEqual((self.branch(), len(tries)), (by_hand, 1))
                 setattr(self.gitlab, moment, lambda: None)
                 self.project.git("update-ref", "-d", f"refs/heads/{BRANCH}")

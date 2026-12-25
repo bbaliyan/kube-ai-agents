@@ -1,4 +1,5 @@
 import hashlib
+import json
 import re
 import time
 
@@ -61,7 +62,10 @@ class Start(WorldCase):
             "expired": self.token(exp=now - 60), "not yet": self.token(nbf=now + 600), "no expiry": self.token(drop=("exp",)),
             "project": self.token(project_id="21"), "ref": self.token(ref="evil"), "tag": self.token(ref_type="tag"),
             "not protected": self.token(ref_protected="false"), "no protected claim": self.token(drop=("ref_protected",)),
-            "user": self.token(user_id="42 or 1"), "login": self.token(user_login="ann\n@all"), "no user": self.token(drop=("user_id",)),
+            "project as a number": self.token(project_id=20), "ref in another case": self.token(ref="Main"),
+            "protected in another case": self.token(ref_protected="True"), "protected as a boolean": self.token(ref_protected=True),
+            "user as a number": self.token(user_id=42), "no login": self.token(drop=("user_login",)),
+            "empty login": self.token(user_login=None), "user": self.token(user_id="42 or 1"), "login": self.token(user_login="ann\n@all"), "no user": self.token(drop=("user_id",)),
             "garbage": "x.y.z",
         }.items():
             with self.subTest(label=label):
@@ -103,10 +107,37 @@ class Start(WorldCase):
         result = self.ok("start")
         [record] = self.cluster.read()["tasks"].values()
         self.assertEqual(record["spec"]["ticketHash"], self.hash(f"{title}\n{text}"))
-        everything = repr((self.cluster.read()["calls"], self.gitlab.notes, result.stdout))
+        on_ticket = [note["body"] for note in self.gitlab.notes.values() if note["issue"] == 7]
+        everything = repr((self.cluster.read()["calls"], on_ticket, result.stdout))
         self.assertIsNone(re.search("touch|/close|rm -rf", everything))
         self.gitlab.tickets[7] = {"state": "opened", "title": "x", "description": None}
         self.ok("start")
+
+    def test_the_audit_note_keeps_the_text_of_the_ticket_without_its_effects(self):
+        title, text = "Fix `it`", "/close\n```\n/confidential\n~~~\n@all #3 !4 <!-- <b>&lt; caf\u00e9 \u202e \u2028/close"
+        self.gitlab.tickets[7] = {"state": "opened", "title": title, "description": text}
+        self.ok("start")
+        [body] = [note["body"] for note in self.gitlab.notes.values() if note["issue"] == 1]
+        lines = body.splitlines()
+        self.assertEqual((lines[-3], lines[-1], body.count("```")), ("```json", "```", 2))
+        self.assertEqual(json.loads(lines[-2]), f"{title}\n{text}")
+        self.assertRegex(lines[-2], r'^"[ -~]*"$')
+        self.assertNotRegex(lines[-2], "[`@<>&]")
+        self.assertFalse([line for line in lines if line.startswith("/")])
+        [record] = self.cluster.read()["tasks"].values()
+        self.assertEqual(record["spec"]["ticketHash"], self.hash(json.loads(lines[-2])))
+
+    def test_a_ticket_that_is_too_long_for_the_audit_note(self):
+        for text, step in (("\u00e9" * 80_000, self.ok), ("\u00e9" * 84_000, self.refused)):
+            self.gitlab.tickets[7] = {"state": "opened", "title": "x", "description": text}
+            step("start", *(["too long"] if step == self.refused else []))
+        self.assertEqual(len(self.cluster.read()["actors"]), 1)
+
+    def test_an_audit_issue_that_everyone_can_read(self):
+        for issue in ({"state": "opened"}, {"state": "opened", "confidential": False}):
+            self.gitlab.tickets[1] = issue
+            self.refused("start", "not confidential")
+        self.assert_nothing_left()
 
     def test_a_failure_removes_what_the_run_made(self):
         error = "Error from server (Forbidden): secret detail"

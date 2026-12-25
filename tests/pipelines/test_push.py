@@ -1,3 +1,4 @@
+import os
 import subprocess
 
 from support import GIT_ENV, TASK
@@ -23,7 +24,7 @@ class HostileRebuild(PublishCase):
             "GIT_COMMITTER_NAME": "Task agent", "GIT_COMMITTER_EMAIL": "task-agent@noreply.invalid",
             "GIT_COMMITTER_DATE": "1700000000 +0000",
         } | changes.pop("env", {})
-        tree = self.actor.tree(self.actor.files | files)
+        tree = changes.pop("tree", None) or self.actor.tree(self.actor.files | files)
         words = [word for parent in parents or (self.actor.base,) for word in ("-p", parent)]
         return self.actor.git("commit-tree", tree, *words, data=changes.get("message", f"Task {TASK}\n"), env=identity)
 
@@ -61,6 +62,21 @@ class HostileRebuild(PublishCase):
             with open(self.file("job/rebuild/pack"), "wb") as file:
                 file.write(data)
             self.refused("push", "not valid")
+
+    def test_a_small_pack_with_a_huge_tree(self):
+        """One blob on ten million paths."""
+        item, mode = self.actor.blob("x" * 90_000), "100644"
+        for _ in range(7):
+            item, mode = self.actor.raw_tree([(mode, f"d{number}", item) for number in range(10)]), "040000"
+        self.hand_over(self.forge({}, tree=self.actor.raw_tree([("040000", "src", item)])))
+        self.assertLess(os.path.getsize(self.file("job/rebuild/pack")), 4000)
+        self.refused("push", "more than 1000 files")
+        self.assertIsNone(self.branch())
+
+    def test_the_total_size_counts_each_path(self):
+        self.hand_over(self.forge({f"src/{number}": "x" * 1000 for number in range(5)}))
+        self.refused("push", "too large together", TASK_MAX_TOTAL_BYTES="4999")
+        self.ok("push", TASK_MAX_TOTAL_BYTES="5000")
 
     def test_a_large_file(self):
         self.hand_over(self.forge({"src/big": "x" * 5000}))

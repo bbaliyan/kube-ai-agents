@@ -31,13 +31,16 @@ GitLab 17.11 or later is necessary, on any tier. These are the features and the 
 3. Set the CI/CD configuration file of the control project to the file of the second project.
 4. Protect the branch `main`. Allow developers to merge, and allow no one to push.
 5. Set the minimum role for pipeline variables to `no_one_allowed`. Pipeline variables replace the variables of GitLab, so this is necessary.
-6. Set the visibility of CI/CD to "Only Project Members". Put no project on the job token allowlist. `access: none` does not stop a job token.
-7. In the repo, open an issue for the audit record, with a platform owner as its author. Set its number in `audit-issue`. See [Audit record](#audit-record).
-8. In the repo, add the opt-in file `.gitlab/task-agents.yml` to the default branch. The start reads only if it exists.
+6. Set the visibility of CI/CD to "Only Project Members". Turn on the job token allowlist and leave it empty. Keep "Allow Git push requests to the repository" off. `access: none` does not stop a job token.
+7. Turn off "Keep artifacts from most recent successful jobs" (Settings > CI/CD > Artifacts). If it is on, GitLab keeps the bundle of an actor and ignores the expiry of one hour.
+8. In the repo, open a **confidential** issue for the audit record, with a platform owner as its author. Set its number in `audit-issue`. See [Audit record](#audit-record).
+9. In the repo, add the opt-in file `.gitlab/task-agents.yml` to the default branch. The start reads only if it exists.
 
 ## Runners
 
 Use one runner for each step, with its own tag. Make each one protected, locked to the control project and not privileged.
+
+**`task-push` publishes only over a merge request that its own bot user opened.** A person can open and close a merge request for the same branch, and that does not count. So keep the same bot user when you replace its token. A project access token makes a new user each time. Use a service account or rotate the token.
 
 | Runner tag | Kubernetes account | GitLab token | Network |
 |---|---|---|---|
@@ -48,11 +51,19 @@ Use one runner for each step, with its own tag. Make each one protected, locked 
 | `task-push` | publish | Yes: `api`, `write_repository`, role Developer | GitLab, the Kubernetes API |
 
 - Mount the GitLab token as the file `/var/run/task/gitlab/token`. Use the token of a bot. Do not use a CI/CD variable: every job of the project gets it.
-- Mount no service account token in the pods of `task-fetch` and `task-rebuild`.
-- Every pod needs GitLab, because the runner moves the artifacts in the pod of the job. So a NetworkPolicy cannot block the Git address for *fetch* and *rebuild*. They have no credential that can push. *rebuild* also blocks its own network.
 - `task-start` needs a token for Agent Substrate, with the audience `api.ate-system.svc`, as the file `/var/run/ate/token`. Use a projected service account token. The account also needs the role `editor` in the atespace, and in the namespace of Agent Substrate the right to read the Service `api`, to list Pods and to forward a port to a Pod.
 - Limit the CPU, the memory and the ephemeral storage of every pod.
 - If GitLab has a private CA, mount it and set `ca-file`.
+
+### The network of fetch and rebuild
+
+Every pod needs GitLab, because the runner moves the artifacts in the pod of the job. So a NetworkPolicy cannot block the Git address for *fetch* and *rebuild*, and both hold the job token. This is safe only when all of these are true:
+
+- A NetworkPolicy allows *rebuild* to reach GitLab and DNS, and *fetch* also port 8081 of the gate. It allows no Kubernetes API, no API of Agent Substrate and no other address.
+- The pods have no service account token (`automountServiceAccountToken: false`).
+- The job token allowlist of the control project is on and empty. In the repo, the control project is not on the allowlist.
+- Pushing to a repository with the job token is off, in the repo and in the control project.
+- *rebuild* runs with its two kernel filters. It refuses to run without them. See [Isolation](#isolation).
 
 ## Start
 
@@ -60,7 +71,7 @@ Use one runner for each step, with its own tag. Make each one protected, locked 
 
 1. It verifies the ID token of the job: the signature, the issuer, the audience, the expiry, the project and the protected branch.
 2. It checks in GitLab that the person is an active member of the repo with the role Developer or higher.
-3. It reads the head of the default branch, the opt-in file and the ticket. The ticket must be open.
+3. It reads the head of the default branch, the opt-in file and the ticket. The ticket must be open. The audit issue must be confidential.
 4. It counts the task records of the person. The limit is 5.
 5. It makes the actor, then its egress policy, then the notes, then the record.
 
@@ -88,15 +99,23 @@ Four jobs run one after the other: *base*, *fetch*, *rebuild* and *push*.
 - *rebuild* makes one clean commit. It is described below.
 - *push* reads the record again and gets the base from GitLab again. It takes only the new objects from *rebuild*, and checks the commit and every change again. Then it pushes `agent/<task>` and opens a draft merge request.
 
-A new publish replaces the commit on the branch. The merge request becomes a draft before the push, and *push* checks this again after it. This is not a lock: use a blocking manual job at the end of the pipeline of the branch.
+A new publish replaces the commit on the branch. Every open merge request of the branch becomes a draft before the push and again after it, also one that a person opened. This is not a lock: use a blocking manual job at the end of the pipeline of the branch.
 
-*push* refuses when the merge request is merged or closed, and when a person pushed to the branch.
+*push* refuses in these cases:
+
+- Its merge request is merged or closed, or the task is closed.
+- A person pushed to the branch, amended the commit or rebased it.
+- The branch exists, but *push* opened no merge request for it. Then someone else made the branch. Look at it and delete it.
+
+It checks the task and the merge request immediately before the push and again after it. If one of them ended in between, *push* puts the previous commit back. Each push names the commit that it replaces, so GitLab refuses it when the branch moved.
 
 The pipelines need the right to force a push to `agent/*`. GitLab allows it for a Developer when the branch is not protected.
 
 ## Audit record
 
-`start` writes a note on the audit issue: the requester, the ticket, the hash of its text, the base commit, the model and the image digest. The first publish adds the merge request. The record of a task is gone after the task closes, but these notes stay.
+`start` writes a note on the audit issue: the requester, the ticket, its text, the hash of the text, the base commit, the model and the image digest. The publish adds the merge request. The record of a task is gone after the task closes, but these notes stay.
+
+**The audit issue must be confidential**, because it holds the text of every ticket, also of a confidential one. `start` refuses when it is not. The text is one line of JSON in a code block. So a quick action, a mention or Markdown in a ticket has no effect there. `start` refuses a ticket when this line has more than 500,000 characters. To read the text, copy the line into `jq -r .`.
 
 The notes are not on the ticket alone, because the author of an issue can delete it with all its notes. Only a Maintainer or an Owner of the repo can change a note of another person, and GitLab then shows that it was edited. GitLab allows 5000 notes on an issue. Open a new audit issue before that.
 

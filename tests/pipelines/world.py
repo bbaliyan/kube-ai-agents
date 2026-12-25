@@ -75,6 +75,12 @@ class WorldCase(TestCase):
 BRANCH = f"agent/{TASK}"
 
 
+def foreign_request(state, iid=50, **more):
+    """A merge request of another person for the branch of the task."""
+    return {"iid": iid, "source_branch": BRANCH, "state": state, "draft": False, "title": "Mine", "author": {"id": 43},
+            "source_project_id": 1, "target_project_id": 1} | more
+
+
 class PublishCase(WorldCase):
     def setUp(self):
         super().setUp()

@@ -7,7 +7,10 @@ A fault in `rebuild` therefore cannot choose what is pushed, or where.
 
 import os
 import re
+import signal
+import sys
 import tempfile
+from contextlib import ExitStack
 
 from . import settings
 from .access import require_requester
@@ -38,28 +41,54 @@ def import_commit(repo, path, base, task, max_bytes):
 
 def find_merge_request(gitlab, branch):
     """The open merge request of the task, or None before the first publish."""
-    requests = gitlab.merge_requests(branch)
+    requests = gitlab.my_merge_requests(branch)
     if any(item["state"] != "opened" for item in requests):
         raise Refused("the merge request of this task is merged or closed. Start a new task")
     return requests[0] if requests else None
 
 
-def published_commit(gitlab, branch, base):
-    """The commit of an earlier publish, or an empty string."""
+def branch_commit(gitlab, branch):
     found = gitlab.find("the branch of the task", "repository", "branches", branch)
-    if not found:
+    return found["commit"] if found else None
+
+
+def published_commit(gitlab, branch, base, merge_request):
+    """The commit of an earlier publish, or an empty string."""
+    commit = branch_commit(gitlab, branch)
+    if not commit:
         return ""
-    commit = found["commit"]
-    if commit["author_email"] != AUTHOR_EMAIL or commit["parent_ids"] != [base]:
+    if not merge_request:
+        raise Refused("the branch of the task exists, but this pipeline opened no merge request for it. Delete the branch")
+    # An amend or a rebase keeps the author and changes the committer.
+    if {commit["author_email"], commit["committer_email"]} != {AUTHOR_EMAIL} or commit["parent_ids"] != [base]:
         raise Refused("a person pushed to the branch of the task. This publish would remove that work")
     return commit["id"]
 
 
-def ensure_draft(gitlab, merge_request):
-    if not merge_request["draft"]:
-        gitlab.call(
-            "the change to a draft", "merge_requests", merge_request["iid"], method="PUT",
-            body={"title": f"Draft: {merge_request['title']}"})
+def make_drafts(gitlab, branch):
+    """Every open merge request of the branch, because a person can open another one, for example for a release."""
+    for item in gitlab.merge_requests(branch, state="opened"):
+        if not item["draft"]:
+            gitlab.call(
+                "the change to a draft", "merge_requests", item["iid"], method="PUT", body={"title": f"Draft: {item['title']}"})
+
+
+def replace_commit(repo, gitlab, branch, before, commit, still_open):
+    """Pushes `commit`. Returns the undo, which has already run when this fails."""
+    def put_back():
+        # A push that GitLab refused, or a later commit of a person, leaves nothing to undo.
+        tip = branch_commit(gitlab, branch)
+        if tip and tip["id"] == commit:
+            repo.push(gitlab.remote, before, branch, expected=commit)
+
+    with ExitStack() as undo:
+        still_open()
+        # Before the push: a push that times out can still move the branch.
+        undo.callback(put_back)
+        repo.push(gitlab.remote, commit, branch, expected=before)
+        make_drafts(gitlab, branch)
+        still_open()
+        return undo.pop_all()
 
 
 def open_merge_request(gitlab, branch, task, spec):
@@ -76,29 +105,34 @@ def open_merge_request(gitlab, branch, task, spec):
 
 
 def main():
+    # A canceled job gets this signal. The exit runs the undo.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     task = settings.task_id()
-    spec = Cluster.from_environment().open_task(task)
+    cluster = Cluster.from_environment()
+    spec = cluster.open_task(task)
     require_requester(spec["requesterId"])
     audit_issue = settings.number("TASK_AUDIT_ISSUE")
     rules, base, branch = Rules.from_environment(), spec["baseCommit"], f"agent/{task}"
     gitlab = GitLab.from_environment()
     merge_request = find_merge_request(gitlab, branch)
-    before = published_commit(gitlab, branch, base)
+    before = published_commit(gitlab, branch, base, merge_request)
+
+    def still_open():
+        """A person can merge or close the request, and the clean-up can close the task, while this runs."""
+        cluster.open_task(task)
+        find_merge_request(gitlab, branch)
+
     with tempfile.TemporaryDirectory() as work:
         repo = Repo(os.path.join(work, "repo"))
         repo.fetch_commit(gitlab.remote, base)
         commit = import_commit(repo, "rebuild/pack", base, task, settings.number("TASK_MAX_BUNDLE_BYTES", 20 << 20))
         accepted_changes(repo, base, commit, rules)
-        if merge_request:
-            ensure_draft(gitlab, merge_request)
-        repo.push(gitlab.remote, commit, branch, expected=before)
-    if merge_request:
-        # A person can mark it ready, merge it or close it during the push. The review job of the new pipeline is the
-        # real lock.
-        ensure_draft(gitlab, find_merge_request(gitlab, branch))
-    else:
-        merge_request = open_merge_request(gitlab, branch, task, spec)
-        note = f"Task `{task}`: merge request !{merge_request['iid']}"
-        for issue in (audit_issue, spec["ticket"]):
-            gitlab.add_note(issue, note)
+        if before:
+            repo.fetch_published(gitlab.remote, before)
+        make_drafts(gitlab, branch)
+        with replace_commit(repo, gitlab, branch, before, commit, still_open) as undo:
+            merge_request = merge_request or open_merge_request(gitlab, branch, task, spec)
+            undo.pop_all()
+    for issue in (audit_issue, spec["ticket"]):
+        gitlab.ensure_note(issue, f"Task `{task}`: merge request !{merge_request['iid']}")
     print(f"The merge request !{merge_request['iid']} is up to date.")

@@ -91,10 +91,10 @@ class GitLabMock:
     def __init__(self, project, server_file):
         self.project = project
         self.members = {"42": {"id": 42, "state": "active", "access_level": 30}}
-        self.tickets = {7: {"state": "opened", "title": "Fix it", "description": "Please"}, 1: {"state": "opened"}}
+        self.tickets = {7: {"state": "opened", "title": "Fix it", "description": "Please"}, 1: {"state": "opened", "confidential": True}}
         self.notes, self.removed_notes, self.merge_requests, self.calls = {}, [], [], []
         self.fail = {}
-        self.before_push = self.on_push = lambda: None
+        self.on_fetch = self.before_push = self.on_push = lambda: None
         self.next_id = 100
         project.git("update-ref", "refs/heads/main", project.base)
         project.git("config", "http.receivepack", "true")
@@ -117,7 +117,7 @@ class GitLabMock:
                 for (method, prefix), status in mock.fail.items():
                     if self.command == method and "/".join(path[2:]).startswith(prefix):
                         return self.answer(status, {}, Location="https://elsewhere.example.test/")
-                status, answer = mock.api(self.command, path[2:], parse_qs(parts.query), body)
+                status, answer = mock.api(self.command, path, parse_qs(parts.query), body)
                 return self.answer(status, answer)
 
             do_GET = do_POST = do_PUT = do_DELETE = handle_any
@@ -125,8 +125,16 @@ class GitLabMock:
         self.server = Server(Requests, server_file)
         self.url = self.server.url
 
-    def api(self, method, path, query, body):
+    def api(self, method, raw_path, query, body):
+        path = raw_path[2:]
         git = self.project.git
+
+        def page(items):
+            number, size = int(query["page"][0]), int(query["per_page"][0])
+            return 200, items[(number - 1) * size:number * size]
+
+        if raw_path == ["user"]:
+            return 200, {"id": 900}
         match [method, *path]:
             case ["GET"]:
                 return 200, {"default_branch": "main"}
@@ -136,7 +144,9 @@ class GitLabMock:
                 ticket = self.tickets.get(int(number))
                 return (200, ticket) if ticket else (404, {})
             case ["GET", "issues", number, "notes"]:
-                return 200, [note for note in self.notes.values() if note["issue"] == int(number)]
+                if int(number) not in self.tickets:
+                    return 404, {}
+                return page([note for note in self.notes.values() if note["issue"] == int(number)])
             case ["POST", "issues", number, "notes"]:
                 if int(number) not in self.tickets:
                     return 404, {}
@@ -153,8 +163,9 @@ class GitLabMock:
                     commit = git("rev-parse", "--verify", f"refs/heads/{branch}")
                 except AssertionError:
                     return 404, {}
-                email, *parents = git("show", "-s", "--format=%ae %P", commit).split()
-                return 200, {"commit": {"id": commit, "author_email": email, "parent_ids": parents}}
+                author, committer, *parents = git("show", "-s", "--format=%ae %ce %P", commit).split()
+                return 200, {"commit": {
+                    "id": commit, "author_email": author, "committer_email": committer, "parent_ids": parents}}
             case ["GET", "repository", "files", path]:
                 try:
                     git("cat-file", "-e", f"{query['ref'][0]}:{path}")
@@ -162,24 +173,27 @@ class GitLabMock:
                     return 404, {}
                 return 200, {}
             case ["GET", "merge_requests"]:
-                return 200, [item for item in self.merge_requests if item["source_branch"] == query["source_branch"][0]]
+                return page([
+                    item for item in self.merge_requests
+                    if item["source_branch"] == query["source_branch"][0] and query["state"][0] in ("all", item["state"])
+                    and query.get("author_id", [str(item["author"]["id"])]) == [str(item["author"]["id"])]])
             case ["POST", "merge_requests"]:
                 self.merge_requests.append(body | {
                     "iid": len(self.merge_requests) + 1, "state": "opened", "draft": body["title"].startswith("Draft: "),
-                    "source_project_id": 1, "target_project_id": 1})
+                    "author": {"id": 900}, "source_project_id": 1, "target_project_id": 1})
                 return 201, self.merge_requests[-1]
             case ["PUT", "merge_requests", iid]:
-                item = self.merge_requests[int(iid) - 1]
+                item = next(item for item in self.merge_requests if item["iid"] == int(iid))
                 item |= body | {"draft": body["title"].startswith("Draft: ")}
                 return 200, item
-            case ["GET", "user"]:
-                return 200, {"id": 900}
         return 404, {}
 
     def git(self, request, parts):
         expected = base64.b64encode(f"task-tools:{TOKEN}".encode()).decode()
         if request.headers.get("Authorization") != f"Basic {expected}":
             return request.answer(401, {})
+        if parts.query == "service=git-upload-pack":
+            self.on_fetch()
         if parts.query == "service=git-receive-pack":
             self.before_push()
         if parts.path.endswith("/git-receive-pack"):

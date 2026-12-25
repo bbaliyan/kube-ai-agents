@@ -41,6 +41,7 @@ spec:
       regex: ^[1-9][0-9]*$
     control-ref:
       description: The protected branch that the pipelines run on.
+      regex: ^[A-Za-z0-9._/-]+$
       default: main
     audit-issue:
       description: The number of the issue in the repo that keeps the record of every task.
@@ -51,36 +52,57 @@ spec:
       options: [user_id, user_login, user_email]
       default: user_id
     max-open-tasks:
+      regex: ^[1-9][0-9]{0,11}$
       default: "5"
     max-days:
       description: A task closes after this time, also when it is in use.
+      regex: ^[1-9][0-9]{0,11}$
       default: "30"
     opt-in-file:
       description: The repo takes part when this file is on its default branch.
+      regex: ^[A-Za-z0-9._/-]+$
       default: .gitlab/task-agents.yml
     allowed-paths:
       description: Glob patterns of the files that an agent can change, with a space between them.
+      regex: ^[A-Za-z0-9_@+.*/ -]+$
       default: docs/** src/** tests/**
     protected-paths:
       description: More patterns of files that an agent cannot change.
+      regex: ^[A-Za-z0-9_@+.*/ -]*$
       default: ""
+    max-changes:
+      description: The number of files that a task can change.
+      regex: ^[1-9][0-9]{0,11}$
+      default: "1000"
+    max-total-bytes:
+      description: The size of all changed files together.
+      regex: ^[1-9][0-9]{0,11}$
+      default: "20971520"
     max-bundle-bytes:
+      regex: ^[1-9][0-9]{0,11}$
       default: "20971520"
     max-blob-bytes:
+      regex: ^[1-9][0-9]{0,11}$
       default: "1048576"
     ca-file:
       description: A file in each runner with the CA of GitLab. Empty means the CAs of the image.
+      regex: ^(/[A-Za-z0-9._/-]+)?$
       default: ""
 
     start-tag:
+      regex: ^[A-Za-z0-9_.-]+$
       default: task-start
     base-tag:
+      regex: ^[A-Za-z0-9_.-]+$
       default: task-base
     fetch-tag:
+      regex: ^[A-Za-z0-9_.-]+$
       default: task-fetch
     rebuild-tag:
+      regex: ^[A-Za-z0-9_.-]+$
       default: task-rebuild
     push-tag:
+      regex: ^[A-Za-z0-9_.-]+$
       default: task-push
 ---
 # A push to the control project starts nothing.
@@ -116,6 +138,8 @@ stages: [start, base, fetch, rebuild, push]
     TASK_ID: "$[[ inputs.task ]]"
     TASK_ALLOWED_PATHS: "$[[ inputs.allowed-paths ]]"
     TASK_PROTECTED_PATHS: "$[[ inputs.protected-paths ]]"
+    TASK_MAX_CHANGES: "$[[ inputs.max-changes ]]"
+    TASK_MAX_TOTAL_BYTES: "$[[ inputs.max-total-bytes ]]"
     TASK_MAX_BUNDLE_BYTES: "$[[ inputs.max-bundle-bytes ]]"
     TASK_MAX_BLOB_BYTES: "$[[ inputs.max-blob-bytes ]]"
 

@@ -9,6 +9,7 @@ clean-up removes the actor, because it has no record.
 """
 
 import hashlib
+import json
 import re
 import secrets
 import signal
@@ -23,6 +24,8 @@ from .gitlab import GitLab
 from .identity import person_of_this_job
 
 DEVELOPER = 30
+# GitLab takes 1,000,000 characters in a note.
+MAX_RECORDED_TEXT = 500_000
 WEB_USER_CLAIMS = ("user_id", "user_login", "user_email")
 
 
@@ -47,12 +50,29 @@ def base_commit(gitlab, opt_in):
     return commit
 
 
-def ticket_hash(gitlab, number):
+def ticket_text(gitlab, number):
     ticket = gitlab.call("the ticket", "issues", number)
     if ticket["state"] != "opened":
         raise Refused("the ticket is closed")
-    text = f"{ticket['title']}\n{ticket.get('description') or ''}"
-    return "sha256:" + hashlib.sha256(text.encode()).hexdigest()
+    return f"{ticket['title']}\n{ticket.get('description') or ''}"
+
+
+def as_data(text):
+    """One line of JSON with only ASCII and no character that ends a code block, names a person or starts HTML.
+
+    GitLab reads a quick action only at the start of a line, and this line starts with a quote.
+    """
+    line = json.dumps(text)
+    for character in "`@<>&":
+        line = line.replace(character, f"\\u{ord(character):04x}")
+    if len(line) > MAX_RECORDED_TEXT:
+        raise Refused("the text of the ticket is too long for the audit record")
+    return line
+
+
+def check_audit_issue(gitlab, number):
+    if gitlab.call("the audit issue", "issues", number).get("confidential") is not True:
+        raise Refused("the audit issue is not confidential, and it gets the text of the ticket")
 
 
 def web_user(person, claim):
@@ -64,7 +84,7 @@ def web_user(person, claim):
     return user
 
 
-def audit_note(task, spec):
+def audit_note(task, spec, text):
     return "\n".join((
         f"Task `{task}` started", "",
         f"- Requester: `{spec['requesterLogin']}` (ID {spec['requesterId']})",
@@ -72,7 +92,9 @@ def audit_note(task, spec):
         f"- Base commit: {spec['baseCommit']}",
         f"- Model: `{spec['model']}`",
         f"- Image: `{spec['image']}`",
-        f"- Expires: {spec['expiresAt']}",
+        f"- Expires: {spec['expiresAt']}", "",
+        "The text of the ticket, as a JSON string:", "",
+        "```json", text, "```",
     ))
 
 
@@ -96,7 +118,9 @@ def main():
 
     check_person(gitlab, person)
     base = base_commit(gitlab, settings.text("TASK_OPT_IN_FILE", ".gitlab/task-agents.yml"))
-    text_hash = ticket_hash(gitlab, ticket)
+    check_audit_issue(gitlab, audit_issue)
+    text = ticket_text(gitlab, ticket)
+    recorded_text = as_data(text)
     check_limit(cluster, person, settings.number("TASK_MAX_OPEN", 5))
     config = cluster.instance_config()
 
@@ -110,9 +134,9 @@ def main():
         spec = {
             "webUser": user, "requesterId": person.id, "requesterLogin": person.login, "actorUID": uid, "baseCommit": base,
             "expiresAt": (datetime.now(UTC) + lifetime).strftime("%Y-%m-%dT%H:%M:%SZ"), "ticket": ticket,
-            "ticketHash": text_hash, "model": config["model"], "image": config["image"],
+            "ticketHash": "sha256:" + hashlib.sha256(text.encode()).hexdigest(), "model": config["model"], "image": config["image"],
         }
-        for issue, note in ((audit_issue, audit_note(task, spec)), (ticket, ticket_note(task, spec, host))):
+        for issue, note in ((audit_issue, audit_note(task, spec, recorded_text)), (ticket, ticket_note(task, spec, host))):
             undo.callback(gitlab.delete_note, issue, gitlab.add_note(issue, note))
         cluster.create_task(task, spec)
         undo.pop_all()

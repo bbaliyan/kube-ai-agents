@@ -15,7 +15,9 @@ import yaml
 
 INPUT = re.compile(r"\$\[\[ inputs\.([a-z-]+) \]\]")
 WITHOUT_IDENTITY = {"rebuild"}
-root = pathlib.Path(__file__).parents[2] / "pipelines"
+# Two runs of these at the same time could pass a limit or replace the work of each other.
+RESOURCE_GROUPS = {"start": "start", "push": "push-$[[ inputs.task ]]"}
+ROOT = pathlib.Path(__file__).parents[2] / "pipelines"
 
 
 def load(path):
@@ -34,6 +36,9 @@ def check_file(path, validator):
     yield from (f"input {name} is not used" for name in set(inputs) - used)
     for name, spec in inputs.items():
         regex = spec.get("regex")
+        # GitLab puts an input into the YAML as text, before it reads the YAML.
+        if not regex and "options" not in spec:
+            yield f"input {name} takes any text"
         if regex and not (regex.startswith("^") and regex.endswith("$")):
             yield f"the regex of {name} matches a part of a value"
         if regex and "default" in spec and not re.search(regex, spec["default"]):
@@ -53,6 +58,10 @@ def check_jobs(body):
             yield f"{name}: a person can read its artifacts"
         if ("id_tokens" in job) == (name in WITHOUT_IDENTITY):
             yield f"{name}: every step but rebuild needs an ID token"
+        if job.get("resource_group") != RESOURCE_GROUPS.get(name):
+            yield f"{name}: it has another resource group"
+    if set(RESOURCE_GROUPS) - set(jobs):
+        yield "a job with a resource group is missing"
     if len({job["tags"][0] for job in jobs.values()}) != len(jobs):
         yield "two jobs have the same runner tag"
 
@@ -64,19 +73,23 @@ def check_example(example, template):
     yield from (f"input {name} is missing" for name, spec in inputs.items() if "default" not in spec and name not in given)
 
 
+def check(directory, schema):
+    validator = jsonschema.validators.validator_for(schema)(schema)
+    for path in sorted(directory.glob("*.yml")):
+        yield from (f"{path.name}: {problem}" for problem in check_file(path, validator))
+    header, body = load(directory / "task.gitlab-ci.yml")
+    yield from check_jobs(body)
+    yield from check_example(load(directory / "example.gitlab-ci.yml")[1], header)
+
+
 def main():
     data = sys.stdin.buffer.read()
     if hashlib.sha256(data).hexdigest() != sys.argv[1]:
         sys.exit("the schema has another checksum")
-    schema = json.loads(data)
-    validator = jsonschema.validators.validator_for(schema)(schema)
-    problems = [f"{path.name}: {problem}" for path in sorted(root.glob("*.yml")) for problem in check_file(path, validator)]
-    header, body = load(root / "task.gitlab-ci.yml")
-    problems += check_jobs(body)
-    problems += check_example(load(root / "example.gitlab-ci.yml")[1], header)
-    if problems:
+    if problems := list(check(ROOT, json.loads(data))):
         sys.exit("\n".join(problems))
     print("pipelines: ok")
 
 
-main()
+if __name__ == "__main__":
+    main()

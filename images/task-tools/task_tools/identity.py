@@ -36,12 +36,13 @@ def verify(token, *, issuer, audience, project_id, ref, ca_file=""):
         raise Refused(f"the ID token of the job is not valid ({type(error).__name__})") from None
     expected = {"project_id": project_id, "ref": ref, "ref_type": "branch", "ref_protected": "true"}
     for name, value in expected.items():
-        if str(claims.get(name)).lower() != value.lower():
+        if claims.get(name) != value:
             raise Refused(f"the ID token of the job has another {name}")
-    person = Person(str(claims.get("user_id")), str(claims.get("user_login")), claims)
-    if not USER_ID.fullmatch(person.id) or not LOGIN.fullmatch(person.login):
+    user, login = claims.get("user_id"), claims.get("user_login")
+    # GitLab writes both as strings. A missing one must not become the text "None".
+    if not (isinstance(user, str) and USER_ID.fullmatch(user) and isinstance(login, str) and LOGIN.fullmatch(login)):
         raise Refused("the ID token of the job names no person")
-    return person
+    return Person(user, login, claims)
 
 
 def person_of_this_job():

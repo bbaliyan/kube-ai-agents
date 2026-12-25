@@ -69,8 +69,15 @@ class Repo:
             failure="the base commit cannot be fetched from GitLab",
         )
 
+    def fetch_published(self, remote, commit):
+        """An earlier commit of a task. Its parent, the base, is here."""
+        self.run(
+            "fetch", "--quiet", "--no-tags", remote.url, commit, env=remote.env(),
+            failure="the present commit of the branch cannot be fetched from GitLab",
+        )
+
     def push(self, remote, commit, branch, expected):
-        """Replaces `branch` only when it still is at `expected`, or does not exist when that is empty."""
+        """Replaces `branch` only when it still is at `expected`. An empty ID means that the branch does not exist."""
         ref = f"refs/heads/{branch}"
         self.run(
             "push", "--quiet", f"--force-with-lease={ref}:{expected}", remote.url, f"{commit}:{ref}", env=remote.env(),
