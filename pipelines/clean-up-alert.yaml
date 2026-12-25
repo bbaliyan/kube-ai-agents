@@ -1,0 +1,56 @@
+# The alert for a clean-up that stopped. The clean-up renews the Lease at the end of each run that had no failure, and
+# kube-state-metrics shows the time as kube_lease_renew_time. Nothing else runs for this.
+#
+# These objects are for the instance `demo` in the namespace `ai-agents-demo`. Change both names, and the subject of the
+# RoleBinding to the account of the clean-up runner. The Lease has no renewTime here, so the alert also fires when the
+# schedule never ran.
+apiVersion: coordination.k8s.io/v1
+kind: Lease
+metadata:
+  name: demo-task-clean-up
+  namespace: ai-agents-demo
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: demo-task-clean-up-lease
+  namespace: ai-agents-demo
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    resourceNames: [demo-task-clean-up]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: demo-task-clean-up-lease
+  namespace: ai-agents-demo
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: demo-task-clean-up-lease
+subjects:
+  - kind: ServiceAccount
+    name: task-clean-up
+    namespace: runner-clean-up
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: demo-task-clean-up
+  namespace: ai-agents-demo
+spec:
+  groups:
+    - name: task-clean-up
+      rules:
+        - alert: TaskCleanUpStopped
+          expr: |
+            time() - max(kube_lease_renew_time{namespace="ai-agents-demo", lease="demo-task-clean-up"}) > 86400
+            or absent(kube_lease_renew_time{namespace="ai-agents-demo", lease="demo-task-clean-up"})
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: No clean-up of the tasks of demo succeeded for a day
+            description: Tasks and their snapshots stay. Look at the scheduled pipelines of the control project and at the owner of the schedule.

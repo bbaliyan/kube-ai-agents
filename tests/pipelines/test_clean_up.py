@@ -1,0 +1,187 @@
+from datetime import UTC, datetime, timedelta
+
+from support import TASK
+from world import BRANCH, WorldCase
+
+UID = "0b0e6c1a-8f3e-4a57-9d0c-3b6a1f2e4d5c"
+
+
+def ago(**period):
+    """As Agent Substrate writes a time, with nanoseconds."""
+    return (datetime.now(UTC) - timedelta(**period)).strftime("%Y-%m-%dT%H:%M:%S.%f123Z")
+
+
+class CleanUp(WorldCase):
+    def setUp(self):
+        super().setUp()
+        self.add_record()
+        self.actor = f"{TASK}-{self.project.base}"
+        self.add_actor(self.actor)
+
+    def add_actor(self, name, used=None, created=None, uid=UID, state="ACTOR_STATE_SUSPENDED"):
+        actors = self.cluster.read()["actors"]
+        actors[name] = {
+            "metadata": {"name": name, "uid": uid, "createTime": created or ago(days=20), "updateTime": used or ago(hours=1)},
+            "status": {"state": state}}
+        self.cluster.change(actors=actors)
+
+    def merge_request(self, state):
+        self.gitlab.merge_requests.append(
+            {"iid": 1, "source_branch": BRANCH, "state": state, "source_project_id": 1, "target_project_id": 1})
+
+    def add_notice(self, days, author=900):
+        """Makes the notice of an earlier run `days` old."""
+        for note in self.gitlab.notes.values():
+            note |= {"created_at": ago(days=days), "author": {"id": author}}
+
+    def bodies(self, issue):
+        return [note["body"] for note in self.gitlab.notes.values() if note["issue"] == issue]
+
+    def assert_open(self):
+        state = self.cluster.read()
+        self.assertEqual((list(state["tasks"]), list(state["actors"])), ([TASK], [self.actor]))
+
+    def assert_closed(self, reason):
+        state = self.cluster.read()
+        self.assertEqual((state["tasks"], state["actors"]), ({}, {}))
+        deleted = [args[args.index("delete") + 1] for _, args, _ in state["calls"] if "delete" in args]
+        self.assertEqual(deleted, ["agenttasks.bbaliyan.github.io", "actor"])
+        for issue in (1, 7):
+            self.assertIn(reason, self.bodies(issue)[-1])
+
+    def test_a_task_in_use_stays(self):
+        self.merge_request("opened")
+        self.ok("clean-up")
+        self.assert_open()
+        self.assertEqual(self.gitlab.notes, {})
+        name, patch = self.cluster.read()["lease"]
+        self.assertEqual(name, "demo-task-clean-up")
+        self.assertRegex(patch["spec"]["renewTime"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$")
+
+    def test_a_merged_or_closed_request_closes_the_task(self):
+        for state in ("merged", "closed"):
+            with self.subTest(state=state):
+                self.setUp()
+                self.merge_request(state)
+                self.ok("clean-up")
+                self.assert_closed("merged or closed")
+
+    def test_a_closed_request_beside_an_open_one_changes_nothing(self):
+        self.merge_request("closed")
+        self.merge_request("opened")
+        self.ok("clean-up")
+        self.assert_open()
+
+    def test_an_expired_task_closes_even_when_it_runs_and_gitlab_fails(self):
+        self.add_record(expiresAt=ago(minutes=1))
+        self.add_actor(self.actor, state="ACTOR_STATE_RUNNING")
+        self.gitlab.fail = {("GET", "merge_requests"): 500, ("POST", "issues"): 500}
+        self.refused("clean-up", "could not be handled")
+        state = self.cluster.read()
+        self.assertEqual((state["tasks"], state["actors"], state["lease"]), ({}, {}, None))
+
+    def test_a_task_without_use_gets_one_notice_and_closes_after_it(self):
+        self.add_actor(self.actor, used=ago(days=12))
+        self.ok("clean-up")
+        self.ok("clean-up")
+        self.assert_open()
+        self.assertEqual(len(self.bodies(7)), 1)
+        self.assertIn("3 more days", self.bodies(7)[0])
+        # The notice names the day of the last use, so both change together here.
+        used = ago(days=15)
+        self.gitlab.notes.clear()
+        self.add_actor(self.actor, used=used)
+        self.ok("clean-up")
+        self.assert_open()
+        self.add_notice(days=4)
+        self.ok("clean-up")
+        self.assert_closed("nobody used it")
+
+    def test_no_task_closes_without_a_notice_long_enough_before(self):
+        self.add_actor(self.actor, used=ago(days=60))
+        self.ok("clean-up")
+        self.add_notice(days=2)
+        self.ok("clean-up")
+        self.assert_open()
+
+    def test_an_old_notice_closes_nothing_before_the_idle_time_ends(self):
+        self.add_actor(self.actor, used=ago(days=12))
+        self.ok("clean-up")
+        self.add_notice(days=4)
+        self.ok("clean-up")
+        self.assert_open()
+
+    def test_a_notice_of_another_person_does_not_count(self):
+        self.add_actor(self.actor, used=ago(days=60))
+        self.ok("clean-up")
+        self.add_notice(days=10, author=42)
+        self.ok("clean-up")
+        self.assert_open()
+        self.assertEqual(len(self.bodies(7)), 2)
+
+    def test_a_task_that_was_used_after_the_notice_stays(self):
+        self.add_actor(self.actor, used=ago(days=60))
+        self.ok("clean-up")
+        self.add_notice(days=4)
+        self.add_actor(self.actor, used=ago(days=1))
+        self.ok("clean-up")
+        self.assert_open()
+
+    def test_an_actor_that_runs_is_in_use(self):
+        self.add_actor(self.actor, used=ago(days=60), state="ACTOR_STATE_RUNNING")
+        self.ok("clean-up")
+        self.assert_open()
+        self.assertEqual(self.gitlab.notes, {})
+
+    def test_a_notice_before_the_expiry(self):
+        self.add_record(expiresAt=(datetime.now(UTC) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        self.ok("clean-up")
+        self.assert_open()
+        self.assertIn("its time ends", self.bodies(7)[0])
+
+    def test_a_long_ticket_still_shows_the_notice(self):
+        self.gitlab.notes = {number: {"id": number, "issue": 7, "body": "x", "author": {"id": 42}} for number in range(100)}
+        self.add_actor(self.actor, used=ago(days=12))
+        self.ok("clean-up")
+        self.ok("clean-up")
+        self.assertEqual(len(self.bodies(7)), 101)
+
+    def test_a_record_whose_actor_is_gone_or_another_one(self):
+        self.add_actor(self.actor, uid="1" + UID[1:])
+        self.ok("clean-up")
+        self.assert_closed("actor is gone")
+        self.add_record()
+        self.ok("clean-up")
+        self.assertEqual(self.cluster.read()["tasks"], {})
+
+    def test_actors_without_a_record(self):
+        old, new, golden = f"t{'1' * 12}-{'a' * 40}", f"t{'2' * 12}-{'a' * 40}", "5b0e6c1a-8f3e-4a57-9d0c-3b6a1f2e4d5c"
+        other_base = f"{TASK}-{'b' * 40}"
+        for name in (old, golden, other_base):
+            self.add_actor(name)
+        self.add_actor(new, created=ago(minutes=30))
+        self.ok("clean-up")
+        self.assertEqual(sorted(self.cluster.read()["actors"]), sorted([self.actor, new, golden]))
+
+    def test_an_actor_stays_when_its_record_cannot_be_deleted(self):
+        self.merge_request("merged")
+        self.cluster.change(fail={"kubectl delete": "Error from server (Forbidden): x"})
+        self.refused("clean-up", "could not be handled")
+        self.assert_open()
+
+    def test_one_failure_does_not_stop_the_others_but_stops_the_lease(self):
+        second = "t" + "9" * 12
+        self.add_record(second, actorUID=UID, expiresAt=ago(days=1))
+        self.gitlab.fail = {("GET", "merge_requests"): 500}
+        self.refused("clean-up", "1 tasks or actors")
+        state = self.cluster.read()
+        self.assertEqual((list(state["tasks"]), state["lease"]), ([TASK], None))
+
+    def test_a_list_that_fails_removes_nothing(self):
+        for command in ("kubectl get", "kubectl-ate get actors"):
+            self.cluster.change(fail={command: "Error from server (Forbidden): x"})
+            self.refused("clean-up", "Forbidden")
+            self.assert_open()
+
+    def test_another_project_cannot_run_it(self):
+        self.refused("clean-up", "ID token", self.token(project_id="21"))

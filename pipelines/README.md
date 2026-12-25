@@ -6,11 +6,13 @@ These are the GitLab pipelines of the agent type `task`. Everything that comes f
 |---|---|---|
 | start | A person, with the number of a ticket | Makes an actor, its egress policy and the task record. Puts the link on the ticket. |
 | publish | The same person, with the ID of the task | Turns the work of the actor into a draft merge request. |
+| clean-up | A schedule | Closes tasks that are done, expired or not used. Deletes the record, the actor and its snapshots. |
 
 The files:
 
 - `task.gitlab-ci.yml` holds the jobs. You include it.
 - `example.gitlab-ci.yml` is an example of the CI file of one instance.
+- `clean-up-alert.yaml` is an example of the alert for a clean-up that stopped.
 
 ## Set up the control project
 
@@ -35,6 +37,7 @@ GitLab 17.11 or later is necessary, on any tier. These are the features and the 
 7. Turn off "Keep artifacts from most recent successful jobs" (Settings > CI/CD > Artifacts). If it is on, GitLab keeps the bundle of an actor and ignores the expiry of one hour.
 8. In the repo, open a **confidential** issue for the audit record, with a platform owner as its author. Set its number in `audit-issue`. See [Audit record](#audit-record).
 9. In the repo, add the opt-in file `.gitlab/task-agents.yml` to the default branch. The start reads only if it exists.
+10. Add a schedule for `main`, for example each hour. See [Clean-up](#clean-up).
 
 ## Runners
 
@@ -49,9 +52,10 @@ Use one runner for each step, with its own tag. Make each one protected, locked 
 | `task-fetch` | none | No | GitLab, port 8081 of the gate |
 | `task-rebuild` | none | No | GitLab |
 | `task-push` | publish | Yes: `api`, `write_repository`, role Developer | GitLab, the Kubernetes API |
+| `task-clean-up` | clean-up | Yes: `api`, role Reporter | GitLab, the Kubernetes API |
 
 - Mount the GitLab token as the file `/var/run/task/gitlab/token`. Use the token of a bot. Do not use a CI/CD variable: every job of the project gets it.
-- `task-start` needs a token for Agent Substrate, with the audience `api.ate-system.svc`, as the file `/var/run/ate/token`. Use a projected service account token. See [The way to Agent Substrate](#the-way-to-agent-substrate).
+- `task-start` and `task-clean-up` need a token for Agent Substrate, with the audience `api.ate-system.svc`, as the file `/var/run/ate/token`. Use a projected service account token. See [The way to Agent Substrate](#the-way-to-agent-substrate).
 - Limit the CPU, the memory and the ephemeral storage of every pod.
 - If GitLab has a private CA, mount it and set `ca-file`.
 
@@ -130,9 +134,34 @@ One limit: a person who writes the name and the address of the agent into a comm
 
 The pipelines need the right to force a push to `agent/*`. GitLab allows it for a Developer when the branch is not protected.
 
+## Clean-up
+
+`task-tools clean-up` closes a task when one of these is true:
+
+- The merge request is merged or closed, and no other one for the branch is open.
+- The task is past `expiresAt` of its record. `max-days` sets this at the start. The gate refuses it from that moment, also when no clean-up runs.
+- Nobody used it for `max-idle-days` (14), and the ticket got a notice at least `notice-days` (3) before.
+- Its actor is gone.
+
+To close a task, the clean-up deletes the record first, then the actor. Agent Substrate deletes the snapshots with the actor. It also removes an actor with the name of a task that has no record and is older than 1 hour. It touches no other actor.
+
+**The last use** is `metadata.updateTime` of the actor. Agent Substrate sets it on each resume and each suspend. An actor that is not suspended is in use. So the count starts when the idle suspend stops the actor. An open tab does not count as use, because it does not wake an actor.
+
+### The schedule
+
+A schedule stops when its owner is blocked or leaves. So make a service account and let it own the schedule. GitLab has service accounts on the free tier from release 18.11. Before that, use a normal user that belongs to the platform team. The owner needs the right to merge into `main` of the control project.
+
+### The alert
+
+A run with no failure renews the Lease `<instance>-task-clean-up` in the namespace of the instance. [kube-state-metrics](https://github.com/kubernetes/kube-state-metrics) shows its time as `kube_lease_renew_time`. The alert `TaskCleanUpStopped` fires when the time is older than a day or missing. One task that cannot be closed also stops the renewal.
+
+1. Copy `clean-up-alert.yaml` and set the names of your instance.
+2. Set the subject of the RoleBinding to the account of the clean-up runner. It needs `get` and `patch` on this one Lease.
+3. Verify that your kube-state-metrics reads Leases. This is its default. Also verify that Prometheus keeps the label `namespace` of the metric (`honorLabels: true`).
+
 ## Audit record
 
-`start` writes a note on the audit issue: the requester, the ticket, its text, the hash of the text, the base commit, the model and the image digest. The publish adds the merge request. The record of a task is gone after the task closes, but these notes stay.
+`start` writes a note on the audit issue: the requester, the ticket, its text, the hash of the text, the base commit, the model and the image digest. The publish adds the merge request, and the clean-up adds the reason of the end. The record of a task is gone after the task closes, but these notes stay.
 
 **The audit issue must be confidential**, because it holds the text of every ticket, also of a confidential one. `start` refuses when it is not. The text is one line of JSON in a code block. So a quick action, a mention or Markdown in a ticket has no effect there. `start` refuses a ticket when this line has more than 500,000 bytes in a call to the API. To read the text, copy the line into `jq -r .`.
 

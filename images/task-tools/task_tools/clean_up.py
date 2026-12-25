@@ -1,0 +1,116 @@
+"""Closes the tasks that are done, expired or not used, and removes actors that have no record.
+
+Why a program: whether a task is over depends on GitLab (the merge request), Agent Substrate (the last use) and the
+record (the expiry). Neither a TTL of Kubernetes nor a policy of Agent Substrate joins them.
+
+To close a task is to delete its record first. From then on the gate refuses it, whatever happens to the actor. A run
+that stops there leaves an actor with no record, which the next run removes.
+
+The last use is `metadata.updateTime` of the actor. Agent Substrate sets it on each resume and each suspend, and the
+idle suspend ends every period of use. An actor that is not suspended is in use now.
+"""
+
+from datetime import UTC, datetime, timedelta
+
+from . import settings
+from .cluster import Cluster, is_expired, parse_time
+from .errors import Refused
+from .gitlab import GitLab
+from .identity import person_of_this_job
+
+# An actor without a record can belong to a start that still runs.
+START_GRACE = timedelta(hours=1)
+
+
+class CleanUp:
+    def __init__(self, cluster, gitlab, audit_issue, max_idle, notice):
+        self.cluster, self.gitlab, self.audit_issue = cluster, gitlab, audit_issue
+        self.max_idle, self.notice = max_idle, notice
+        self.now = datetime.now(UTC)
+        self.failures = 0
+
+    def run(self):
+        # The actors first: a task that starts between the two lists then has a record and no actor here, not the other way
+        # round. So its actor is not taken for an orphan, and it is read again.
+        actors = {actor["metadata"]["name"]: actor for actor in self.cluster.actors()}
+        records = {actor_name(record): record for record in self.cluster.tasks()}
+        for name, record in records.items():
+            self.attempt(record["metadata"]["name"], self.check, record, actors.get(name) or self.cluster.actor(name))
+        for name, actor in actors.items():
+            is_task = settings.ACTOR_NAME.fullmatch(name)
+            if is_task and name not in records and parse_time(actor["metadata"]["createTime"]) < self.now - START_GRACE:
+                self.attempt(name, self.remove_orphan, name)
+
+    def attempt(self, name, action, *args):
+        """One task that fails does not stop the others."""
+        try:
+            action(*args)
+        except Refused as refusal:
+            self.failures += 1
+            print(f"FAILED: {name}: {refusal}")
+
+    def remove_orphan(self, name):
+        self.cluster.delete_actor(name)
+        print(f"Removed {name}: an actor with no record.")
+
+    def check(self, record, actor):
+        task, spec = record["metadata"]["name"], record["spec"]
+        if is_expired(record):
+            return self.close(record, "it expired")
+        if not actor or actor["metadata"]["uid"] != spec["actorUID"]:
+            return self.close(record, "its actor is gone")
+        states = {item["state"] for item in self.gitlab.merge_requests(f"agent/{task}")}
+        if states and "opened" not in states:
+            return self.close(record, "its merge request is merged or closed")
+        last_use = self.last_use(actor)
+        idle_end, expiry = last_use + self.max_idle, parse_time(spec["expiresAt"])
+        if self.now < min(idle_end, expiry) - self.notice:
+            return None
+        if expiry <= idle_end:
+            text = f"The task `{task}` closes on {expiry:%Y-%m-%d}, because its time ends. Publish the work before that."
+        else:
+            text = (f"The task `{task}` was last used on {last_use:%Y-%m-%d}. It closes when nobody uses it for "
+                    f"{self.notice.days} more days. Open it to keep it.")
+        noticed = self.notify(spec["ticket"], text)
+        if self.now >= idle_end and noticed <= self.now - self.notice:
+            return self.close(record, "nobody used it")
+        return None
+
+    def last_use(self, actor):
+        in_use = actor["status"]["state"] not in ("ACTOR_STATE_SUSPENDED", "ACTOR_STATE_CRASHED")
+        return self.now if in_use else parse_time(actor["metadata"]["updateTime"])
+
+    def notify(self, ticket, text):
+        """Writes the notice once, and returns when it was written."""
+        for note in self.gitlab.my_notes(ticket):
+            if note["body"] == text:
+                return parse_time(note["created_at"])
+        self.gitlab.add_note(ticket, text)
+        return self.now
+
+    def close(self, record, reason):
+        task, ticket = record["metadata"]["name"], record["spec"]["ticket"]
+        self.cluster.delete_task(task)
+        self.cluster.delete_actor(actor_name(record))
+        print(f"Closed {task}: {reason}.")
+        for issue in (self.audit_issue, ticket):
+            self.gitlab.add_note(issue, f"The task `{task}` is closed: {reason}. Its actor and its snapshots are deleted.")
+
+
+def actor_name(record):
+    return f"{record['metadata']['name']}-{record['spec']['baseCommit']}"
+
+
+def main():
+    # It closes nothing before its time, so any person can own the schedule. The project and the branch must be right.
+    person_of_this_job()
+    cluster = Cluster.from_environment()
+    clean_up = CleanUp(
+        cluster, GitLab.from_environment(), settings.number("TASK_AUDIT_ISSUE"),
+        timedelta(days=settings.number("TASK_MAX_IDLE_DAYS", 14)), timedelta(days=settings.number("TASK_NOTICE_DAYS", 3)),
+    )
+    clean_up.run()
+    if clean_up.failures:
+        raise Refused(f"{clean_up.failures} tasks or actors could not be handled")
+    cluster.renew_lease()
+    print("The clean-up is complete.")
