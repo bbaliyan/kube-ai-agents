@@ -25,10 +25,15 @@ It writes `rebuild/pack`: the new commit and the objects that the base does not 
 It refuses these paths, also when the list allows them:
 
 - a hidden file or directory, such as `.gitlab-ci.yml`, `.gitattributes`, `.gitmodules`, `.github` or `.claude`
-- `CODEOWNERS`, `*.gitlab-ci.yml` and the rules of agents, such as `AGENTS.md` and `CLAUDE.md`, in upper or lower case
-- a path with a character that is not in a short ASCII list. No Unicode name can then look like a protected one.
+- `CODEOWNERS`, `*.gitlab-ci.yml` and the rules of agents, such as `AGENTS.md`, `CLAUDE.md`, `CONTEXT.md` and `CONVENTIONS.md`, in upper or lower case
+- a name with a character that is not a letter, a digit or one of `_ @ + . -`. So no name has a meaning in a shell or in Make, and none can look like a protected one.
+- a name that Windows keeps for a device, such as `nul` or `con.txt`, a name over 255 characters and a path over 1024 characters
+- a new path that differs from another one only in upper and lower case
+- a new empty directory
 
-A protected file in the base is no problem when it does not change. The log names the rule and the number of paths, not the paths.
+A person must change such a file by hand. A protected file in the base is no problem when it does not change. All that did not change stays exactly as it is in the base. The log names the rule and the number of paths, not the paths.
+
+**If the CI file of the repo includes local files, put each of them in `TASK_PROTECTED_PATHS`.** The program does not read your CI file, so it cannot find them. The same is true for a script that your CI runs with a credential.
 
 ### Settings
 
@@ -39,10 +44,21 @@ A protected file in the base is no problem when it does not change. The log name
 | `TASK_MAX_BUNDLE_BYTES` | 20971520 | The size of the bundle. |
 | `TASK_MAX_OBJECTS` | 20000 | The number of objects in the bundle. |
 | `TASK_MAX_BLOB_BYTES` | 1048576 | The size of each object, also in an older commit of the actor. |
+| `TASK_MAX_CHANGES` | 1000 | The number of changed files. |
+| `TASK_MAX_TOTAL_BYTES` | 20971520 | The size of all changed files together. A content that is in two files counts twice. |
 | `TASK_CPU_SECONDS` | 120 | CPU time of each process. |
 | `TASK_MEMORY_BYTES` | 2147483648 | Memory of each process. |
 | `TASK_FILE_BYTES` | 1073741824 | The size of each file on disk. The runner must limit the disk of the pod. |
 
-### The network
+### Isolation
 
-A NetworkPolicy cannot take all network from this step: the pod of a job needs GitLab for its artifacts. So the program puts a seccomp filter on itself before it reads the bundle. After that, no process that it starts can open a socket. The program stops when the filter does not work.
+A NetworkPolicy cannot take all network from this step: the pod of a job needs GitLab for its artifacts. The shell of the job also holds the token of the job, and it has the same user. So the program puts two filters of the kernel on itself before it reads the bundle:
+
+- **seccomp:** no process can open a socket.
+- **Landlock:** the processes can read `base/`, `fetch/` and the system, and write only `rebuild/` and a temporary directory. They cannot trace or read a process outside, such as the shell of the job.
+
+The program stops when a filter does not work. There is no way to turn this off. The node needs:
+
+- Linux 6.2 or later with Landlock turned on, or a distribution kernel with version 3 of its interface. Verify that `landlock` is in `/sys/kernel/security/lsm`.
+- A container runtime that allows the calls of Landlock. The default seccomp profile of containerd and Docker does. gVisor has no Landlock.
+- A native image. Under the emulation of another architecture (QEMU), the filters do not load, so the program refuses to run. This is expected.

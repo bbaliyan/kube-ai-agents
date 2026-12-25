@@ -49,6 +49,9 @@ class Repo:
             listing = self.run("show-index", stdin=index, failure=failure)
         return {line.split()[1].decode() for line in listing.splitlines()}
 
+    def tree(self, commit):
+        return self.run("rev-parse", "--verify", f"{commit}^{{tree}}", failure="the commit has no tree").decode().strip()
+
     def import_base(self, file, commit):
         """The base comes from GitLab as one commit without its history."""
         objects = self.import_pack(file, failure="the pack of the base commit is not valid")
@@ -68,8 +71,11 @@ class Repo:
         return {name: (kind, int(size[0]) if size else 0) for name, kind, *size in found}
 
     def export_commit(self, commit, base, file):
-        """Writes the objects of `commit` that `base` does not have."""
+        """Writes the objects of `commit` that `base` does not have.
+
+        --no-reuse-object: Git compresses each object again, so no compressed byte of the actor reaches `push`.
+        """
         self.run(
-            "pack-objects", "--quiet", "--revs", "--stdout", data=f"{commit}\n^{base}\n".encode(), stdout=file,
+            "pack-objects", "--quiet", "--revs", "--no-reuse-object", "--stdout", data=f"{commit}\n^{base}\n".encode(), stdout=file,
             failure="the new objects cannot be packed",
         )

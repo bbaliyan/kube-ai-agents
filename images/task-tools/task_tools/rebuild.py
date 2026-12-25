@@ -16,7 +16,8 @@ from . import settings
 from .changes import Rules, accepted_changes
 from .errors import Refused
 from .git import Repo
-from .isolation import drop_network, limit_resources
+from .isolation import enter, limit_resources
+from .trees import TreeReader, write_tree
 
 AUTHOR_NAME = "Task agent"
 AUTHOR_EMAIL = "task-agent@noreply.invalid"
@@ -62,11 +63,10 @@ def import_bundle(repo, path, base, base_objects, rules, max_bytes, max_objects)
 
 
 def write_commit(repo, base, changes, task):
-    index = {"GIT_INDEX_FILE": os.path.join(repo.path, "rebuild-index")}
-    repo.run("read-tree", base, env=index, failure="the tree of the base cannot be read")
-    entries = "".join(f"{change.new_mode} {change.blob}\t{change.path}\0" for change in changes)
-    repo.run("update-index", "-z", "--index-info", data=entries.encode(), env=index, failure="the tree cannot be written")
-    tree = repo.run("write-tree", env=index, failure="the tree cannot be written").decode().strip()
+    with TreeReader(repo) as reader:
+        tree = write_tree(repo, reader, repo.tree(base), changes)
+    if not tree:
+        raise Refused("no file is left")
     date = f"{int(time.time())} +0000"
     identity = {
         "GIT_AUTHOR_NAME": AUTHOR_NAME, "GIT_AUTHOR_EMAIL": AUTHOR_EMAIL, "GIT_AUTHOR_DATE": date,
@@ -96,20 +96,17 @@ def rebuild(base_pack, base, bundle, task, output, rules, max_bytes, max_objects
 
 
 def main():
-    rules = Rules.from_environment()
-    max_bytes = settings.number("TASK_MAX_BUNDLE_BYTES", 20 << 20)
-    max_objects = settings.number("TASK_MAX_OBJECTS", 20000)
-    task = settings.text("TASK_ID", pattern=settings.TASK_ID)
-    with open("base/commit") as file:
-        base = file.read().strip()
-    if not settings.COMMIT.fullmatch(base):
-        raise Refused("the base commit is not valid")
+    enter("rebuild", read=("base", "fetch"), write="rebuild")
     limit_resources(
         settings.number("TASK_CPU_SECONDS", 120),
         settings.number("TASK_MEMORY_BYTES", 2 << 30),
         settings.number("TASK_FILE_BYTES", 1 << 30),
     )
-    drop_network()
-    os.makedirs("rebuild", exist_ok=True)
-    count = rebuild("base/pack", base, "fetch/bundle", task, "rebuild/pack", rules, max_bytes, max_objects)
+    with open("base/commit") as file:
+        base = file.read().strip()
+    if not settings.COMMIT.fullmatch(base):
+        raise Refused("the base commit is not valid")
+    count = rebuild(
+        "base/pack", base, "fetch/bundle", settings.text("TASK_ID", pattern=settings.TASK_ID), "rebuild/pack",
+        Rules.from_environment(), settings.number("TASK_MAX_BUNDLE_BYTES", 20 << 20), settings.number("TASK_MAX_OBJECTS", 20000))
     print(f"One commit with {count} changed files is ready for the push.")

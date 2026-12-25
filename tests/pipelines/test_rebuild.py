@@ -4,12 +4,12 @@ import os
 import subprocess
 import sys
 
-from support import GIT_ENV, TASK, TestCase, ZERO, Project
-
+from support import GIT_ENV, TASK, ZERO, Project, TestCase
 from task_tools import changes, rebuild
 from task_tools.errors import Refused
 
 MAX_BYTES, MAX_OBJECTS = 4 << 20, 500
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 
 class RebuildCase(TestCase):
@@ -52,7 +52,7 @@ class RebuildCase(TestCase):
 class Accepted(RebuildCase):
     def test_adds_changes_and_deletes_files(self):
         tip = self.project.change({
-            "src/app.py": "print('new')\n", "src/new file.py": "new\n", "src/old.py": None,
+            "src/app.py": "print('new')\n", "src/new-file.py": "new\n", "src/old.py": None,
             "src/run.sh": ("#!/bin/sh\nexit\n", "100755"), "docs/a/b.md": "doc\n",
         })
         commit = self.publish(tip)
@@ -68,8 +68,25 @@ class Accepted(RebuildCase):
 
     def test_a_base_with_a_tree_that_git_would_not_write_is_accepted(self):
         project = Project(self.file("legacy"), {"src/app.py": ("old\n", "100664"), "src/other.py": "x\n"})
-        # Git writes the usual mode when it writes the tree again.
-        self.publish(project.change({"src/app.py": "old\n", "src/other.py": "new\n"}), project)
+        # The Git of the actor writes the usual mode when it writes the tree again. That is no change of the actor.
+        commit = self.publish(project.change({"src/app.py": "old\n", "src/other.py": "new\n"}), project)
+        raw = self.raw(project, project.git("rev-parse", f"{commit}:src"))
+        self.assertIn(b"100664 app.py\0", raw)
+        self.assertIn(b"100644 other.py\0", raw)
+
+    def raw(self, project, tree):
+        return subprocess.run(["git", "cat-file", "tree", tree], env=GIT_ENV | {"GIT_DIR": project.path}, capture_output=True,
+                              check=True).stdout
+
+    def test_an_empty_directory_of_the_base_stays(self):
+        project = Project(self.file("empty"), {"src/app.py": "x\n"})
+        source = project.raw_tree([("100644", "app.py", project.blob("x\n")), ("040000", "empty", EMPTY_TREE)])
+        project.raw_tree([])
+        project.base = project.commit_tree(project.raw_tree([("040000", "src", source), ("040000", "void", EMPTY_TREE)]))
+        commit = self.publish(project.change({"src/app.py": "new\n"}), project)
+        self.assertEqual(project.git("rev-parse", f"{commit}:void", f"{commit}:src/empty").split(), [EMPTY_TREE] * 2)
+        # A file can still go there.
+        self.assertIn("src/empty/a", project.git("ls-tree", "-r", "--name-only", self.publish(project.change({"src/empty/a": "a\n"}), project)))
 
     def test_a_directory_can_become_a_file(self):
         project = Project(self.file("dirs"), {"src/a/b.py": "b\n", "src/c": "c\n"})
@@ -91,6 +108,18 @@ class Accepted(RebuildCase):
         # The commit, two trees and one blob, and nothing else.
         self.assertEqual(len(self.exported), 4)
 
+    def test_the_compressed_data_of_the_actor_stays_behind(self):
+        """Git reuses compressed objects by default. With no compression in the bundle, its text would show in the result."""
+        self.project.git("config", "core.compression", "0")
+        self.project.git("config", "pack.compression", "0")
+        text = b"a line of the actor\n" * 50
+        path = self.project.bundle(self.project.change({"src/app.py": text}), self.file("bundle"))
+        with open(path, "rb") as file:
+            self.assertIn(text, file.read())
+        self.rebuild(path)
+        with open(self.file("out"), "rb") as file:
+            self.assertNotIn(text, file.read())
+
     def test_a_merge_commit_gives_one_commit_with_one_parent(self):
         left = self.project.change({"docs/left.md": "l\n"})
         right = self.project.change({"docs/right.md": "r\n"})
@@ -102,13 +131,15 @@ class RefusedChanges(RebuildCase):
     def test_protected_files(self):
         hidden, protected = "a hidden file or directory changed", "a protected file changed"
         for path, message in {
-            ".gitlab-ci.yml": hidden, "src/.gitlab-ci.yml": hidden, ".GITLAB-CI.YML": hidden, "src/x.gitlab-ci.yml": protected,
+            ".gitlab-ci.yml": hidden, "src/.gitlab-ci.yml": hidden, "docs/.GITLAB-CI.YML": hidden, "src/x.gitlab-ci.yml": protected,
             ".gitattributes": hidden, "src/.gitattributes": hidden, "src/.GitAttributes": hidden, "src/.gitignore": hidden,
             ".github/workflows/ci.yml": hidden, "src/.claude/settings.json": hidden, "src/.cursor/rules/a.md": hidden,
             "src/.vscode/tasks.json": hidden,
             "CODEOWNERS": protected, "docs/CODEOWNERS": protected, "docs/codeowners": protected,
             "AGENTS.md": protected, "src/a/AGENTS.md": protected, "src/a/Agents.MD": protected, "src/CLAUDE.md": protected,
             "src/GEMINI.md": protected, "src/opencode.json": protected, "src/skills/x/SKILL.md": protected,
+            "src/AGENT.md": protected, "docs/context.md": protected, "docs/CONVENTIONS.md": protected, "src/QWEN.md": protected,
+            "src/CRUSH.md": protected, "src/WARP.md": protected, "src/replit.md": protected,
             "src/generated/a.py": protected, "src/GENERATED/a.py": protected,
         }.items():
             with self.subTest(path=path):
@@ -142,30 +173,59 @@ class RefusedChanges(RebuildCase):
         for path in ("README.md", "Makefile", "srcx/a.py", "SRC/a.py", "lib/src/a.py", "src"):
             with self.subTest(path=path):
                 files = {path: "x\n"} | ({name: None for name in self.project.files if name.startswith("src/")} if path == "src" else {})
-                self.refused_change(files, "outside the allowed list|not a regular file")
+                self.refused_change(files, "outside the allowed list|not a regular file|upper and lower case")
 
     def test_names_that_look_like_other_names(self):
         for name in (
             "a\nb", "a\tb", "a\x1b[31mb", "a\x7fb", "CODEOWNERS\u200b", "\u200b.gitattributes", "CODEOWNERS.", "CODEOWNERS ",
-            "AGENTS.md::$DATA", "a\\b", "C\u041eDEOWNERS", "\uff21GENTS.md", "\udcff", "\u202egnp.exe", "GIT~1x", "-rf", " a",
+            "AGENTS.md::$DATA", "a\\b", "C\u041eDEOWNERS", "\uff21GENTS.md", "\udcff", "\u202egnp.exe", "GIT~1x", "-rf", " a", "a b", "$x", "a&b", "a!", "%a", "a#b", "a=b", "a,b", "(a)", "[a]", "{a}", "a'b", "a;b", "a*",
+            "nul", "CON", "Aux.py", "com1.txt", "LPT9.tar.gz", "a" * 256,
         ):
             with self.subTest(name=ascii(name)):
                 self.refused_change({f"src/{name}": "x\n"}, "a character that is not allowed|pack of the bundle is not valid")
+        self.publish(self.project.change({"src/console.py": "x\n", "src/a+b_c@d-1.py": "x\n", "src/" + "a" * 255: "x\n"}))
+
+    def raw_change(self, entries):
+        """The tree of the base with more raw entries in src/."""
+        git, base = self.project.git, self.project.base
+        def listed(path):
+            lines = git("ls-tree", f"{base}{path}").splitlines()
+            return [(line.split()[0], line.split("\t")[1], line.split()[2]) for line in lines]
+        source = self.project.raw_tree(listed(":src") + entries)
+        return self.project.raw_tree([entry for entry in listed("") if entry[1] != "src"] + [("040000", "src", source)])
 
     def test_trees_that_git_never_writes(self):
-        blob, git = self.project.blob("x\n"), self.project.git
+        blob = self.project.blob("x\n")
         inner = self.project.raw_tree([("100644", "config", blob)])
-        for label, entries in {
-            ".git": [("040000", ".git", inner)], ".GIT": [("040000", ".GIT", inner)], "git~1": [("040000", "git~1", inner)],
-            "..": [("040000", "..", inner)], ".": [("040000", ".", inner)], "slash": [("100644", "a/b", blob)],
-            "twice": [("100644", "a", blob), ("100644", "a", blob)], "empty": [("100644", "", blob)],
-            "mode": [("100666", "a", blob)], "null": [("100644", "a", ZERO)],
-        }.items():
+        invalid = "pack of the bundle is not valid"
+        for label, message, entries in (
+            (".git", invalid, [("040000", ".git", inner)]), (".GIT", invalid, [("040000", ".GIT", inner)]),
+            ("git~1", invalid, [("040000", "git~1", inner)]), ("..", invalid, [("040000", "..", inner)]),
+            (".", invalid, [("040000", ".", inner)]), ("slash", invalid, [("100644", "a/b", blob)]),
+            ("twice", invalid, [("100644", "a", blob), ("100644", "a", blob)]), ("null", invalid, [("100644", "a", ZERO)]),
+            ("mode", "a new entry is not a regular file", [("100666", "a", blob)]),
+            ("empty tree", "an empty directory changed", [("040000", "a", EMPTY_TREE)]),
+            ("hidden empty tree", "an empty directory changed", [("040000", ".github", EMPTY_TREE)]),
+        ):
             with self.subTest(label=label):
-                source = self.project.raw_tree(entries)
-                tree = self.project.raw_tree([("040000", "src", source)])
-                git("update-ref", "refs/heads/task", self.project.base)
-                self.assert_raw_refused(tree)
+                self.project.raw_tree([])
+                self.assert_raw_refused(self.raw_change(entries), message)
+
+    def test_a_directory_that_becomes_empty(self):
+        self.project.raw_tree([])
+        entries = [("040000", "src", EMPTY_TREE), ("100644", "README.md", self.project.blob("readme\n"))]
+        self.assert_raw_refused(self.project.raw_tree(entries), "an empty directory changed")
+
+    def test_paths_that_differ_only_in_case(self):
+        project = Project(self.file("case"), {"src/Foo.py": "x\n", "src/Dir/a": "x\n", "src/\u017fun": "x\n"})
+        for files in ({"src/foo.py": "y\n"}, {"src/dir/b": "y\n"}, {"src/sun": "y\n"}, {"src/n": "1\n", "src/N": "2\n"},
+                      {"src/Foo.py": None, "src/foo.py": "x\n"}):
+            with self.subTest(files=ascii(files)):
+                self.refused(project.change(files), "upper and lower case", project)
+        self.publish(project.change({"src/Foo.py": "y\n"}), project)
+
+    def test_a_long_path(self):
+        self.refused_change({"src/" + "/".join(["d" * 200] * 6): "x\n"}, "too long")
 
     def test_an_entry_with_missing_or_wrong_content(self):
         base_tree = self.project.git("rev-parse", f"{self.project.base}^{{tree}}")
@@ -178,13 +238,14 @@ class RefusedChanges(RebuildCase):
                 with self.assertRaisesRegex(Refused, "pack of the bundle is not valid"):
                     self.rebuild(self.file("bundle"))
 
-    def assert_raw_refused(self, tree):
+    def assert_raw_refused(self, tree, message):
         """`git bundle` can refuse such a tree on its own, so the pack is made by hand."""
         tip = self.project.commit_tree(tree, self.project.base)
         names, stack = [tip], [tree]
         while stack:
             item = stack.pop()
-            if item == ZERO:
+            known = subprocess.run(["git", "cat-file", "-e", item], env=GIT_ENV | {"GIT_DIR": self.project.path}, check=False)
+            if known.returncode:
                 continue
             names.append(item)
             if self.project.git("cat-file", "-t", item) == "tree":
@@ -195,7 +256,7 @@ class RefusedChanges(RebuildCase):
                     stack.append(raw[:20].hex())
                     raw = raw[20:]
         self.write_bundle(tip, names)
-        with self.assertRaises(Refused):
+        with self.assertRaisesRegex(Refused, message):
             self.rebuild(self.file("bundle"))
 
     def write_bundle(self, tip, names, header=None):
@@ -210,11 +271,10 @@ class RefusedChanges(RebuildCase):
         self.refused(self.project.commit(self.project.files, self.project.base), "nothing changed")
 
     def test_the_log_holds_no_path(self):
-        try:
+        with self.assertRaises(Refused) as caught:
             self.publish(self.project.change({"src/.secret-name": "x\n", "Makefile": "x\n"}))
-        except Refused as refusal:
-            self.assertNotIn("secret-name", str(refusal))
-            self.assertIn("1 of 2 changes", str(refusal))
+        self.assertNotIn("secret-name", str(caught.exception))
+        self.assertIn("1 of 2 changes", str(caught.exception))
 
 
 class RefusedBundles(RebuildCase):
@@ -272,7 +332,7 @@ class RefusedBundles(RebuildCase):
         path = self.project.bundle(self.project.change({"src/app.py": "new\n"}), self.file("bundle"))
         with open(path, "rb") as file:
             data = file.read()
-        for bad in (b"", b"<html>", data[:40], data[:-30], data.replace(b"# v2", b"# v3"), data[:-1] + b"x"):
+        for bad in (b"", b"<html>", data[:40], data[:-30], data.replace(b"# v2", b"# v3"), data[:-1] + bytes([data[-1] ^ 1])):
             with self.subTest(size=len(bad)), open(path, "wb") as file:
                 file.write(bad)
                 file.flush()
@@ -309,6 +369,39 @@ class Limits(RebuildCase):
     def test_many_objects(self):
         self.refused_change({f"src/{number}": f"{number}\n" for number in range(MAX_OBJECTS)}, "too many objects")
 
+    def test_a_small_bundle_with_a_huge_tree(self):
+        """One blob on ten million paths. The bundle has about 2 kB."""
+        item, mode = self.project.blob("x" * 90_000), "100644"
+        for _ in range(7):
+            item, mode = self.project.raw_tree([(mode, f"d{number}", item) for number in range(10)]), "040000"
+        tip = self.project.commit_tree(self.project.raw_tree([("040000", "src", item)]), self.project.base)
+        path = self.project.bundle(tip, self.file("bundle"))
+        self.assertLess(os.path.getsize(path), 4000)
+        with self.assertRaisesRegex(Refused, "more than 1000 files changed"):
+            self.rebuild(path)
+
+    def test_the_sum_of_the_sizes_counts_each_path(self):
+        self.rules.max_total_bytes = 1_000_000
+        files = {f"src/{number}": "x" * 90_000 for number in range(12)}
+        self.refused_change(files, "too large together")
+        self.publish(self.project.change(dict(list(files.items())[:11])))
+
+    def test_the_limits_of_a_process(self):
+        prefix = "from task_tools.isolation import limit_resources as l; l(60, 300 << 20, 1 << 20)\n"
+        for code, error in (("bytearray(400 << 20)", "MemoryError"), ("open('big', 'wb').write(b'x' * (2 << 20))", "File too large")):
+            result = subprocess.run([sys.executable, "-c", prefix + code], env=os.environ | {"PYTHONPATH": sys.path[0]}, check=False,
+                                    timeout=20, cwd=self.work, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(error, result.stderr)
+
+    def test_a_full_disk(self):
+        """/full is a file system of 1 MiB."""
+        path = self.project.bundle(self.project.change({"src/app.py": os.urandom(700_000), "src/b.py": os.urandom(700_000)}), self.file("bundle"))
+        result = self.run_step(path, TMPDIR="/full")
+        self.assertEqual(result.returncode, 1)
+        self.assertRegex(result.stderr, "^(REFUSED|FAILED): ")
+        self.assertFalse(os.path.exists(self.file("job/rebuild/pack")))
+
     def test_a_small_file_that_unpacks_to_a_large_one_ends_at_the_memory_limit(self):
         path = self.project.bundle(self.project.change({"src/bomb": b"\0" * (400 << 20)}), self.file("bundle"))
         self.assertLess(os.path.getsize(path), 1 << 20)
@@ -336,35 +429,3 @@ class Limits(RebuildCase):
         result = self.run_step(self.project.bundle(self.project.change({"src/app.py": "new\n"}), self.file("bundle")))
         self.assertEqual((result.returncode, result.stderr), (0, ""))
         self.assertGreater(os.path.getsize(self.file("job/rebuild/pack")), 100)
-
-
-class Isolation(TestCase):
-    def isolated(self, code):
-        return subprocess.run(
-            [sys.executable, "-c", f"from task_tools.isolation import drop_network; drop_network()\n{code}"], text=True,
-            capture_output=True, env=os.environ | {"PYTHONPATH": sys.path[0], "GIT_CONFIG_GLOBAL": "/dev/null"}, check=False)
-
-    def test_no_process_gets_a_socket(self):
-        for code in (
-            "import socket; socket.create_connection(('127.0.0.1', 9))",
-            "import socket; socket.socket(socket.AF_UNIX)",
-            "import socket; socket.getaddrinfo('example.test', 443)",
-            "import subprocess, sys; sys.exit(subprocess.run([sys.executable, '-c', 'import socket; socket.socket()']).returncode)",
-            "import subprocess, sys; sys.exit(subprocess.run(['git', 'ls-remote', 'https://192.0.2.1/x.git']).returncode)",
-        ):
-            with self.subTest(code=code):
-                self.assertNotEqual(self.isolated(code).returncode, 0)
-
-    def test_io_uring_and_ptrace_are_refused(self):
-        code = (
-            "import ctypes, os\nlibc = ctypes.CDLL(None, use_errno=True)\n"
-            "for number in (425, 438, {'x86_64': 101, 'aarch64': 117}[os.uname().machine]):\n"
-            "    assert libc.syscall(number, 0, 0, 0, 0) == -1 and ctypes.get_errno() == 1, number\n")
-        result = self.isolated(code)
-        self.assertEqual(result.returncode, 0, result.stderr)
-
-    def test_git_gets_no_token_of_the_job(self):
-        from task_tools.git import Repo
-        os.environ["CI_JOB_TOKEN"] = "secret"
-        self.addCleanup(os.environ.pop, "CI_JOB_TOKEN")
-        self.assertNotIn("CI_JOB_TOKEN", Repo(self.file("repo")).env)

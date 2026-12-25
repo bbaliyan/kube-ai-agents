@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The tests of the task pipelines, in the image that runs them ($IMAGE). Needs docker.
-# Each file runs in a container of its own, all at the same time. Docker blocks some of the calls that our own seccomp
-# filter must block, so the tests run without the filter of Docker.
+# Each file runs in a container of its own, all at the same time. Docker blocks some of the calls that our own filter must
+# block, so the test of the isolation runs without the filter of Docker, and with a git that attacks the job.
 set -euo pipefail
 
 : "${IMAGE:?set IMAGE}"
@@ -12,7 +12,11 @@ trap 'rm -rf "$logs"' EXIT
 pids=() names=()
 for file in "$root"/tests/pipelines/test_*.py; do
   name="$(basename "$file" .py)"
-  docker run --rm --cap-drop ALL --security-opt no-new-privileges --security-opt seccomp=unconfined \
+  extra=()
+  [ "$name" != test_isolation ] ||
+    extra=(--security-opt seccomp=unconfined -v "$root/tests/pipelines/git-probe:/usr/local/bin/git:ro")
+  docker run --rm --cap-drop ALL --security-opt no-new-privileges \
+    --tmpfs /full:size=1m,mode=1777 ${extra[@]+"${extra[@]}"} \
     -v "$root/tests/pipelines:/tests:ro" -w /tmp -e PYTHONPATH=/tests "$IMAGE" python3 -B -m unittest "$name" >"$logs/$name" 2>&1 &
   pids+=("$!") names+=("$name")
 done

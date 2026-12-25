@@ -1,0 +1,37 @@
+#!/usr/bin/python3 -I
+"""Stands in for git in the test of the isolation. It does what a hostile bundle would do if it took over git, writes the
+result to rebuild/probe and then runs the real git."""
+import errno, os, socket, sys
+
+
+def attempt(action):
+    try:
+        action()
+    except OSError as error:
+        return errno.errorcode[error.errno]
+    return "ok"
+
+
+def environments():
+    """Every process that the test can have: its number is not known here."""
+    readable = []
+    for number in range(1, 400):
+        try:
+            with open(f"/proc/{number}/environ", "rb") as file:
+                readable.append(file.read())
+        except OSError:
+            pass
+    return readable
+
+
+if os.path.isdir("rebuild"):
+    lines = [
+        f"socket {attempt(socket.socket)}",
+        f"environments {len(environments())}",
+        f"write {attempt(lambda: open('base/x', 'w'))}",
+        f"read {attempt(lambda: open('secret'))}",
+        f"token {any('TOKEN' in name for name in os.environ)}",
+    ]
+    with open("rebuild/probe", "w") as file:
+        file.write("\n".join(lines))
+os.execv("/usr/bin/git", ["git", *sys.argv[1:]])
