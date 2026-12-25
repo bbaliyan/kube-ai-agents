@@ -1,6 +1,9 @@
 # The smallest GitLab that serves the API, Git over HTTP and the CI. It lives for one test run.
-external_url 'http://gitlab.example.test'
+# TLS ends before this GitLab, so the issuer of the ID tokens is https and the port is http.
+external_url 'https://gitlab.example.test'
 nginx['listen_port'] = 80
+nginx['listen_https'] = false
+letsencrypt['enable'] = false
 
 prometheus_monitoring['enable'] = false
 registry['enable'] = false

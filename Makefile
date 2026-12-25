@@ -80,8 +80,10 @@ lint-pipelines:
 lint-tofu:
 	tofu fmt -check -recursive -diff tofu
 	tofu fmt -check -recursive -diff tests/gitlab
-	tofu -chdir=tests/gitlab init -backend=false -input=false >/dev/null
-	tofu -chdir=tests/gitlab validate
+	for root in tests/gitlab tests/gitlab/people; do \
+		tofu -chdir=$$root init -backend=false -input=false >/dev/null; \
+		tofu -chdir=$$root validate; \
+	done
 
 lint-renovate:
 	python3 -c "import json; json.load(open('renovate.json'))"

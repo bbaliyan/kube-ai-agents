@@ -1,4 +1,4 @@
-# A consumer of the module, against the GitLab of tests/gitlab/run.sh.
+# A consumer whose repo exists. run.sh applies it and wants an empty second plan, which `tofu test` cannot assert.
 terraform {
   required_providers {
     gitlab = {
@@ -8,51 +8,30 @@ terraform {
   }
 }
 
-variable "gitlab_url" { type = string }
-
-variable "admin_token" {
-  type      = string
-  sensitive = true
-}
-
-variable "developers" {
-  type    = set(string)
-  default = ["test-developer", "test-leaver"]
-}
-
-variable "token_rotation" {
-  type    = map(number)
-  default = {}
-}
+# The address and the token of GitLab come from the environment, see run.sh.
+provider "gitlab" {}
 
 provider "gitlab" {
-  base_url = "${var.gitlab_url}/api/v4/"
-  token    = var.admin_token
-}
-
-provider "gitlab" {
-  alias            = "bot"
-  base_url         = "${var.gitlab_url}/api/v4/"
-  token            = var.admin_token
-  headers          = { Sudo = "task-bot" }
+  alias   = "bot"
+  headers = { Sudo = "existing-bot" }
+  # The bot does not exist before the first apply.
   early_auth_check = false
+}
+
+import {
+  to = module.tasks.gitlab_project.this["repository"]
+  id = "existing/demo"
 }
 
 module "tasks" {
   source    = "../../tofu/gitlab-task-agents"
   providers = { gitlab = gitlab, gitlab.bot = gitlab.bot }
 
-  group               = "team"
+  group               = "existing"
   repository          = "demo"
-  repository_files    = { ".gitlab/task-agents.yml" = "# The agents can work on this repo.\n" }
   repository_pipeline = "test:\n  script: [\"true\"]\n"
   control_pipeline    = "# ${module.tasks.control_project_id} ${module.tasks.audit_issue}\ntest:\n  script: [\"true\"]\n"
-  maintainers         = ["test-maintainer"]
-  developers          = var.developers
-  token_rotation      = var.token_rotation
-}
-
-output "tasks" {
-  value     = module.tasks
-  sensitive = true
+  maintainers         = ["existing-maintainer"]
+  developers          = ["existing-developer"]
+  bot                 = { username = "existing-bot" }
 }

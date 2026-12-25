@@ -1,10 +1,342 @@
-run "people" {
-  module { source = "./people" }
+# OpenTofu 1.12 leaves the objects of a run that passes, and does not say so. So run.sh tests the destroy with main.tf.
+variables {
+  group               = "team"
+  repository          = "demo"
+  repository_files    = { ".gitlab/task-agents.yml" = "# The agents can work on this repo.\n" }
+  repository_pipeline = "test:\n  script: [\"true\"]\n"
+  control_pipeline    = "test:\n  script: [\"true\"]\n"
+  maintainers         = ["team-maintainer"]
+  developers          = ["team-developer", "team-leaver"]
+}
+
+# The address and the token of GitLab come from the environment, see run.sh.
+provider "gitlab" {}
+
+provider "gitlab" {
+  alias   = "bot"
+  headers = { Sudo = "task-bot" }
+  # The bot does not exist before the first apply.
+  early_auth_check = false
 }
 
 run "apply" {
+  module { source = "../../tofu/gitlab-task-agents" }
+  providers = { gitlab = gitlab, gitlab.bot = gitlab.bot }
   assert {
-    condition     = length(output.tasks.step_tokens) == 4 && length(output.tasks.runner_tokens) == 7
+    condition     = length(output.step_tokens) == 4 && length(output.runner_tokens) == 7
     error_message = "A token is missing."
+  }
+}
+
+run "state_of_gitlab" {
+  module { source = "./call" }
+  variables {
+    calls = {
+      repository    = { path = "projects/team%2Fdemo" }
+      stranger      = { path = "users?username=team-stranger" }
+      control       = { path = "projects/team%2Ftask-control" }
+      pipelines     = { path = "projects/team%2Ftask-pipelines" }
+      schedules     = { path = "projects/team%2Ftask-control/pipeline_schedules" }
+      issue         = { path = "projects/team%2Fdemo/issues/${run.apply.audit_issue}" }
+      job_tokens    = { path = "projects/team%2Fdemo/job_token_scope" }
+      opt_in        = { path = "projects/team%2Fdemo/repository/files/.gitlab%2Ftask-agents.yml?ref=main" }
+      task_pipeline = { path = "projects/team%2Ftask-pipelines/repository/files/task.gitlab-ci.yml?ref=main" }
+      deploy_tokens = { path = "projects/team%2Fdemo/deploy_tokens" }
+      runners       = { path = "projects/team%2Ftask-control/runners?type=project_type" }
+    }
+  }
+  assert {
+    condition = alltrue([for name in ["repository", "control", "pipelines"] : (
+      output.body[name].visibility == "private" &&
+      output.body[name].shared_runners_enabled == false && output.body[name].group_runners_enabled == false &&
+      output.body[name].keep_latest_artifact == false && output.body[name].public_jobs == false &&
+      output.body[name].ci_push_repository_for_job_token_allowed == false &&
+      output.body[name].ci_pipeline_variables_minimum_override_role == "no_one_allowed" &&
+      output.body[name].forking_access_level == "disabled"
+    )])
+    error_message = "A project has a wrong setting."
+  }
+  assert {
+    condition     = output.body.repository.only_allow_merge_if_pipeline_succeeds && !coalesce(output.body.repository.allow_merge_on_skipped_pipeline, false)
+    error_message = "The repo merges without a pipeline."
+  }
+  assert {
+    condition     = output.body.schedules[0].owner.username == "task-bot" && output.body.schedules[0].active
+    error_message = "The clean-up does not run as the bot."
+  }
+  assert {
+    condition     = output.body.issue.confidential && output.body.issue.author.username == "root"
+    error_message = "The audit issue is open to others, or a person can delete it."
+  }
+  assert {
+    condition     = output.body.job_tokens.inbound_enabled
+    error_message = "The job token of another project reaches the repo."
+  }
+  assert {
+    condition     = output.status.opt_in == 200 && output.status.task_pipeline == 200
+    error_message = "A file is missing."
+  }
+  assert {
+    condition     = output.body.deploy_tokens[0].scopes == ["read_repository"] && length(output.body.runners) == 6
+    error_message = "The deploy token or the runners are wrong."
+  }
+}
+
+run "before" {
+  module { source = "./keep" }
+  variables {
+    value = {
+      step_tokens  = run.apply.step_tokens
+      deploy_token = run.apply.deploy_token
+      stranger     = run.state_of_gitlab.body.stranger[0].id
+      runner       = run.state_of_gitlab.body.runners[0].id
+    }
+  }
+}
+
+run "a_task_branch_of_the_bot" {
+  module { source = "./call" }
+  variables {
+    token = run.before.value.step_tokens.push
+    calls = {
+      commit = {
+        method = "POST", path = "projects/team%2Fdemo/repository/commits"
+        body = jsonencode({
+          branch  = "task/t1", start_branch = "main", commit_message = "feat: change"
+          actions = [{ action = "create", file_path = "change.txt", content = "change" }]
+        })
+      }
+    }
+  }
+  assert {
+    condition     = output.status.commit == 201
+    error_message = "The bot cannot push a task branch."
+  }
+}
+
+run "a_merge_request_of_the_bot" {
+  module { source = "./call" }
+  variables {
+    token = run.before.value.step_tokens.push
+    calls = {
+      open = {
+        method = "POST", path = "projects/team%2Fdemo/merge_requests"
+        body   = jsonencode({ source_branch = "task/t1", target_branch = "main", title = "feat: change" })
+      }
+    }
+  }
+  assert {
+    condition     = output.status.open == 201
+    error_message = "The bot cannot open a merge request."
+  }
+}
+
+run "the_bot_has_no_other_right" {
+  module { source = "./call" }
+  variables {
+    token = run.before.value.step_tokens.push
+    calls = {
+      merge = { method = "PUT", path = "projects/team%2Fdemo/merge_requests/1/merge" }
+      push = {
+        method = "POST", path = "projects/team%2Fdemo/repository/commits"
+        body = jsonencode({
+          branch  = "main", commit_message = "feat: change"
+          actions = [{ action = "create", file_path = "change.txt", content = "change" }]
+        })
+      }
+      setting   = { method = "PUT", path = "projects/team%2Fdemo", body = jsonencode({ only_allow_merge_if_pipeline_succeeds = false }) }
+      unprotect = { method = "DELETE", path = "projects/team%2Fdemo/protected_branches/main" }
+      member    = { method = "POST", path = "projects/team%2Fdemo/members", body = jsonencode({ user_id = nonsensitive(run.before.value.stranger), access_level = 30 }) }
+      ci_file = {
+        method = "PUT", path = "projects/team%2Ftask-pipelines/repository/files/control.gitlab-ci.yml"
+        body   = jsonencode({ branch = "main", content = "x", commit_message = "feat: change" })
+      }
+    }
+  }
+  assert {
+    condition     = output.status.merge == 401
+    error_message = "The bot is not refused as a person who cannot merge: ${output.status.merge}"
+  }
+  assert {
+    condition     = output.status.push == 403 && strcontains(output.body.push.message, "not allowed to push")
+    error_message = "The bot pushed to main."
+  }
+  assert {
+    condition     = alltrue([for name in ["setting", "unprotect", "member", "ci_file"] : output.status[name] == 403])
+    error_message = "The bot changed something: ${jsonencode(output.status)}"
+  }
+}
+
+run "what_people_can_do" {
+  module { source = "./call" }
+  variables {
+    calls = {
+      # The merge request has no pipeline yet, so GitLab answers a Maintainer 405 and a person without the right 401.
+      maintainer_merge = { sudo = "team-maintainer", method = "PUT", path = "projects/team%2Fdemo/merge_requests/1/merge" }
+      developer_merge  = { sudo = "team-developer", method = "PUT", path = "projects/team%2Fdemo/merge_requests/1/merge" }
+      developer_run    = { sudo = "team-developer", method = "POST", path = "projects/team%2Ftask-control/pipeline", body = jsonencode({ ref = "main" }) }
+      developer_push = {
+        sudo = "team-developer", method = "POST", path = "projects/team%2Ftask-control/repository/commits"
+        body = jsonencode({
+          branch  = "main", commit_message = "feat: change"
+          actions = [{ action = "create", file_path = "change.txt", content = "change" }]
+        })
+      }
+      developer_variable = {
+        sudo = "team-developer", method = "POST", path = "projects/team%2Ftask-control/pipeline"
+        body = jsonencode({ ref = "main", variables = [{ key = "TASK_ID", value = "x" }] })
+      }
+      stranger = { sudo = "team-stranger", path = "projects/team%2Fdemo" }
+    }
+  }
+  assert {
+    condition     = output.status.maintainer_merge == 405 && output.status.developer_merge == 401
+    error_message = "The right to merge is wrong: ${jsonencode(output.status)}"
+  }
+  assert {
+    condition     = output.status.developer_run == 201
+    error_message = "A Developer cannot run the pipeline: ${jsonencode(output.body.developer_run)}"
+  }
+  assert {
+    condition     = output.status.developer_push == 403 && strcontains(output.body.developer_push.message, "not allowed to push")
+    error_message = "A Developer pushed to main of the control project."
+  }
+  assert {
+    condition     = output.status.developer_variable == 400
+    error_message = "A Developer replaced a variable of the pipeline."
+  }
+  assert {
+    condition     = output.status.stranger == 404
+    error_message = "A person who is not in the lists sees the repo."
+  }
+}
+
+run "drift" {
+  module { source = "./call" }
+  variables {
+    calls = {
+      member    = { method = "POST", path = "projects/team%2Fdemo/members", body = jsonencode({ user_id = nonsensitive(run.before.value.stranger), access_level = 40 }) }
+      unprotect = { method = "DELETE", path = "projects/team%2Fdemo/protected_branches/main" }
+      runner    = { method = "DELETE", path = "runners/${nonsensitive(run.before.value.runner)}" }
+      rule      = { method = "POST", path = "projects/team%2Ftask-control/protected_branches", body = jsonencode({ name = "m*", push_access_level = 30 }) }
+      setting   = { method = "PUT", path = "projects/team%2Fdemo", body = jsonencode({ only_allow_merge_if_pipeline_succeeds = false }) }
+    }
+  }
+  assert {
+    condition     = output.status == { member = 201, unprotect = 204, runner = 204, rule = 201, setting = 200 }
+    error_message = "The drift was not made: ${jsonencode(output.status)}"
+  }
+}
+
+# The same state as between the two steps of a replacement of the rule.
+run "main_is_closed_without_its_rule" {
+  module { source = "./call" }
+  variables {
+    calls = {
+      push = {
+        sudo = "team-maintainer", method = "POST", path = "projects/team%2Fdemo/repository/commits"
+        body = jsonencode({
+          branch  = "main", commit_message = "feat: change"
+          actions = [{ action = "create", file_path = "change.txt", content = "change" }]
+        })
+      }
+      merge = { sudo = "team-maintainer", method = "PUT", path = "projects/team%2Fdemo/merge_requests/1/merge" }
+    }
+  }
+  assert {
+    condition     = output.status.push == 403 && output.status.merge == 401
+    error_message = "main is open while its rule is made again: ${jsonencode(output.status)}"
+  }
+}
+
+# This run also takes a person out of the list.
+run "repair" {
+  module { source = "../../tofu/gitlab-task-agents" }
+  providers = { gitlab = gitlab, gitlab.bot = gitlab.bot }
+  variables {
+    developers = ["team-developer"]
+  }
+  plan_options {
+    # The time of the deploy token cannot pass in a test.
+    replace = [time_rotating.deploy_token]
+  }
+  expect_failures = [check.no_other_member, check.main_has_no_other_rule]
+}
+
+run "after_the_repair" {
+  module { source = "./call" }
+  variables {
+    calls = {
+      rule       = { path = "projects/team%2Fdemo/protected_branches/main" }
+      runners    = { path = "projects/team%2Ftask-control/runners?type=project_type" }
+      repository = { path = "projects/team%2Fdemo" }
+      leaver     = { sudo = "team-leaver", path = "projects/team%2Fdemo" }
+      # What the provider can only report, a person removes.
+      member     = { method = "DELETE", path = "projects/team%2Fdemo/members/${nonsensitive(run.before.value.stranger)}" }
+      other_rule = { method = "DELETE", path = "projects/team%2Ftask-control/protected_branches/m%2A" }
+    }
+  }
+  assert {
+    condition     = output.body.rule.push_access_levels[0].access_level == 0 && output.body.rule.merge_access_levels[0].access_level == 40
+    error_message = "main has no protection again."
+  }
+  assert {
+    condition     = length(output.body.runners) == 6 && output.body.repository.only_allow_merge_if_pipeline_succeeds
+    error_message = "The runner or the setting did not come back."
+  }
+  assert {
+    condition     = output.status.leaver == 404
+    error_message = "A person who left the list still sees the repo."
+  }
+  assert {
+    condition     = output.status.member == 204 && output.status.other_rule == 204
+    error_message = "The manual steps failed."
+  }
+}
+
+run "rotation" {
+  module { source = "../../tofu/gitlab-task-agents" }
+  providers = { gitlab = gitlab, gitlab.bot = gitlab.bot }
+  variables {
+    developers     = ["team-developer"]
+    token_rotation = { rotate_before_days = 363 }
+  }
+}
+
+run "every_token_is_new" {
+  module { source = "./keep" }
+  variables {
+    value = {
+      old = merge(run.before.value.step_tokens, { deploy = run.before.value.deploy_token.token })
+      new = merge(run.rotation.step_tokens, { deploy = run.rotation.deploy_token.token })
+    }
+  }
+  assert {
+    condition     = length(var.value.new) == 5 && alltrue([for step, token in var.value.new : token != var.value.old[step]])
+    error_message = "A token was not replaced."
+  }
+}
+
+run "the_old_token_is_dead" {
+  module { source = "./call" }
+  variables {
+    token = run.every_token_is_new.value.old.push
+    calls = { self = { path = "personal_access_tokens/self" } }
+  }
+  assert {
+    condition     = output.status.self == 401
+    error_message = "The old token still works."
+  }
+}
+
+run "the_new_token_works" {
+  module { source = "./call" }
+  variables {
+    token = run.rotation.step_tokens.push
+    calls = { self = { path = "personal_access_tokens/self" } }
+  }
+  assert {
+    condition     = output.status.self == 200
+    error_message = "The new token does not work."
   }
 }
