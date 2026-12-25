@@ -19,7 +19,7 @@ resource "gitlab_group" "this" {
 }
 
 resource "gitlab_user" "this" {
-  for_each = toset(["team-maintainer", "team-developer", "team-leaver", "team-stranger", "existing-maintainer", "existing-developer", "existing-bot"])
+  for_each = toset(["team-maintainer", "team-developer", "team-leaver", "team-stranger", "existing-maintainer", "existing-developer", "existing-bot", "existing-owner"])
 
   name                  = each.key
   username              = each.key
@@ -32,4 +32,24 @@ resource "gitlab_project" "existing" {
   name                   = "demo"
   namespace_id           = gitlab_group.this["existing"].id
   initialize_with_readme = true
+}
+
+resource "gitlab_group_membership" "owner" {
+  group_id     = gitlab_group.this["existing"].id
+  user_id      = gitlab_user.this["existing-owner"].id
+  access_level = "owner"
+}
+
+resource "gitlab_personal_access_token" "this" {
+  for_each = toset(["existing-owner", "existing-bot"])
+
+  user_id    = gitlab_user.this[each.key].id
+  name       = "test"
+  scopes     = ["api"]
+  expires_at = formatdate("YYYY-MM-DD", timeadd(plantimestamp(), "48h"))
+}
+
+output "tokens" {
+  value     = { for name, token in gitlab_personal_access_token.this : name => token.token }
+  sensitive = true
 }

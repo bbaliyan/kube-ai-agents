@@ -45,11 +45,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: make ${{ matrix.target }}
 
+  # The OpenTofu module against a real GitLab, which needs some minutes to start.
+  gitlab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.13.11
+          tofu_wrapper: false
+      - run: make test-integration-gitlab
+
   # Pushes the multi-arch images on main only, and writes their digests to the summary of the run.
   # It tags main-<short sha>, never a release tag.
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [commit, image, integration]
+    needs: [commit, image, integration, gitlab]
     runs-on: ubuntu-latest
     permissions:
       contents: read

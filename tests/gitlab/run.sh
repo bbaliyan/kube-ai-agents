@@ -43,10 +43,12 @@ started=$SECONDS
 export GITLAB_BASE_URL="$url/api/v4/" GITLAB_TOKEN="$token" TF_VAR_gitlab_url="$url" TF_VAR_token="$token"
 tofu -chdir="$here/people" init -no-color -input=false >/dev/null
 tofu -chdir="$here/people" apply -no-color -auto-approve -state="$work/people.tfstate" >"$work/people.log" || { cat "$work/people.log" >&2; exit 1; }
+tokens="$(tofu -chdir="$here/people" output -json -state="$work/people.tfstate" tokens)"
 tofu -chdir="$here" init -no-color -input=false >/dev/null
 
 # The two parts use different groups, so they run at the same time.
 consumer() {
+  export TF_VAR_tokens="$tokens"
   tofu -chdir="$here" apply -no-color -auto-approve -state="$work/consumer.tfstate" || return 1
   # The exit code is 2 when the plan has a change.
   tofu -chdir="$here" plan -no-color -detailed-exitcode -state="$work/consumer.tfstate" || { echo "The second plan is not empty" >&2; return 1; }
@@ -56,6 +58,6 @@ consumer >"$work/consumer.log" 2>&1 &
 consumer_pid=$!
 failed=0
 tofu -chdir="$here" test -no-color || failed=1
-if wait "$consumer_pid"; then echo "The consumer with an existing repo has an empty second plan, and the destroy works"; else cat "$work/consumer.log" >&2; failed=1; fi
+if wait "$consumer_pid"; then echo "The consumer without administrator rights has an empty second plan, and the destroy works"; else cat "$work/consumer.log" >&2; failed=1; fi
 echo "The tests took $((SECONDS - started)) seconds, and GitLab has $(docker stats --no-stream --format '{{.MemUsage}}' "$container")"
 [ "$failed" = 0 ]

@@ -1,4 +1,5 @@
-# A consumer whose repo and bot exist. run.sh applies it and wants an empty second plan, which `tofu test` cannot assert.
+# A consumer without administrator rights: an Owner of the group, whose repo and bot exist. run.sh applies it and wants an
+# empty second plan, which `tofu test` cannot assert.
 terraform {
   required_providers {
     gitlab = {
@@ -8,12 +9,20 @@ terraform {
   }
 }
 
-# The address and the token of GitLab come from the environment, see run.sh.
-provider "gitlab" {}
+variable "tokens" {
+  description = "The tokens of the Owner and of the bot."
+  type        = map(string)
+  sensitive   = true
+}
+
+# The address of GitLab comes from the environment, see run.sh.
+provider "gitlab" {
+  token = var.tokens["existing-owner"]
+}
 
 provider "gitlab" {
-  alias   = "bot"
-  headers = { Sudo = "existing-bot" }
+  alias = "bot"
+  token = var.tokens["existing-bot"]
 }
 
 import {
