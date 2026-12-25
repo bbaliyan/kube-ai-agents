@@ -5,6 +5,9 @@
 # a person to approve each tool.
 #
 # Not covered here: the egress gateway that replaces the placeholders, and suspend and resume.
+#
+# The scripts in single quotes expand in the container.
+# shellcheck disable=SC2016
 set -euo pipefail
 
 : "${IMAGE:?set IMAGE}"
@@ -158,6 +161,8 @@ check_bundle "a push to task"
 work_in_repo 'head -c 2000000 /dev/urandom >large; git add large; git commit --quiet -m large; git rm --quiet large; git commit --quiet -m "no large file"'
 check_bundle "a large file that a later commit removes"
 in_repo cp .task/bundle /tmp/before
+# In another second, so a date in the commit shows up.
+sleep 1
 in_repo git commit --quiet --allow-empty -m 'no change'
 in_repo cmp -s .task/bundle /tmp/before || fail "the same files gave another bundle"
 head=$(in_repo git rev-parse HEAD)
