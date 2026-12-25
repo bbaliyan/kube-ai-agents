@@ -105,7 +105,7 @@ for k in ("sourceRepos", "namespaceResourceWhitelist"):
 assert p["ai-agent-pr-agent"]["clusterResourceWhitelist"] == [], "an agent project allows no cluster-scoped kind"
 PY
 is "the shared project reaches each agent namespace for the deployment account, and each agent has its own project with its namespace and the control plane namespace, the same repositories and no cluster-scoped kind" "$?"
-grep -A12 '^  clusterResourceWhitelist:' "$parent" | grep -q 'kind: CustomResourceDefinition' && grep -A12 '^  clusterResourceWhitelist:' "$parent" | grep -q 'kind: Namespace'
+grep -q 'kind: CustomResourceDefinition' <<<"$(grep -A12 '^  clusterResourceWhitelist:' "$parent")" && grep -q 'kind: Namespace' <<<"$(grep -A12 '^  clusterResourceWhitelist:' "$parent")"
 is "the project allows the cluster-scoped kinds that the children make" "$?"
 [ "$(wave_of "$parent" Application substrate)" = 0 ] && [ "$(wave_of "$parent" Application pr-agent)" = 1 ] && [ "$(wave_of "$parent" AppProject ai-agents-stack)" = -1 ]
 is "the project syncs first, then the control plane, then the agents" "$?"
@@ -156,17 +156,17 @@ for suffix in actor registration idle-suspend webhook metrics; do
   grep -q "releaseName: pr-agent-$suffix\$" "$agent"
   is "the Application pr-agent-$suffix sets its release name" "$?" missing
 done
-application "$agent" pr-agent-registration | grep -q 'name: pr-agent-registration$'
+grep -q 'name: pr-agent-registration$' <<<"$(application "$agent" pr-agent-registration)"
 is "the registration service account is <agent>-registration" "$?"
-application "$agent" pr-agent-registration | grep -q 'user:system:serviceaccount:pr-agent:pr-agent-idle-suspend'
+grep -q 'user:system:serviceaccount:pr-agent:pr-agent-idle-suspend' <<<"$(application "$agent" pr-agent-registration)"
 is "the registration grants the idle suspend account the editor role" "$?"
-application "$agent" pr-agent-idle-suspend | grep -q 'name: pr-agent-idle-suspend$'
+grep -q 'name: pr-agent-idle-suspend$' <<<"$(application "$agent" pr-agent-idle-suspend)"
 is "idle suspend sets its service account" "$?"
-application "$agent" pr-agent-idle-suspend | grep -q 'repoURL: "https://github.com/bbaliyan/kube-ai-agents"' && application "$agent" pr-agent-idle-suspend | grep -q 'path: charts/services/idle-suspend$'   && application "$agent" pr-agent-registration | grep -q 'repoURL: "https://github.com/bbaliyan/kube-agent-substrate"'
+grep -q 'repoURL: "https://github.com/bbaliyan/kube-ai-agents"' <<<"$(application "$agent" pr-agent-idle-suspend)" && grep -q 'path: charts/services/idle-suspend$' <<<"$(application "$agent" pr-agent-idle-suspend)"   && grep -q 'repoURL: "https://github.com/bbaliyan/kube-agent-substrate"' <<<"$(application "$agent" pr-agent-registration)"
 is "idle suspend comes from this repository (self) and the registration from Agent Substrate" "$?"
 [ "$(for suffix in actor webhook metrics registration idle-suspend; do wave_of "$agent" Application "pr-agent-$suffix"; done | tr '\n' ' ')" = '0 0 0 1 2 ' ]
 is "within an agent the actor syncs first, then the registration, then idle suspend" "$?"
-application "$agent" pr-agent-webhook | grep -q 'name: pr-agent-webhook$' && application "$agent" pr-agent-webhook | grep -q 'path: charts/types/pr-agent/webhook'
+grep -q 'name: pr-agent-webhook$' <<<"$(application "$agent" pr-agent-webhook)" && grep -q 'path: charts/types/pr-agent/webhook' <<<"$(application "$agent" pr-agent-webhook)"
 is "the webhook shim is named <agent>-webhook" "$?"
 
 # ---- the external-gitlab example: two agents, https and a model key ---------------------------
@@ -200,13 +200,13 @@ YAML
 } >"$two_idle"
 render_chain two "$two_idle"
 is "two agents with idle suspend render" "$?"
-app_values "$work/two/stack.yaml" substrate-workers "$work/two/workers-values.yaml" && python3 - "$work/two/workers-values.yaml" <<'PY' && ! app_names "$work/two/stack.yaml" | grep -qx 'substrate-monitors'
+app_values "$work/two/stack.yaml" substrate-workers "$work/two/workers-values.yaml" && python3 - "$work/two/workers-values.yaml" <<'PY' && ! grep -qx 'substrate-monitors' <<<"$(app_names "$work/two/stack.yaml")"
 import sys, yaml
 got = yaml.safe_load(open(sys.argv[1])).get("observability")
 sys.exit(0 if got == {"enabled": True, "podMonitorLabels": {"release": "prometheus"}} else 1)
 PY
 is "with idle suspend the workers chart makes the PodMonitors, once for any number of agents" "$?"
-! application "$work/external/stack.yaml" substrate-workers | grep -q 'observability:'
+! grep -q 'observability:' <<<"$(application "$work/external/stack.yaml" substrate-workers)"
 is "the stack makes no PodMonitors when no agent has idle suspend" "$?"
 
 # What each agent deploys must fit its project: every object in a permitted namespace, and no cluster-scoped kind.
@@ -269,7 +269,7 @@ is "the external-gitlab example gives the install the ConfigMap with the roots o
 is "the S3-compatible store of the runtime reaches the install, the actors and the registration, with the pinned install image" "$?"
 # Every host in a public example is a reserved example name, a cluster-internal name or a public code host.
 hosts="$(grep -ohE '(https?)://[A-Za-z0-9.-]+' "$external" | sed 's|^[a-z]*://||' | sort -u)"
-[ -n "$hosts" ] && ! grep -vE '(^|\.)(example\.test|github\.com)$|\.svc(\.cluster\.local)?$' <<<"$hosts" | grep -q .
+[ -n "$hosts" ] && ! grep -q . <<<"$(grep -vE '(^|\.)(example\.test|github\.com)$|\.svc(\.cluster\.local)?$' <<<"$hosts")"
 is "the external-gitlab example names only example hosts" "$?" "$hosts"
 
 # ---- the deployment account of an agent -------------------------------------------------------
@@ -555,7 +555,7 @@ grep -q 'CONFIG__MODEL: ollama/qwen3-coder:30b' <<<"$out" && grep -q 'OLLAMA__AP
   && grep -q 'name: pr-agent$' <<<"$out" && grep -q 'atespace: a$' <<<"$out"
 is "the actor has the model, the model address, the context length, the actor name pr-agent and the atespace of the key" "$?" "$out"
 out="$(agent_chart --set agents.a.model=openai/large --set agents.a.modelEndpoint=http://Model.example.test:4000/v1 --set agents.a.modelStreaming=true --show-only templates/applications/actor.yaml)"
-grep -q 'LITELLM__CUSTOM_LLM_PROVIDER: openai$' <<<"$out" && grep -q 'LITELLM__FORCE_STREAMING_CUSTOM_LLM_PROVIDER: openai$' <<<"$out" && grep -A1 'LITELLM__FORCE_STREAMING_API_BASE_SUBSTRINGS' <<<"$out" | grep -qF '["http://model.example.test:4000/v1"]'
+grep -q 'LITELLM__CUSTOM_LLM_PROVIDER: openai$' <<<"$out" && grep -q 'LITELLM__FORCE_STREAMING_CUSTOM_LLM_PROVIDER: openai$' <<<"$out" && grep -qF '["http://model.example.test:4000/v1"]' <<<"$(grep -A1 'LITELLM__FORCE_STREAMING_API_BASE_SUBSTRINGS' <<<"$out")"
 is "modelStreaming sets the provider and the base URL that pr-agent streams for" "$?" "$out"
 
 # The resolved inputs that the tests of the agent chart use are what the parent passes today.
@@ -594,7 +594,7 @@ agent_fails "a pr-agent timeout of 10 seconds or less leaves the gateway no time
 agent_fails "a gateway timeout of 0 fails, and is not read as unset" 'timeoutSeconds' "${gw[@]}" --set agents.a.modelGateway.timeoutSeconds=0
 agent_fails "the gateway takes no override of its values" 'helmValues' "${gw[@]}" --set agents.a.modelGateway.helmValues.key.name=other
 out="$(agent_chart "${gw[@]}" --show-only templates/applications/model-gateway.yaml)"
-grep -q 'kubernetes.io/metadata.name: ate-system' <<<"$out" && grep -A2 '^        key:' <<<"$out" | grep -q 'name: model-gateway$'
+grep -q 'kubernetes.io/metadata.name: ate-system' <<<"$out" && grep -q 'name: model-gateway$' <<<"$(grep -A2 '^        key:' <<<"$out")"
 is "the gateway lets in the egress gateway of the control plane, and keeps the key name that the agent reads" "$?" "$out"
 out="$(agent_chart --no-endpoint --set agents.a.modelGateway.enabled=true --set agents.a.model=openai/mock --show-only templates/applications/model-gateway.yaml)"
 grep -q 'routes: \[\]' <<<"$out" && grep -q 'enabled: true' <<<"$out"
@@ -610,9 +610,9 @@ is "the deployment account of the agent may write the network policy of the gate
 gateway() { helm template g "$repo/charts/services/model-gateway" "$@"; }
 out="$(gateway -f "$repo/tests/values/model-gateway/routes.yaml")"
 grep -q 'model: "ollama/small"' <<<"$out" && grep -q 'model: "openai/vendor/large"' <<<"$out" && grep -q 'api_key: "os.environ/ROUTE_KEY_1"' <<<"$out" \
-  && grep -A4 'name: ROUTE_KEY_1' <<<"$out" | grep -q 'name: "llm-key"' && grep -q 'timeout: 290' <<<"$out" && grep -q 'num_retries: 0' <<<"$out"
+  && grep -q 'name: "llm-key"' <<<"$(grep -A4 'name: ROUTE_KEY_1' <<<"$out")" && grep -q 'timeout: 290' <<<"$out" && grep -q 'num_retries: 0' <<<"$out"
 is "a route names its provider and model, reads its key from the Secret, ends a call after the timeout and retries nothing" "$?" "$out"
-grep -q 'name: ca-bundle' <<<"$out" && grep -q '/etc/ssl/certs/ca-certificates.crt /config/trusted-ca.pem' <<<"$out" && grep -A1 'name: SSL_CERT_FILE' <<<"$out" | grep -q '/ca/ca-bundle.pem'
+grep -q 'name: ca-bundle' <<<"$out" && grep -q '/etc/ssl/certs/ca-certificates.crt /config/trusted-ca.pem' <<<"$out" && grep -q '/ca/ca-bundle.pem' <<<"$(grep -A1 'name: SSL_CERT_FILE' <<<"$out")"
 is "a private CA joins the public roots in the file that the gateway trusts" "$?" "$out"
 out="$(gateway)"
 grep -q 'mock_response: "review:' <<<"$out" && ! grep -q 'name: ca-bundle' <<<"$out" && ! grep -q 'SSL_CERT_FILE' <<<"$out" \
@@ -632,7 +632,7 @@ is "without scripted mocks the gateway loads no handler" "$?"
 out="$(gateway --set mock.agentType=opencode --set-json 'scriptedMocks={"mock-build":{"steps":[{"say":"mine"}]}}')"
 grep -q 'model: "scripted-mock/mock-plan"' <<<"$out" && grep -q 'model: "scripted-mock/mock-build"' <<<"$out" \
   && grep -q 'mock_response: "This is the fixed answer of the mock model' <<<"$out" && grep -q 'tools.mock.echo' <<<"$out" \
-  && grep '^  scripts.json: ' <<<"$out" | grep -q 'mine'
+  && grep -q 'mine' <<<"$(grep '^  scripts.json: ' <<<"$out")"
 is "the opencode mock answers a fixed text and brings the scripts of the two profiles, which the values override" "$?" "$out"
 out="$(gateway --set-json 'scriptedMocks={"mock":{"steps":[{"say":"x"}]}}' 2>&1)"
 [ $? -ne 0 ] && grep -q 'the scripted mock "mock" has the name of another model' <<<"$out"
@@ -688,15 +688,15 @@ is "a metrics Secret of your own turns the generated token off" "$?" "$out"
 ! grep -q 'name: a-metrics' <<<"$(agent_chart)"
 is "the metrics Application is off by default" "$?"
 out="$(agent_chart --set agents.a.metricsCollector.enabled=true --set agents.a.dashboard.enabled=true --show-only templates/types/pr-agent/metrics.yaml)"
-grep -q 'actor: a/pr-agent' <<<"$out" && grep -A4 'dashboard:' <<<"$out" | grep -q 'enabled: true'
+grep -q 'actor: a/pr-agent' <<<"$out" && grep -q 'enabled: true' <<<"$(grep -A4 'dashboard:' <<<"$out")"
 is "the dashboard value reaches the metrics chart with the actor" "$?" "$out"
 out="$(agent_chart --set agents.a.metricsCollector.enabled=true --show-only templates/types/pr-agent/metrics.yaml)"
-grep -A4 'dashboard:' <<<"$out" | grep -q 'enabled: false'
+grep -q 'enabled: false' <<<"$(grep -A4 'dashboard:' <<<"$out")"
 is "the dashboard is off by default" "$?" "$out"
 grep -q 'substrateNamespace: ate-system' <<<"$out"
 is "the dashboard reads the logs of the workers in the namespace of Substrate" "$?" "$out"
 agent_fails "the dashboard without the collector fails" "agents.a.dashboard.enabled needs agents.a.metricsCollector.enabled" --set agents.a.dashboard.enabled=true
-! helm template m "$repo/charts/types/pr-agent/metrics" | grep -q 'grafana_dashboard'
+out="$(helm template m "$repo/charts/types/pr-agent/metrics")" && ! grep -q 'grafana_dashboard' <<<"$out"
 is "the metrics chart makes no dashboard ConfigMap by default" "$?"
 helm template reviewer-metrics "$repo/charts/types/pr-agent/metrics" --set dashboard.enabled=true --set dashboard.name=reviewer --set dashboard.actor=ate/rev --show-only templates/dashboard.yaml \
   | python3 -c '
@@ -765,12 +765,12 @@ agent_fails "zero workers fail" "/agents/a/workers" --set agents.a.workers=0
 agent_fails "a zero ceiling fails" "/agents/a/maxWorkers" --set agents.a.maxWorkers=0
 agent_fails "a model retry count above 10 fails" "/agents/a/modelRetries" --set agents.a.modelRetries=11
 out="$(agent_chart --set 'agents.a.fallbackModels={ollama/small:8b}' --set agents.a.contextLength=16000 --set 'agents.a.modelContextLengths.ollama/small:8b=64000' --show-only templates/applications/actor.yaml)"
-grep -q 'MAX_TOKENS.update({"ollama/small:8b":64000})' <<<"$out" && grep -A1 'CONFIG__MAX_MODEL_TOKENS' <<<"$out" | grep -q '64000' && grep -A1 'CONFIG__CUSTOM_MODEL_MAX_TOKENS' <<<"$out" | grep -q '16000'
+grep -q 'MAX_TOKENS.update({"ollama/small:8b":64000})' <<<"$out" && grep -q '64000' <<<"$(grep -A1 'CONFIG__MAX_MODEL_TOKENS' <<<"$out")" && grep -q '16000' <<<"$(grep -A1 'CONFIG__CUSTOM_MODEL_MAX_TOKENS' <<<"$out")"
 is "modelContextLengths gives a model its own limit and raises the cap to the largest" "$?" "$out"
 ! grep -q 'MAX_TOKENS.update' <<<"$(agent_chart --show-only templates/applications/actor.yaml)"
 is "without modelContextLengths the command does not touch the table of pr-agent" "$?"
 agent_fails "a limit for a model that the agent does not use fails" "agents.a.modelContextLengths names" --set 'agents.a.modelContextLengths.ollama/other=1000'
-grep -q 'CONFIG__CUSTOM_MODEL_MAX_TOKENS' <<<"$(agent_chart --set agents.a.contextLength=1000000 --show-only templates/applications/actor.yaml)" && grep -A1 'CONFIG__CUSTOM_MODEL_MAX_TOKENS' <<<"$(agent_chart --set-json agents.a.contextLength=1000000 --show-only templates/applications/actor.yaml)" | grep -q '"1000000"'
+grep -q 'CONFIG__CUSTOM_MODEL_MAX_TOKENS' <<<"$(agent_chart --set agents.a.contextLength=1000000 --show-only templates/applications/actor.yaml)" && out="$(agent_chart --set-json agents.a.contextLength=1000000 --show-only templates/applications/actor.yaml)" && grep -q '"1000000"' <<<"$(grep -A1 'CONFIG__CUSTOM_MODEL_MAX_TOKENS' <<<"$out")"
 is "a context length of one million stays a whole number" "$?"
 many="$(python3 -c 'import json; print(json.dumps(["ollama/a-model-with-a-long-name-%02d" % i for i in range(100)]))')"
 lengths="$(python3 -c 'import json; print(json.dumps({"ollama/a-model-with-a-long-name-%02d" % i: 1000 for i in range(100)}))')"
@@ -948,7 +948,7 @@ is "the shim gets its name, the actor and the generated hop token" "$?" "$out"
 ! grep -q 'metrics:' <<<"$out"
 is "the shim has no metrics without the metrics collector" "$?" "$out"
 out="$(agent_chart --set agents.a.webhook.port=8080 --set 'agents.a.webhook.allowFrom[0].podSelector.matchLabels.app=sender' --set agents.a.metricsCollector.enabled=true --show-only templates/types/pr-agent/webhook.yaml)"
-grep -A1 'metrics:' <<<"$out" | grep -q 'enabled: true'
+grep -q 'enabled: true' <<<"$(grep -A1 'metrics:' <<<"$out")"
 is "the metrics collector turns on the metrics of the shim" "$?" "$out"
 agent_fails "the webhook takes no hop token of its own" 'hopToken' --set 'agents.a.webhook.allowFrom[0].podSelector.matchLabels.app=sender' --set agents.a.webhook.hopToken=other
 ! grep -q 'name: a-webhook' <<<"$(agent_chart)"
@@ -962,7 +962,7 @@ out="$(agent_chart --show-only templates/applications/registration.yaml)"
 ! grep -q 'unregister' <<<"$out"
 is "the registration has no unregister value by default, so an older registration chart still renders" "$?"
 out="$(agent_chart --set agents.a.registration.unregister=true --show-only templates/applications/registration.yaml)"
-grep -A1 'unregister:' <<<"$out" | grep -q 'enabled: true'
+grep -q 'enabled: true' <<<"$(grep -A1 'unregister:' <<<"$out")"
 is "agent.registration.unregister turns on unregister.enabled in the registration chart" "$?" "$out"
 
 # ---- the shim chart takes the name that the parent gives it ----------------------------------
