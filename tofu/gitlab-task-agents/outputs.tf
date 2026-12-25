@@ -40,3 +40,13 @@ output "deploy_token" {
     token    = gitlab_project_deploy_token.instance.token
   }
 }
+
+output "other_members" {
+  description = "The members that the inputs do not name, or who have another role than the inputs say. Empty is good."
+  value       = local.other_members
+}
+
+output "other_rules" {
+  description = "The branch rules that also match main. Empty is good."
+  value       = local.other_rules
+}

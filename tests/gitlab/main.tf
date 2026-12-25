@@ -9,6 +9,10 @@ terraform {
   }
 }
 
+variable "group" { type = string }
+
+variable "user_ids" { type = map(number) }
+
 variable "tokens" {
   description = "The tokens of the Owner and of the bot."
   type        = map(string)
@@ -27,18 +31,23 @@ provider "gitlab" {
 
 import {
   to = module.tasks.gitlab_project.this["repository"]
-  id = "existing/demo"
+  id = "${var.group}/demo"
 }
 
 module "tasks" {
   source    = "../../tofu/gitlab-task-agents"
   providers = { gitlab = gitlab, gitlab.bot = gitlab.bot }
 
-  group               = "existing"
+  group               = var.group
   repository          = "demo"
   repository_pipeline = "test:\n  script: [\"true\"]\n"
   control_pipeline    = "# ${module.tasks.control_project_id} ${module.tasks.audit_issue}\ntest:\n  script: [\"true\"]\n"
-  maintainers         = ["existing-maintainer"]
-  developers          = ["existing-developer"]
-  bot                 = { username = "existing-bot", create = false }
+  maintainers         = { existing-maintainer = var.user_ids["existing-maintainer"] }
+  developers          = { existing-developer = var.user_ids["existing-developer"] }
+  group_members       = { root = 1, existing-owner = var.user_ids["existing-owner"] }
+  bot                 = { user_id = var.user_ids["existing-bot"] }
+}
+
+output "other_members" {
+  value = module.tasks.other_members
 }

@@ -10,7 +10,7 @@ resource "gitlab_project_access_token" "step" {
 }
 
 resource "gitlab_personal_access_token" "bot" {
-  for_each = var.bot.create ? { push = ["api", "write_repository"], clean-up = ["api"] } : {}
+  for_each = var.bot.user_id == null ? { push = ["api", "write_repository"], clean-up = ["api"] } : {}
 
   user_id                = local.bot_id
   name                   = "task-${each.key}"

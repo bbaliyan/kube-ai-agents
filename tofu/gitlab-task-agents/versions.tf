@@ -1,5 +1,6 @@
 terraform {
-  required_version = ">= 1.11"
+  # 1.12 is the first release with `destroy = false`.
+  required_version = ">= 1.12"
 
   required_providers {
     gitlab = {

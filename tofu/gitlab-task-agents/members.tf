@@ -1,65 +1,62 @@
-data "gitlab_user" "people" {
-  for_each = setunion(var.maintainers, var.developers)
-  username = each.value
-}
-
-data "gitlab_user" "bot" {
-  count    = var.bot.create ? 0 : 1
-  username = var.bot.username
-}
-
 resource "gitlab_instance_service_account" "bot" {
-  count    = var.bot.create ? 1 : 0
+  count    = var.bot.user_id == null ? 1 : 0
   name     = var.bot.username
   username = var.bot.username
 }
 
 locals {
-  bot_id = var.bot.create ? one(gitlab_instance_service_account.bot[*].service_account_id) : one(data.gitlab_user.bot[*].id)
+  bot_id = var.bot.user_id == null ? tonumber(one(gitlab_instance_service_account.bot[*].service_account_id)) : var.bot.user_id
 
-  members = merge(
-    { for name in var.maintainers : "repository/${name}" => { project = "repository", user = name, role = "maintainer" } },
-    { for name in setsubtract(var.developers, var.maintainers) : "repository/${name}" => { project = "repository", user = name, role = "developer" } },
-    { for name in var.developers : "control/${name}" => { project = "control", user = name, role = "developer" } },
-    # To make a pipeline, a person must read the project of the CI file.
-    { for name in var.developers : "pipelines/${name}" => { project = "pipelines", user = name, role = "reporter" } },
-  )
+  maintainers = toset([for id in values(var.maintainers) : tostring(id)])
+  developers  = toset([for id in values(var.developers) : tostring(id)])
+
+  roles = {
+    repository = merge({ for id in local.developers : id => "developer" }, { for id in local.maintainers : id => "maintainer" })
+    control    = { for id in local.developers : id => "developer" }
+    # To make a pipeline, a person must read the project of the CI file, also for a pipeline of the repo.
+    pipelines = { for id in setunion(local.maintainers, local.developers) : id => "reporter" }
+  }
+  members = merge([for project, people in local.roles : {
+    for id, role in people : "${project}/${id}" => { project = project, id = id, role = role }
+  }]...)
 }
 
 resource "gitlab_project_membership" "people" {
   for_each = local.members
 
   project      = gitlab_project.this[each.value.project].id
-  user_id      = data.gitlab_user.people[each.value.user].id
+  user_id      = tonumber(each.value.id)
   access_level = each.value.role
 }
 
 resource "gitlab_project_membership" "bot" {
-  for_each = { repository = "developer", control = "developer", pipelines = "reporter" }
+  for_each = local.bot_roles
 
   project      = gitlab_project.this[each.key].id
   user_id      = local.bot_id
   access_level = each.value
 }
 
+# With the members from the group: a Maintainer there is a Maintainer here.
 data "gitlab_project_membership" "this" {
   for_each   = local.projects
   project    = gitlab_project.this[each.key].id
+  inherited  = true
   depends_on = [gitlab_project_membership.people, gitlab_project_membership.bot, gitlab_project_access_token.step]
 }
 
 locals {
-  # GitLab makes a member for each project token.
-  wanted_member_ids = {
-    for key in keys(local.projects) : key => concat(
-      [for member in local.members : tonumber(data.gitlab_user.people[member.user].id) if member.project == key],
-      [tonumber(local.bot_id)],
-      key == "repository" ? [for token in gitlab_project_access_token.step : token.user_id] : [],
-    )
-  }
-  other_members = flatten([for key, list in data.gitlab_project_membership.this : [
-    for member in list.members : "${local.projects[key].name}: ${member.username}"
-    if !contains(local.wanted_member_ids[key], member.id)
+  bot_roles = { repository = "developer", control = "developer", pipelines = "reporter" }
+
+  expected_members = { for project, people in local.roles : project => concat(
+    [for id, role in people : "${id} ${role}"],
+    ["${local.bot_id} ${local.bot_roles[project]}"],
+    # GitLab makes a member for each project token.
+    project == "repository" ? [for token in gitlab_project_access_token.step : "${token.user_id} reporter"] : [],
+  ) }
+  other_members = flatten([for project, list in data.gitlab_project_membership.this : [
+    for member in list.members : "${local.projects[project].name}: ${member.username} (${member.access_level})"
+    if !contains(values(var.group_members), member.id) && !contains(local.expected_members[project], "${member.id} ${member.access_level}")
   ]])
 }
 

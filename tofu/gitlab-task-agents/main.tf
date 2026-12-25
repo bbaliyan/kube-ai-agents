@@ -50,9 +50,18 @@ resource "gitlab_project" "this" {
   ci_pipeline_variables_minimum_override_role = "no_one_allowed"
   forking_access_level                        = "disabled"
 
+  # The people own the work in the repo, so it outlives the module.
+  archive_on_destroy = each.key == "repository"
+
   lifecycle {
-    # It has a meaning only when GitLab makes the project.
-    ignore_changes = [initialize_with_readme]
+    ignore_changes = [
+      # It has a meaning only when GitLab makes the project.
+      initialize_with_readme,
+      # The provider clears these in a repo that exists, because the module does not set them.
+      description, issues_template, merge_requests_template, merge_commit_template, squash_commit_template,
+      suggestion_commit_message, issue_branch_template, mr_default_title_template, resolve_outdated_diff_discussions,
+      external_authorization_classification_label,
+    ]
   }
 }
 
@@ -81,6 +90,8 @@ resource "gitlab_repository_files" "first" {
 
   lifecycle {
     ignore_changes = all
+    # The people changed these files since then.
+    destroy = false
   }
 }
 
@@ -120,7 +131,7 @@ resource "gitlab_pipeline_schedule" "clean_up" {
 
   lifecycle {
     postcondition {
-      condition     = self.owner == tonumber(local.bot_id)
+      condition     = self.owner == local.bot_id
       error_message = "The schedule does not belong to the bot. The provider gitlab.bot must act as the bot."
     }
   }

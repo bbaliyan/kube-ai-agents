@@ -19,6 +19,7 @@ variable "token" {
 }
 
 variable "calls" {
+  description = "A path that starts with / is not one of the REST API."
   type = map(object({
     method = optional(string, "GET")
     path   = string
@@ -30,7 +31,7 @@ variable "calls" {
 data "http" "this" {
   for_each = var.calls
 
-  url    = "${var.gitlab_url}/api/v4/${each.value.path}"
+  url    = startswith(each.value.path, "/") ? "${var.gitlab_url}${each.value.path}" : "${var.gitlab_url}/api/v4/${each.value.path}"
   method = each.value.method == "GET" ? "GET" : "POST"
   # The data source knows GET and POST only. GitLab reads the real method from this header.
   request_headers = merge(

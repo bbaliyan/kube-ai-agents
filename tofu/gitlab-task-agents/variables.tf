@@ -33,29 +33,35 @@ variable "control_pipeline" {
 }
 
 variable "maintainers" {
-  description = "The user names that can merge into main of the repo. Leave out a person who has the role from the group."
-  type        = set(string)
+  description = "The people who can merge into main of the repo: user name to user ID. Only the ID counts, because a user name can move to another person. Leave out a person who has the role from the group, and accept them in group_members."
+  type        = map(number)
   validation {
-    condition     = !contains([for name in var.maintainers : lower(name)], lower(var.bot.username))
+    condition     = !contains(values(var.maintainers), coalesce(var.bot.user_id, 0))
     error_message = "The bot cannot be a Maintainer: its tokens are in job pods."
   }
 }
 
 variable "developers" {
-  description = "The user names that start and publish tasks."
-  type        = set(string)
-  default     = []
+  description = "The people who start and publish tasks: user name to user ID. Only the ID counts."
+  type        = map(number)
+  default     = {}
   validation {
-    condition     = !contains([for name in var.developers : lower(name)], lower(var.bot.username))
+    condition     = !contains(values(var.developers), coalesce(var.bot.user_id, 0))
     error_message = "The bot has its own role. Do not list it."
   }
 }
 
+variable "group_members" {
+  description = "The people whose role comes from the group, and whom you accept in the three projects with that role: user name to user ID. An example is the Owner of the group. The output other_members names everybody else."
+  type        = map(number)
+  default     = {}
+}
+
 variable "bot" {
-  description = "The user that pushes, cleans up and owns the schedule. With create = true the module makes a service account and its tokens, which needs an administrator. With create = false the user exists, and you make its tokens."
+  description = "The user that pushes, cleans up and owns the schedule. Without a user_id the module makes a service account with this username and its tokens, which needs an administrator. With the user_id of a user that exists, you make its tokens."
   type = object({
     username = optional(string, "task-bot")
-    create   = optional(bool, true)
+    user_id  = optional(number)
   })
   default = {}
 }

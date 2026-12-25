@@ -10,8 +10,8 @@ terraform {
 }
 
 resource "gitlab_group" "this" {
-  # `tofu test` uses the group team, and main.tf the group existing.
-  for_each = toset(["team", "existing"])
+  # `tofu test` uses the group team, and main.tf the other two.
+  for_each = toset(["team", "existing", "kept"])
 
   name             = each.key
   path             = each.key
@@ -19,7 +19,7 @@ resource "gitlab_group" "this" {
 }
 
 resource "gitlab_user" "this" {
-  for_each = toset(["team-maintainer", "team-developer", "team-leaver", "team-stranger", "existing-maintainer", "existing-developer", "existing-bot", "existing-owner"])
+  for_each = toset(["team-maintainer", "team-developer", "team-leaver", "team-stranger", "team-manager", "existing-maintainer", "existing-developer", "existing-bot", "existing-owner"])
 
   name                  = each.key
   username              = each.key
@@ -28,14 +28,31 @@ resource "gitlab_user" "this" {
   skip_confirmation     = true
 }
 
+# A repo in use: with settings that the module does not name, a commit and an issue.
 resource "gitlab_project" "existing" {
-  name                   = "demo"
-  namespace_id           = gitlab_group.this["existing"].id
-  initialize_with_readme = true
+  for_each = toset(["existing", "kept"])
+
+  name                      = "demo"
+  namespace_id              = gitlab_group.this[each.key].id
+  initialize_with_readme    = true
+  description               = "The work of the team"
+  topics                    = [each.key]
+  merge_commit_template     = "merge %%{title}"
+  squash_commit_template    = "squash %%{title}"
+  suggestion_commit_message = "suggestion"
+}
+
+resource "gitlab_project_issue" "existing" {
+  for_each = gitlab_project.existing
+
+  project = each.value.id
+  title   = "Work"
 }
 
 resource "gitlab_group_membership" "owner" {
-  group_id     = gitlab_group.this["existing"].id
+  for_each = toset(["existing", "kept"])
+
+  group_id     = gitlab_group.this[each.key].id
   user_id      = gitlab_user.this["existing-owner"].id
   access_level = "owner"
 }
@@ -52,4 +69,8 @@ resource "gitlab_personal_access_token" "this" {
 output "tokens" {
   value     = { for name, token in gitlab_personal_access_token.this : name => token.token }
   sensitive = true
+}
+
+output "user_ids" {
+  value = { for name, user in gitlab_user.this : name => user.id }
 }

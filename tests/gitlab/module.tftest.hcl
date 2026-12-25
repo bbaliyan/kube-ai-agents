@@ -4,9 +4,8 @@ variables {
   repository          = "demo"
   repository_files    = { ".gitlab/task-agents.yml" = "# The agents can work on this repo.\n" }
   repository_pipeline = "test:\n  script: [\"true\"]\n"
-  control_pipeline    = "test:\n  script: [\"true\"]\n"
-  maintainers         = ["team-maintainer"]
-  developers          = ["team-developer", "team-leaver"]
+  # The example, with the include that the README of the module names.
+  control_pipeline = replace(file("../../pipelines/example.gitlab-ci.yml"), "/- project: .*\\n.*\\n.*\\n/", "- local: task.gitlab-ci.yml\n")
 }
 
 # The address and the token of GitLab come from the environment, see run.sh.
@@ -19,9 +18,22 @@ provider "gitlab" {
   early_auth_check = false
 }
 
+run "users" {
+  module { source = "./users" }
+}
+
 run "apply" {
   module { source = "../../tofu/gitlab-task-agents" }
   providers = { gitlab = gitlab, gitlab.bot = gitlab.bot }
+  variables {
+    maintainers   = { team-maintainer = run.users.ids["team-maintainer"] }
+    developers    = { team-developer = run.users.ids["team-developer"], team-leaver = run.users.ids["team-leaver"] }
+    group_members = { root = run.users.ids["root"] }
+  }
+  assert {
+    condition     = length(output.other_members) + length(output.other_rules) == 0
+    error_message = "The module does not know its own members or rules: ${jsonencode([output.other_members, output.other_rules])}"
+  }
   assert {
     condition     = length(output.step_tokens) == 4 && length(output.runner_tokens) == 7
     error_message = "A token is missing."
@@ -33,7 +45,6 @@ run "state_of_gitlab" {
   variables {
     calls = {
       repository    = { path = "projects/team%2Fdemo" }
-      stranger      = { path = "users?username=team-stranger" }
       control       = { path = "projects/team%2Ftask-control" }
       pipelines     = { path = "projects/team%2Ftask-pipelines" }
       schedules     = { path = "projects/team%2Ftask-control/pipeline_schedules" }
@@ -88,7 +99,6 @@ run "before" {
     value = {
       step_tokens  = run.apply.step_tokens
       deploy_token = run.apply.deploy_token
-      stranger     = run.state_of_gitlab.body.stranger[0].id
       runner       = run.state_of_gitlab.body.runners[0].id
     }
   }
@@ -146,7 +156,7 @@ run "the_bot_has_no_other_right" {
       }
       setting   = { method = "PUT", path = "projects/team%2Fdemo", body = jsonencode({ only_allow_merge_if_pipeline_succeeds = false }) }
       unprotect = { method = "DELETE", path = "projects/team%2Fdemo/protected_branches/main" }
-      member    = { method = "POST", path = "projects/team%2Fdemo/members", body = jsonencode({ user_id = nonsensitive(run.before.value.stranger), access_level = 30 }) }
+      member    = { method = "POST", path = "projects/team%2Fdemo/members", body = jsonencode({ user_id = run.users.ids["team-stranger"], access_level = 30 }) }
       ci_file = {
         method = "PUT", path = "projects/team%2Ftask-pipelines/repository/files/control.gitlab-ci.yml"
         body   = jsonencode({ branch = "main", content = "x", commit_message = "feat: change" })
@@ -181,7 +191,8 @@ run "what_people_can_do" {
           actions = [{ action = "create", file_path = "change.txt", content = "change" }]
         })
       }
-      stranger = { sudo = "team-stranger", path = "projects/team%2Fdemo" }
+      maintainer_run = { sudo = "team-maintainer", method = "POST", path = "projects/team%2Fdemo/pipeline", body = jsonencode({ ref = "main" }) }
+      stranger       = { sudo = "team-stranger", path = "projects/team%2Fdemo" }
     }
   }
   assert {
@@ -193,6 +204,10 @@ run "what_people_can_do" {
     error_message = "A Developer pushed to main of the control project."
   }
   assert {
+    condition     = output.status.maintainer_run == 201
+    error_message = "A person who is only a Maintainer cannot make a pipeline in the repo: ${jsonencode(output.body.maintainer_run)}"
+  }
+  assert {
     condition     = output.status.stranger == 404
     error_message = "A person who is not in the lists sees the repo."
   }
@@ -202,7 +217,10 @@ run "drift" {
   module { source = "./call" }
   variables {
     calls = {
-      member    = { method = "POST", path = "projects/team%2Fdemo/members", body = jsonencode({ user_id = nonsensitive(run.before.value.stranger), access_level = 40 }) }
+      member = { method = "POST", path = "projects/team%2Fdemo/members", body = jsonencode({ user_id = run.users.ids["team-stranger"], access_level = 40 }) }
+      # Their roles come from the group. The first one is in no list, and the second one is only a developer.
+      manager   = { method = "POST", path = "groups/team/members", body = jsonencode({ user_id = run.users.ids["team-manager"], access_level = 40 }) }
+      developer = { method = "POST", path = "groups/team/members", body = jsonencode({ user_id = run.users.ids["team-developer"], access_level = 40 }) }
       unprotect = { method = "DELETE", path = "projects/team%2Fdemo/protected_branches/main" }
       runner    = { method = "DELETE", path = "runners/${nonsensitive(run.before.value.runner)}" }
       rule      = { method = "POST", path = "projects/team%2Ftask-control/protected_branches", body = jsonencode({ name = "m*", push_access_level = 30 }) }
@@ -210,7 +228,7 @@ run "drift" {
     }
   }
   assert {
-    condition     = output.status == { member = 201, unprotect = 204, runner = 204, rule = 201, setting = 200 }
+    condition     = output.status == { member = 201, manager = 201, developer = 201, unprotect = 204, runner = 204, rule = 201, setting = 200 }
     error_message = "The drift was not made: ${jsonencode(output.status)}"
   }
 }
@@ -241,39 +259,67 @@ run "repair" {
   module { source = "../../tofu/gitlab-task-agents" }
   providers = { gitlab = gitlab, gitlab.bot = gitlab.bot }
   variables {
-    developers = ["team-developer"]
+    maintainers   = { team-maintainer = run.users.ids["team-maintainer"] }
+    group_members = { root = run.users.ids["root"] }
+    # Only the ID counts: an old name and a second spelling are the same person.
+    developers       = { old-name = run.users.ids["team-developer"], Team-Developer = run.users.ids["team-developer"] }
+    repository_files = {}
   }
   plan_options {
     # The time of the deploy token cannot pass in a test.
     replace = [time_rotating.deploy_token]
   }
   expect_failures = [check.no_other_member, check.main_has_no_other_rule]
+  assert {
+    condition = alltrue([for member in ["demo: team-stranger (maintainer)", "demo: team-manager (maintainer)", "demo: team-developer (maintainer)"] :
+    contains(output.other_members, member)]) && !strcontains(join(" ", output.other_members), "root")
+    error_message = "The output does not name the right people: ${jsonencode(output.other_members)}"
+  }
+  assert {
+    condition     = join(",", output.other_rules) == "task-control: m*"
+    error_message = "The output does not name the other rule: ${jsonencode(output.other_rules)}"
+  }
 }
 
 run "after_the_repair" {
   module { source = "./call" }
   variables {
     calls = {
-      rule          = { path = "projects/team%2Fdemo/protected_branches/main" }
-      runners       = { path = "projects/team%2Ftask-control/runners?type=project_type" }
-      repository    = { path = "projects/team%2Fdemo" }
-      leaver        = { sudo = "team-leaver", path = "projects/team%2Fdemo" }
-      developer_run = { sudo = "team-developer", method = "POST", path = "projects/team%2Ftask-control/pipeline", body = jsonencode({ ref = "main" }) }
+      rule       = { path = "projects/team%2Fdemo/protected_branches/main" }
+      runners    = { path = "projects/team%2Ftask-control/runners?type=project_type" }
+      repository = { path = "projects/team%2Fdemo" }
+      opt_in     = { path = "projects/team%2Fdemo/repository/files/.gitlab%2Ftask-agents.yml?ref=main" }
+      leaver     = { sudo = "team-leaver", path = "projects/team%2Fdemo" }
+      # The form "New pipeline" sends this, and the start needs it: its source is web.
+      developer_run = {
+        sudo = "team-developer", method = "POST", path = "/api/graphql"
+        body = jsonencode({ operationName = "internalPipelineCreate", query = <<-Q
+          mutation internalPipelineCreate { pipelineCreate(input: {projectPath: "team/task-control", ref: "main",
+            inputs: [{name: "action", value: "start"}, {name: "ticket", value: "1"}]}) { errors pipeline { id } } }
+          Q
+        })
+      }
       developer_variable = {
-        sudo = "team-developer", method = "POST", path = "projects/team%2Ftask-control/pipeline"
-        body = jsonencode({ ref = "main", variables = [{ key = "TASK_ID", value = "x" }] })
+        sudo = "team-developer", method = "POST", path = "/api/graphql"
+        body = jsonencode({ operationName = "internalPipelineCreate", query = <<-Q
+          mutation internalPipelineCreate { pipelineCreate(input: {projectPath: "team/task-control", ref: "main",
+            inputs: [{name: "action", value: "start"}, {name: "ticket", value: "1"}], variables: [{key: "TASK_ID", value: "x"}]}) { errors pipeline { id } } }
+          Q
+        })
       }
       # What the provider can only report, a person removes.
-      member     = { method = "DELETE", path = "projects/team%2Fdemo/members/${nonsensitive(run.before.value.stranger)}" }
+      manager    = { method = "DELETE", path = "groups/team/members/${run.users.ids["team-manager"]}" }
+      developer  = { method = "DELETE", path = "groups/team/members/${run.users.ids["team-developer"]}" }
+      member     = { method = "DELETE", path = "projects/team%2Fdemo/members/${run.users.ids["team-stranger"]}" }
       other_rule = { method = "DELETE", path = "projects/team%2Ftask-control/protected_branches/m%2A" }
     }
   }
   assert {
-    condition     = output.status.developer_run == 201
+    condition     = try(output.body.developer_run.data.pipelineCreate.pipeline.id, null) != null
     error_message = "A Developer cannot run the pipeline: ${jsonencode(output.body.developer_run)}"
   }
   assert {
-    condition     = output.status.developer_variable == 400
+    condition     = length(try(output.body.developer_variable.data.pipelineCreate.errors, [])) > 0
     error_message = "A Developer replaced a variable of the pipeline."
   }
   assert {
@@ -285,11 +331,15 @@ run "after_the_repair" {
     error_message = "The runner or the setting did not come back."
   }
   assert {
+    condition     = output.status.opt_in == 200
+    error_message = "The first files of the repo are gone from main."
+  }
+  assert {
     condition     = output.status.leaver == 404
     error_message = "A person who left the list still sees the repo."
   }
   assert {
-    condition     = output.status.member == 204 && output.status.other_rule == 204
+    condition     = output.status.member == 204 && output.status.manager == 204 && output.status.developer == 204 && output.status.other_rule == 204
     error_message = "The manual steps failed."
   }
 }
@@ -298,8 +348,14 @@ run "rotation" {
   module { source = "../../tofu/gitlab-task-agents" }
   providers = { gitlab = gitlab, gitlab.bot = gitlab.bot }
   variables {
-    developers     = ["team-developer"]
+    maintainers    = { team-maintainer = run.users.ids["team-maintainer"] }
+    developers     = { team-developer = run.users.ids["team-developer"] }
+    group_members  = { root = run.users.ids["root"] }
     token_rotation = { rotate_before_days = 363 }
+  }
+  assert {
+    condition     = length(output.other_members) + length(output.other_rules) == 0
+    error_message = "The outputs still name somebody: ${jsonencode([output.other_members, output.other_rules])}"
   }
 }
 
