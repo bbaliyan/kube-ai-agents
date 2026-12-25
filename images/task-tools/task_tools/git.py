@@ -1,0 +1,81 @@
+"""Git plumbing on a bare repository that this program makes. Nothing is ever checked out."""
+
+import os
+import subprocess
+
+from .errors import Refused
+
+TIMEOUT_SECONDS = 300
+
+
+class Repo:
+    def __init__(self, path):
+        self.path = os.path.abspath(path)
+        # Only these variables reach git. A job has tokens in its environment, and hostile data reaches git.
+        self.env = {
+            "PATH": "/usr/local/bin:/usr/bin:/bin",
+            "HOME": self.path,
+            "LC_ALL": "C",
+            "GIT_DIR": self.path,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_ATTR_NOSYSTEM": "1",
+            "GIT_NO_REPLACE_OBJECTS": "1",
+            "GIT_TERMINAL_PROMPT": "0",
+        }
+        # An empty template: no hooks.
+        self.run("init", "--quiet", "--bare", "--template=", self.path, failure="git init failed")
+        for key, value in (("pack.threads", "1"), ("core.packedGitWindowSize", "32m"), ("core.packedGitLimit", "256m")):
+            self.run("config", key, value, failure="git config failed")
+
+    def run(self, *args, failure, stdin=subprocess.DEVNULL, data=None, stdout=subprocess.PIPE, env=None):
+        """Returns stdout. What git writes to stderr can hold task data, so only `failure` is reported."""
+        source = {"input": data} if data is not None else {"stdin": stdin}
+        try:
+            result = subprocess.run(
+                ["git", *args], env=self.env | (env or {}), stdout=stdout, stderr=subprocess.DEVNULL,
+                timeout=TIMEOUT_SECONDS, **source,
+            )
+        except subprocess.TimeoutExpired:
+            raise Refused(f"{failure}: it took too long") from None
+        if result.returncode != 0:
+            raise Refused(failure)
+        return result.stdout
+
+    def import_pack(self, file, *options, failure):
+        """Indexes the pack from the present position of `file` and returns the IDs of its objects."""
+        name = self.run("index-pack", "--stdin", *options, stdin=file, failure=failure).split()[1].decode()
+        with open(os.path.join(self.path, "objects", "pack", f"pack-{name}.idx"), "rb") as index:
+            listing = self.run("show-index", stdin=index, failure=failure)
+        return {line.split()[1].decode() for line in listing.splitlines()}
+
+    def tree(self, commit):
+        return self.run("rev-parse", "--verify", f"{commit}^{{tree}}", failure="the commit has no tree").decode().strip()
+
+    def import_base(self, file, commit):
+        """The base comes from GitLab as one commit without its history."""
+        objects = self.import_pack(file, failure="the pack of the base commit is not valid")
+        with open(os.path.join(self.path, "shallow"), "w") as shallow:
+            shallow.write(commit + "\n")
+        if self.describe([commit])[commit][0] != "commit":
+            raise Refused("the pack of the base does not hold the base commit")
+        return objects
+
+    def describe(self, objects):
+        """Maps each object ID to its type and size. A missing object has the type "missing"."""
+        lines = self.run(
+            "cat-file", "--batch-check", data="".join(f"{name}\n" for name in objects).encode(),
+            failure="the objects cannot be read",
+        ).decode().splitlines()
+        found = (line.split() for line in lines)
+        return {name: (kind, int(size[0]) if size else 0) for name, kind, *size in found}
+
+    def export_commit(self, commit, base, file):
+        """Writes the objects of `commit` that `base` does not have.
+
+        --no-reuse-object: Git compresses each object again, so no compressed byte of the actor reaches `push`.
+        """
+        self.run(
+            "pack-objects", "--quiet", "--revs", "--no-reuse-object", "--stdout", data=f"{commit}\n^{base}\n".encode(), stdout=file,
+            failure="the new objects cannot be packed",
+        )
