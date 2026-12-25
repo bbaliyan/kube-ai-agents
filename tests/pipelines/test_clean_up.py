@@ -25,8 +25,8 @@ class CleanUp(WorldCase):
             "status": {"state": state}}
         self.cluster.change(actors=actors)
 
-    def merge_request(self, state):
-        self.gitlab.merge_requests.append(foreign_request(state, author={"id": 900}))
+    def merge_request(self, state, **more):
+        self.gitlab.merge_requests.append(foreign_request(state, author={"id": 900}, closed_at=None, updated_at=ago(hours=1)) | more)
 
     def add_notice(self, days, author=900):
         """Makes the notice of an earlier run `days` old."""
@@ -57,13 +57,40 @@ class CleanUp(WorldCase):
         self.assertEqual(name, "demo-task-clean-up")
         self.assertRegex(patch["spec"]["renewTime"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$")
 
-    def test_a_merged_or_closed_request_closes_the_task(self):
-        for state in ("merged", "closed"):
-            with self.subTest(state=state):
-                self.setUp()
-                self.merge_request(state)
-                self.ok("clean-up")
-                self.assert_closed("merged or closed")
+    def test_a_merged_request_closes_the_task(self):
+        self.merge_request("closed", closed_at=ago(hours=1))
+        self.merge_request("merged")
+        self.ok("clean-up")
+        self.assert_closed("is merged")
+
+    def test_a_closed_request_closes_the_task_a_day_later(self):
+        self.merge_request("closed", closed_at=ago(days=9))
+        self.merge_request("closed", closed_at=ago(hours=23))
+        for _ in range(2):
+            self.ok("clean-up")
+        self.assert_open()
+        self.assertEqual((len(self.bodies(7)), self.bodies(1)), (1, []))
+        self.assertIn("Open the merge request again", self.bodies(7)[0])
+        self.gitlab.merge_requests[1]["closed_at"] = ago(hours=25)
+        self.ok("clean-up", TASK_CLOSED_HOURS="26")
+        self.assert_open()
+        self.ok("clean-up")
+        self.assert_closed("is closed")
+
+    def test_a_request_that_opens_again_keeps_the_task(self):
+        self.merge_request("closed", closed_at=ago(hours=1))
+        self.ok("clean-up")
+        self.gitlab.merge_requests[0] |= {"state": "opened", "closed_at": ago(hours=25)}
+        self.ok("clean-up")
+        self.assert_open()
+
+    def test_a_closed_request_without_its_time(self):
+        self.merge_request("closed", updated_at=ago(hours=1))
+        self.ok("clean-up")
+        self.assert_open()
+        self.gitlab.merge_requests[0]["updated_at"] = ago(hours=25)
+        self.ok("clean-up")
+        self.assert_closed("is closed")
 
     def test_a_closed_request_beside_an_open_one_changes_nothing(self):
         self.merge_request("closed")
@@ -172,7 +199,7 @@ class CleanUp(WorldCase):
             self.add_actor(name)
         self.add_actor(new, created=ago(minutes=30))
         self.ok("clean-up")
-        self.assertEqual(sorted(self.cluster.read()["actors"]), sorted([self.actor, new, golden]))
+        self.assertEqual(sorted(self.cluster.read()["actors"]), sorted([self.actor, new, golden, other_base]))
 
     def test_an_actor_stays_when_its_record_cannot_be_deleted(self):
         self.merge_request("merged")
@@ -227,6 +254,17 @@ class CleanUp(WorldCase):
         self.refused("clean-up", "1 tasks or actors")
         state = self.cluster.read()
         self.assertEqual((set(state["tasks"]), set(state["actors"])), ({TASK, "golden"}, {self.actor, "golden-main"}))
+
+    def test_a_record_with_an_invalid_base_keeps_its_actor(self):
+        self.add_record(baseCommit="not-a-commit")
+        self.refused("clean-up", "1 tasks or actors")
+        self.assert_open()
+
+    def test_an_answer_that_stops_early_does_not_stop_the_others(self):
+        self.add_record("t" + "9" * 12, actorUID=UID, expiresAt=ago(days=1))
+        self.gitlab.fail = {("GET", "merge_requests"): "truncated"}
+        self.refused("clean-up", "1 tasks or actors")
+        self.assertEqual(list(self.cluster.read()["tasks"]), [TASK])
 
     def test_a_list_that_fails_removes_nothing(self):
         for command in ("kubectl get", "kubectl-ate get actors"):

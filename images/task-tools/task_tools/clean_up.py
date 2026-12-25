@@ -25,9 +25,9 @@ FINAL_STATES = {"merged", "closed"}
 
 
 class CleanUp:
-    def __init__(self, cluster, gitlab, audit_issue, max_idle, notice):
+    def __init__(self, cluster, gitlab, audit_issue, max_idle, notice, closed_grace):
         self.cluster, self.gitlab, self.audit_issue = cluster, gitlab, audit_issue
-        self.max_idle, self.notice = max_idle, notice
+        self.max_idle, self.notice, self.closed_grace = max_idle, notice, closed_grace
         self.now = datetime.now(UTC)
         self.failures = 0
 
@@ -38,9 +38,10 @@ class CleanUp:
         records = {actor_name(record): record for record in self.cluster.tasks()}
         for name, record in records.items():
             self.attempt(record["metadata"]["name"], self.check, record, name, actors.get(name))
+        tasks = {record["metadata"]["name"] for record in records.values()}
         for name, actor in actors.items():
             is_task = settings.ACTOR_NAME.fullmatch(name)
-            if is_task and name not in records and parse_time(actor["metadata"]["createTime"]) < self.now - START_GRACE:
+            if is_task and name.split("-")[0] not in tasks and parse_time(actor["metadata"]["createTime"]) < self.now - START_GRACE:
                 self.attempt(name, self.remove_orphan, name)
 
     def attempt(self, name, action, *args):
@@ -64,9 +65,10 @@ class CleanUp:
             return self.close(record, "it expired")
         if not actor or actor["metadata"]["uid"] != spec["actorUID"]:
             return self.close(record, "its actor is gone")
-        states = {item["state"] for item in self.gitlab.my_merge_requests(f"agent/{task}")}
+        requests = self.gitlab.my_merge_requests(f"agent/{task}")
+        states = {item["state"] for item in requests}
         if states and states <= FINAL_STATES:
-            return self.close(record, "its merge request is merged or closed")
+            return self.check_final(record, states, requests)
         last_use = self.last_use(actor)
         idle_end, expiry = last_use + self.max_idle, parse_time(spec["expiresAt"])
         if self.now < min(idle_end, expiry) - self.notice:
@@ -81,16 +83,26 @@ class CleanUp:
             return self.close(record, "nobody used it")
         return None
 
+    def check_final(self, record, states, requests):
+        """Any Developer can close our request, so a person gets time to open it again. A merge is the end."""
+        if "merged" in states:
+            return self.close(record, "its merge request is merged")
+        # GitLab does not know `closed_at` of every request.
+        end = max(parse_time(item["closed_at"] or item["updated_at"]) for item in requests) + self.closed_grace
+        if self.now >= end:
+            return self.close(record, "its merge request is closed")
+        self.notify(record["spec"]["ticket"], (
+            f"The merge request of the task `{record['metadata']['name']}` is closed. The task closes on "
+            f"{end.astimezone(UTC):%Y-%m-%d at %H:%M} UTC. Open the merge request again to keep it."))
+        return None
+
     def last_use(self, actor):
         in_use = actor["status"]["state"] not in ("ACTOR_STATE_SUSPENDED", "ACTOR_STATE_CRASHED")
         return self.now if in_use else parse_time(actor["metadata"]["updateTime"])
 
-    def ticket_exists(self, ticket):
-        return self.gitlab.find("the ticket", "issues", ticket) is not None
-
     def notify(self, ticket, text):
         """Writes the notice once, and returns when it was written."""
-        issue = ticket if self.ticket_exists(ticket) else self.audit_issue
+        issue = ticket if self.gitlab.issue_exists(ticket) else self.audit_issue
         for note in self.gitlab.my_notes(issue):
             if note["body"] == text:
                 return parse_time(note["created_at"])
@@ -104,7 +116,7 @@ class CleanUp:
         print(f"Closed {task}: {reason}.")
         text = f"The task `{task}` is closed: {reason}. Its actor and its snapshots are deleted."
         self.gitlab.add_note(self.audit_issue, text)
-        if self.ticket_exists(ticket):
+        if self.gitlab.issue_exists(ticket):
             self.gitlab.add_note(ticket, text)
 
 
@@ -119,6 +131,7 @@ def main():
     clean_up = CleanUp(
         cluster, GitLab.from_environment(), settings.number("TASK_AUDIT_ISSUE"),
         timedelta(days=settings.number("TASK_MAX_IDLE_DAYS", 14)), timedelta(days=settings.number("TASK_NOTICE_DAYS", 3)),
+        timedelta(hours=settings.number("TASK_CLOSED_HOURS", 24)),
     )
     clean_up.run()
     if clean_up.failures:

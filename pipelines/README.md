@@ -61,15 +61,16 @@ Use one runner for each step, with its own tag. Make each one protected, locked 
 
 ### The way to Agent Substrate
 
-`task-start` calls the Service `api` in `ate-system`, the only namespace that Agent Substrate installs in. The token must have the audience `api.ate-system.svc`. A NetworkPolicy of Agent Substrate admits only pods in a namespace with the label `ate.dev/api-access=true`.
+`task-start` and `task-clean-up` call the Service `api` in `ate-system`, the only namespace that Agent Substrate installs in. The token must have the audience `api.ate-system.svc`. A NetworkPolicy of Agent Substrate admits only pods in a namespace with the label `ate.dev/api-access=true`.
 
-1. Put the runner pods of `task-start` in their own namespace with this label. Give the label to no other runner namespace.
+1. Put the runner pods of `task-start` and of `task-clean-up` in namespaces with this label. Give the label to no other runner namespace.
 2. Give the accounts these rights and no others:
 
 | Account | Kubernetes, in the namespace of the instance | Role in the atespace |
 |---|---|---|
 | start | `create`, `list` on `agenttasks`; `get` on the ConfigMap `<instance>-task` | `editor` |
 | publish | `get` on `agenttasks` | none |
+| clean-up | `list`, `delete` on `agenttasks`; `get`, `patch` on the Lease `<instance>-task-clean-up` | `editor` |
 
 `kubectl-ate` also lists ClusterTrustBundles, to verify the server. Default Kubernetes RBAC allows this for every service account.
 
@@ -138,12 +139,13 @@ The pipelines need the right to force a push to `agent/*`. GitLab allows it for 
 
 `task-tools clean-up` closes a task when one of these is true:
 
-- The merge request of the bot is merged or closed, and no other one of the bot for the branch is open. GitLab locks a merge request while it merges. This does not count.
+- The merge request of the bot is merged, and no other one of the bot for the branch is open. GitLab locks a merge request while it merges. This does not count.
+- The merge request of the bot was closed without a merge `closed-hours` (24) ago. The ticket gets a notice at the first run that sees it. Every Developer can close a merge request, so open it again to keep the task.
 - The task is past `expiresAt` of its record. `max-days` sets this at the start. The gate refuses it from that moment, also when no clean-up runs.
 - Nobody used it for `max-idle-days` (14), and the ticket got a notice at least `notice-days` (3) before.
 - Its actor is gone.
 
-To close a task, the clean-up deletes the record first, then the actor. Agent Substrate deletes the snapshots with the actor. It also removes an actor with the name of a task that has no record and is older than 1 hour. It touches no other actor. If a record does not name an actor of a task, the clean-up deletes nothing and reports a failure.
+To close a task, the clean-up deletes the record first, then the actor. Agent Substrate deletes the snapshots with the actor. It also removes an actor with the name of a task, when no record has the ID of this task and the actor is older than 1 hour. It touches no other actor. If a record does not name an actor of a task, the clean-up deletes nothing and reports a failure.
 
 When the ticket is deleted, the notices go to the audit issue.
 
