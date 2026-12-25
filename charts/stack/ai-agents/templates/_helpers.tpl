@@ -139,7 +139,7 @@ reads a resolved value. The chart of an instance checks the rules that read two 
 {{- $given := .Values.agents | default dict -}}
 {{- $workerCPU := include "ai-agent.millicores" $runtime.workers.cpu | int64 -}}
 {{- $workerMemory := include "ai-agent.bytes" $runtime.workers.memory | int64 -}}
-{{- $stackApplications := list "substrate" "substrate-credential-policy" "substrate-install" "substrate-workers" -}}
+{{- $stackApplications := list "substrate" "substrate-credential-policy" "substrate-install" "substrate-atespaces" "substrate-workers" -}}
 {{- $applications := dict -}}
 {{- $namespaces := dict -}}
 {{- $agents := list -}}

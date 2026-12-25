@@ -5,11 +5,12 @@ self:
   repoURL: https://github.com/bbaliyan/kube-ai-agents
   revision: main
 
-# The charts and the install image of Agent Substrate.
+# The charts, the install image and the registration image of Agent Substrate.
 substrate:
   repoURL: https://github.com/bbaliyan/kube-agent-substrate
   revision: ""
   installImageDigest: ""
+  registrationImageDigest: ""
 
 # The shared control plane. See runtime in the chart ai-agents.
 runtime:

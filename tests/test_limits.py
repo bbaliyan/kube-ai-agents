@@ -166,14 +166,15 @@ class Grants(unittest.TestCase):
         stack = cls.renders[("charts/runtime/substrate-stack", "substrate")]
         cls.install = values_of(stack, "substrate-install")
         cls.workers = values_of(stack, "substrate-workers")
+        cls.atespaces = values_of(stack, "substrate-atespaces")
 
     def test_control_plane_owners_and_callers(self):
         config = self.install["config"]
-        self.assertEqual(config["ateapi"]["authz"]["bootstrapOwners"].split(","), [
-            "system:serviceaccount:ate-system:ate-client",
-            "system:serviceaccount:developer:developer-registration",
-            "system:serviceaccount:reviewer:reviewer-registration",
-            "system:serviceaccount:docs-reviewer:reviewer-docs-registration"])
+        self.assertEqual(config["ateapi"]["authz"]["bootstrapOwners"], "system:serviceaccount:ate-system:substrate-operator")
+        self.assertEqual(self.atespaces["serviceAccount"], {"name": "substrate-operator"})
+        self.assertEqual(self.atespaces["accessBindings"], [
+            {"atespace": key, "role": "owner", "members": [f"user:system:serviceaccount:{namespace}:{key}-registration"]}
+            for key, namespace in (("developer", "developer"), ("reviewer", "reviewer"), ("reviewer-docs", "docs-reviewer"))])
         self.assertEqual(config["ingressAllowedSPIFFEIDs"].split(","), [
             "spiffe://cluster.local/ns/developer/sa/developer-session-gate",
             "spiffe://cluster.local/ns/reviewer/sa/reviewer-webhook",
@@ -203,6 +204,7 @@ class Grants(unittest.TestCase):
                 self.assertEqual(registration["serviceAccount"], {"name": f"{name}-registration"})
                 defaults = parent[("Application", name)]["spec"]["source"]["helm"]["valuesObject"]["images"]
                 self.assertEqual(registration["image"], {"digest": defaults["registration"]})
+                self.assertEqual(self.atespaces["image"], registration["image"])
         developer = self.renders[("charts/instance/agent", "developer")]
         images = self.mixed["images"]
         self.assertEqual(values_of(developer, "developer-session-gate")["image"], images["sessionGate"])

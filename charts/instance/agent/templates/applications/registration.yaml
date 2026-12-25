@@ -1,6 +1,6 @@
 {{- $a := .Values.agent }}
-# The install lists system:serviceaccount:<namespace>:<name>-registration as an owner of the control plane.
-# The service account name below gives the Job that identity.
+# The operator makes system:serviceaccount:<namespace>:<name>-registration the owner of the atespace of this agent, and
+# of nothing else (charts/runtime/substrate-stack). The Job waits for that role.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 # After the actor. The registration Job reads the ConfigMaps that the actor chart renders.
@@ -28,8 +28,8 @@ kind: Application
         {{- end }}
         {{- if $bindings }}{{ $_ := set $registration "accessBindings" $bindings }}{{ end -}}
         {{- if $a.registration.unregister -}}
-        {{- /* Sent only when on: a revision of the registration chart from before the value has a strict schema. */ -}}
-        {{- $_ := set $registration "unregister" (dict "enabled" true) -}}
+        {{- /* The atespace is the key of the instance, so every actor in it goes, also one that a client created at run time. */ -}}
+        {{- $_ := set $registration "unregister" (dict "enabled" true "exclusiveAtespaces" true) -}}
         {{- end }}
         {{- toYaml $registration | nindent 8 }}
   destination:

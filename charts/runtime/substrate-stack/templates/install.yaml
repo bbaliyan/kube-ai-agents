@@ -16,12 +16,9 @@ spec:
     path: charts/substrate-install
     helm:
       valuesObject:
-        {{- /* The control plane trusts the registration service account of each agent. */ -}}
         {{- $runtime := .Values.runtime -}}
-        {{- $owners := list (printf "system:serviceaccount:%s:ate-client" $runtime.namespace) -}}
         {{- $shims := list -}}
         {{- range .Values.agents }}
-        {{- $owners = append $owners (printf "system:serviceaccount:%s:%s-registration" .namespace .name) -}}
         {{- if .webhook }}{{- $shims = append $shims (printf "spiffe://cluster.local/ns/%s/sa/%s-webhook" .namespace .name) -}}{{- end }}
         {{- if .sessionGate }}{{- $shims = append $shims (printf "spiffe://cluster.local/ns/%s/sa/%s-session-gate" .namespace .name) -}}{{- end }}
         {{- end }}
@@ -30,10 +27,11 @@ spec:
         {{- with dig "trust" "originRoots" "configMap" dict $runtime }}
         {{- $_ := set $egress "upstreamCABundleConfigMap" (ternary (printf "%s/%s" .name .key) .name (hasKey . "key")) -}}
         {{- end }}
+        {{- /* A bootstrap owner controls every atespace. The operator is the only one: see atespaces.yaml. */ -}}
         {{- $config := dict
           "clusterSize" "size0"
           "preview" "PerTemplateSnapshotLocation"
-          "ateapi" (dict "authz" (dict "bootstrapOwners" (join "," $owners)))
+          "ateapi" (dict "authz" (dict "bootstrapOwners" (printf "system:serviceaccount:%s:substrate-operator" $runtime.namespace)))
           "atenet" (dict "egress" $egress) -}}
         {{- if $shims }}{{ $_ := set $config "ingressAllowedSPIFFEIDs" (join "," $shims) }}{{ end -}}
         {{- /* aws uses the IAM role of the node: no endpoint and no keys. */ -}}
