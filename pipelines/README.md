@@ -130,7 +130,7 @@ Four jobs run one after the other: *base*, *fetch*, *rebuild* and *push*.
 - *rebuild* makes one clean commit. It is described below.
 - *push* reads the record again and gets the base from GitLab again. It takes only the new objects from *rebuild*, and checks the commit and every change again. It also builds the expected tree itself, and the commit must have exactly this tree. Then it pushes `agent/<task>` and opens a draft merge request.
 
-A new publish replaces the commit on the branch. Every open merge request of the branch becomes a draft before the push and again after it, also one that a person opened. This is not a lock: use a blocking manual job at the end of the pipeline of the branch.
+A new publish replaces the commit on the branch. Every open merge request of the branch becomes a draft before the push and again after it, also one that a person opened. This is not a lock. Let only Maintainers merge into `main` of the repo of the agents, keep the bot a Developer, and look at the last commit before the merge.
 
 *push* refuses in these cases:
 
