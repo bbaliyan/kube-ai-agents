@@ -751,7 +751,7 @@ make test-commit
 
 - `make charts` finds every `Chart.yaml` under `charts/`, lints each chart and validates what it renders, with the test values in `tests/values/<directory of the chart>/`. A new chart needs no entry in the Makefile.
 - `make test-charts` runs the helm-unittest tests of every chart that has a `tests/*_test.yaml`, among them those of `substrate-idle-suspend`.
-- `make test-scripts` runs the unit tests of the patch (`tests/test_actor_patch.py`) and of the scripted mock (`tests/test_scripted_mock.py`), the idle suspend script against stubs of `kubectl-ate` and `curl` (`charts/services/idle-suspend/tests/idle_suspend_test.sh`, which needs bash and jq) and `tests/render.sh`. It renders the parent, the stack and each agent for the two GitLab examples and for the stacks in `tests/values/ai-agents/` (pr-agent, OpenCode and both), and it checks the failures, the ownership of each agent and that every chart is reached by an Application. `tests/test_examples.py` renders every file in `examples/` through every chart of this repository below the parent. `tests/test_keyed_schema.py`, `tests/test_contract.py` and `tests/test_storage.py` check the values schema, the contract cases in `tests/contract/` and the storage profiles.
+- `make test-scripts` runs the unit tests of the patch (`tests/test_actor_patch.py`) and of the scripted mock (`tests/test_scripted_mock.py`), the idle suspend script against stubs of `kubectl-ate` and `curl` (`charts/services/idle-suspend/tests/idle_suspend_test.sh`, which needs bash and jq) and `tests/render.sh`. It renders the parent, the stack and each agent for the two GitLab examples and for the stacks in `tests/values/ai-agents/` (pr-agent, OpenCode and both), and it checks the failures, the ownership of each agent and that every chart is reached by an Application. `tests/test_examples.py` renders every file in `examples/` through every chart of this repository below the parent. `tests/test_keyed_schema.py`, `tests/test_contract.py` and `tests/test_storage.py` check the values schema, the contract cases in `tests/contract/` and the storage profiles. `tests/test_task_image.py` checks that both OpenCode images have the same OpenCode version.
 
 `make test-shim` needs Docker. It runs the webhook shim with the config of the chart against a router that is slow or fails. `make test-images` includes it.
 
@@ -766,6 +766,7 @@ Each directory of `images/` is one image. CI builds each image on x86_64 and on 
 | Image | What it is |
 |---|---|
 | `opencode-agent` | The workspace of an OpenCode session: OpenCode, `git`, `rg`, `jq`, `pdftotext`, `glab` and `kubectl`. It runs as user 10001 and serves the OpenCode web UI and API on port 4096, or on `OPENCODE_PORT`. |
+| `task-agent` | The workspace of a task: OpenCode, `git`, `rg`, `jq` and Python with `pip` and `uv`. It has glibc. It runs as user 10001, clones the repo of the task and serves the OpenCode API on port 4096, or on `OPENCODE_PORT`. |
 | `mock-mcp` | The MCP reference server `server-everything`, for tests. It serves Streamable HTTP on port 3001, at the path `/mcp`. |
 | `session-gate` | The session gate (see [Session gate](#session-gate)). It serves HTTP on port 8080. The build runs its unit tests. |
 
@@ -782,6 +783,21 @@ The entrypoint of `opencode-agent` writes the OpenCode config from these variabl
 | `OPENCODE_SERVER_PASSWORD` | Required. The password of the server. The user name is `opencode`. |
 | `OPENCODE_GATEWAY_API_KEY` | Optional. The key of the gateway, if no egress proxy adds it. |
 | `OPENCODE_PORT` | Optional. The port of the server. The default is 4096. The router of Agent Substrate sends to port 80 of an actor, so an actor sets 80. |
+
+The entrypoint of `task-agent` reads the name of the actor, `<task id>-<base commit>`. It clones the repo, makes the local branch `task` at the base commit, writes the OpenCode config and starts the server. A name of another form stops it. It reads these variables, and `OPENCODE_GATEWAY_URL`, `OPENCODE_MODEL`, `OPENCODE_SERVER_PASSWORD` and `OPENCODE_PORT` from the table above:
+
+| Variable | What it sets |
+|---|---|
+| `TASK_REPOSITORY_URL` | Required. The http URL of the repo. |
+| `TASK_NAME_FILE` | Optional. The file with the name of the actor. The default is `/run/ate/actor/name`. |
+| `TASK_PACKAGE_URLS` | Optional. The URLs of the Python repositories of a registry, with a space between them. The first one is the default index. The image adds `simple/`. |
+| `OPENCODE_CONTEXT_LENGTH`, `OPENCODE_OUTPUT_LENGTH` | Required. The limits of the model, in tokens. |
+
+- **Logins:** the image holds no credential. Git, OpenCode, `pip` and `uv` send a placeholder with each request, the first one included. The egress gateway of the actor replaces it.
+- **Approvals:** no session waits for a person to approve a tool. The config of a repo cannot change this, and it cannot name another model.
+- **Bundle:** a Git hook writes the commits of the branch `task` to `/workspace/repo/.task/bundle`. The agent can break the hook, so a reader of the bundle must trust nothing in it. A tool that sets `core.hooksPath` turns the hook off.
+- **Python packages:** a `uv.lock` holds the URLs of its registry. A lock file that names another host does not install.
+- **Another stack:** the tools of Python are in the last build stage. For another stack, add a stage on `base` with its own `stack.sh`. There is no C compiler in the image.
 
 To build an image and run its smoke test, run `make test-image-<name>` on a host with Docker. `make test-images` does it for each image.
 
