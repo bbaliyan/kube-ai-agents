@@ -982,12 +982,14 @@ is "the pipeline route values pass through in full, with no defaulting" "$?" "$o
 ! grep -q 'accessBindings' <<<"$(agent_chart --show-only templates/applications/registration.yaml)"
 is "the registration has no access binding when idle suspend is off" "$?"
 out="$(agent_chart --show-only templates/applications/registration.yaml)"
-! grep -q 'unregister' <<<"$out"
+! grep -q -e 'unregister' -e 'pre-delete' <<<"$out"
 is "the registration has no unregister value by default" "$?"
 out="$(agent_chart --set agents.a.registration.unregister=true --show-only templates/applications/registration.yaml)"
 unregister="$(grep -A2 'unregister:' <<<"$out")"
 grep -q 'enabled: true' <<<"$unregister" && grep -q 'exclusiveAtespaces: true' <<<"$unregister"
 is "agent.registration.unregister turns on the hook, which empties the atespace of the agent" "$?" "$out"
+[ "$(grep -c '^    - pre-delete-finalizer.argocd.argoproj.io\(/cleanup\)\?$' <<<"$out")" = 2 ]
+is "the registration has the finalizers of its hook, or the parent removes them and the hook never runs" "$?" "$out"
 
 # ---- the shim chart takes the name that the parent gives it ----------------------------------
 out="$(helm template s "$repo/charts/types/pr-agent/webhook" --set name=a-webhook --set actor.name=pr-agent --set 'allowFrom[0].ipBlock.cidr=192.0.2.0/24')"

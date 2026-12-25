@@ -891,11 +891,10 @@ With `false`, the atespace stays as it was, also its owner: the account `<name>-
 
 ### If the hook of a removal fails
 
-The sync of the whole stack waits for the hook. The hook only deletes, and it accepts what is gone already, so it can run again at any time.
+The sync of the whole stack waits for the hook. Argo CD deletes a failed hook Job and makes it again by itself, until the hook succeeds. The hook only deletes, and it accepts what is gone already, so each try is safe.
 
-1. Read the log of the hook: `kubectl logs -n <namespace> -l app.kubernetes.io/instance=<name>-registration --tail=-1`.
+1. Read the log of the hook: `kubectl logs -n <namespace> -l app.kubernetes.io/instance=<name>-registration --tail=-1`. The log goes with the Job. If there is none, wait for the next try.
 2. Correct the cause. For example, stop a client that still creates actors.
-3. Delete the Job whose name ends in `-unregister`. Argo CD makes it again.
 
 If the log says `PermissionDenied`, the account has no role in the atespace. Verify it as the operator with `kubectl ate get atespace <key>`:
 

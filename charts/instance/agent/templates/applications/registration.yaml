@@ -4,7 +4,10 @@
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 # After the actor. The registration Job reads the ConfigMaps that the actor chart renders.
-{{- include "agent.application" (dict "suffix" "registration" "wave" 1 "root" $) | nindent 0 }}
+{{- /* Argo CD adds these two itself when an Application has a PreDelete hook. The parent then takes them away again, because
+they are not in its manifest, and Argo CD deletes the Application without the hook. So the manifest has them. */ -}}
+{{- $finalizers := ternary (list "pre-delete-finalizer.argocd.argoproj.io" "pre-delete-finalizer.argocd.argoproj.io/cleanup") list $a.registration.unregister -}}
+{{- include "agent.application" (dict "suffix" "registration" "wave" 1 "finalizers" $finalizers "root" $) | nindent 0 }}
   source:
     repoURL: {{ .Values.substrate.repoURL | quote }}
     targetRevision: {{ .Values.substrate.revision | quote }}
