@@ -254,11 +254,10 @@ run "after_the_repair" {
   module { source = "./call" }
   variables {
     calls = {
-      rule       = { path = "projects/team%2Fdemo/protected_branches/main" }
-      runners    = { path = "projects/team%2Ftask-control/runners?type=project_type" }
-      repository = { path = "projects/team%2Fdemo" }
-      leaver     = { sudo = "team-leaver", path = "projects/team%2Fdemo" }
-      # Not in an earlier run: GitLab finds main of a new project only after a job in the background.
+      rule          = { path = "projects/team%2Fdemo/protected_branches/main" }
+      runners       = { path = "projects/team%2Ftask-control/runners?type=project_type" }
+      repository    = { path = "projects/team%2Fdemo" }
+      leaver        = { sudo = "team-leaver", path = "projects/team%2Fdemo" }
       developer_run = { sudo = "team-developer", method = "POST", path = "projects/team%2Ftask-control/pipeline", body = jsonencode({ ref = "main" }) }
       developer_variable = {
         sudo = "team-developer", method = "POST", path = "projects/team%2Ftask-control/pipeline"

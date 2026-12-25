@@ -66,13 +66,18 @@ resource "gitlab_project_job_token_scopes" "this" {
   target_group_ids   = []
 }
 
-resource "gitlab_repository_files" "repository" {
-  count = length(var.repository_files) > 0 ? 1 : 0
+# The first commit of a project, before nobody can push. GitLab reports success when the commit of its own README fails,
+# and a project without main runs no pipeline, so the control project gets a file from here.
+resource "gitlab_repository_files" "first" {
+  for_each = merge(
+    { control = { "ABOUT.md" = "Start and publish the tasks of the agents here: Build > Pipelines > New pipeline.\n" } },
+    length(var.repository_files) > 0 ? { repository = var.repository_files } : {},
+  )
 
-  project        = gitlab_project.this["repository"].id
+  project        = gitlab_project.this[each.key].id
   branch         = "main"
   commit_message = "chore: add the first files"
-  file           = [for path, content in var.repository_files : { file_path = path, content = content, encoding = "text" }]
+  file           = [for path, content in each.value : { file_path = path, content = content, encoding = "text" }]
 
   lifecycle {
     ignore_changes = all

@@ -25,7 +25,7 @@ resource "gitlab_branch_protection" "main" {
   merge_access_level = each.value.merge
   allow_force_push   = false
 
-  depends_on = [gitlab_branch_protection.cover, gitlab_repository_files.repository]
+  depends_on = [gitlab_branch_protection.cover, gitlab_repository_files.first]
 }
 
 resource "gitlab_tag_protection" "repository" {

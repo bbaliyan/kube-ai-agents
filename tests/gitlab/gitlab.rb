@@ -18,7 +18,10 @@ logrotate['enable'] = false
 # A new GitLab has no cache to clear, and each clearing boots Rails.
 gitlab_rails['rake_cache_clear'] = false
 
+# A commit makes GitLab call its own API, so parallel commits need more threads than there are commits.
 puma['worker_processes'] = 0
+puma['min_threads'] = 16
+puma['max_threads'] = 16
 sidekiq['concurrency'] = 10
 postgresql['shared_buffers'] = '128MB'
 gitlab_rails['env'] = { 'MALLOC_CONF' => 'dirty_decay_ms:1000,muzzy_decay_ms:1000' }
