@@ -8,7 +8,7 @@
 #   TAG       tag of publish-<name>
 #
 # <name> is a directory of images/. The targets image-<name>, test-image-<name>,
-# test-images, test-shim, test-access-proxy and publish-<name> need Docker. Run them on the host, or with the
+# test-images, test-shim, test-access-proxy, test-task-gate and publish-<name> need Docker. Run them on the host, or with the
 # Docker of the Dev box.
 
 SHELL := bash
@@ -22,7 +22,7 @@ TAG      ?=
 IMAGES   := $(notdir $(wildcard images/*))
 export REQUIRE_SIGNOFF := 0
 
-.PHONY: test-commit test-fast hooks lint-yaml lint-pipelines lint-renovate lint-images secrets commit-messages charts test-charts test-scripts test-images test-shim test-access-proxy test-integration-agent-task publish
+.PHONY: test-commit test-fast hooks lint-yaml lint-pipelines lint-renovate lint-images secrets commit-messages charts test-charts test-scripts test-images test-shim test-access-proxy test-task-gate test-integration-agent-task publish
 
 test-commit: test-fast lint-yaml lint-pipelines lint-renovate lint-images charts test-charts test-scripts commit-messages
 
@@ -83,7 +83,7 @@ lint-renovate:
 lint-images:
 	sh -n images/opencode-agent/entrypoint.sh
 	sh -n images/task-agent/entrypoint.sh
-	shellcheck images/opencode-agent/entrypoint.sh images/task-agent/*.sh images/task-agent/python/*.sh images/task-tools/task-tools tests/images/*.sh tests/shim.sh tests/access-proxy/run.sh tests/kind/*.sh
+	shellcheck images/opencode-agent/entrypoint.sh images/task-agent/*.sh images/task-agent/python/*.sh images/task-tools/task-tools tests/images/*.sh tests/shim.sh tests/access-proxy/run.sh tests/task-gate/run.sh tests/kind/*.sh
 
 # Builds one image for the platform of this host, or for PLATFORM. Nothing is pushed.
 image-%:
@@ -93,7 +93,7 @@ image-%:
 test-image-%: image-%
 	IMAGE="$*:local" bash tests/images/$*.sh
 
-test-images: $(addprefix test-image-,$(IMAGES)) test-shim test-access-proxy
+test-images: $(addprefix test-image-,$(IMAGES)) test-shim test-access-proxy test-task-gate
 
 # Runs the webhook shim in Docker with the config of the chart. Needs helm too.
 test-shim:
@@ -102,6 +102,11 @@ test-shim:
 # Runs the access proxy and the model gateway in Docker with the config of the charts. Needs helm, git and jq too.
 test-access-proxy:
 	tests/access-proxy/run.sh
+
+# Runs the gate of the task agents and OpenCode in Docker, with Chromium and a hostile actor.
+test-task-gate: image-session-gate image-opencode-agent
+	docker build --tag task-gate-test:local tests/task-gate
+	GATE_IMAGE=session-gate:local OPENCODE_IMAGE=opencode-agent:local TEST_IMAGE=task-gate-test:local tests/task-gate/run.sh
 
 # The API server of a kind cluster refuses a bad task record. Needs Docker, kubectl, helm, jq and curl.
 test-integration-agent-task:

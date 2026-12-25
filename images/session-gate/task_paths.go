@@ -13,11 +13,13 @@ import (
 var apiRequests = compileRequests([][2]string{
 	{"GET", `info|event|config|location|project|agent|command|model|provider|integration|plugin|form|mcp|skill|reference`},
 	{"GET", `vcs(/(base|status|diff))?|permission/(request|saved)|fs/(list|find)|fs/read/.+|experimental/(flag|job)`},
+	{"POST", `experimental/fs/write`}, // the UI stores an attached text file before it sends the prompt
 	{"GET POST", `session`},
 	{"GET", `session/active`},
 	{"GET PATCH DELETE", `session/{ses}`},
 	{"GET", `session/{ses}/(message(/{id})?|inbox|context|diff|permission(/{id})?|form(/{id})?)`},
 	{"PATCH DELETE", `session/{ses}/inbox/{id}`},
+	{"DELETE", `session/{ses}/form/{id}`},
 	{"POST", `session/{ses}/(prompt|view|interrupt|model|agent|compact|command|(permission|form)/{id}/reply)`},
 })
 

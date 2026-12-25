@@ -3,6 +3,7 @@ module github.com/bbaliyan/kube-ai-agents/images/session-gate
 go 1.27.0
 
 require (
+	github.com/andybalholm/brotli v1.3.0
 	go.ate.dev/substrate v1.1.0
 	google.golang.org/grpc v1.86.0
 	k8s.io/apimachinery v0.38.0

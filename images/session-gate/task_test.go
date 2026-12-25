@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/andybalholm/brotli"
 	ateapi "go.ate.dev/substrate/api/ateapi/v1"
 	"google.golang.org/grpc"
 	"k8s.io/client-go/dynamic"
@@ -148,7 +150,7 @@ func newLab(t *testing.T) *lab {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ui, err := loadUI(fstest.MapFS{"index.html": {Data: []byte("page")}, "app.js": {Data: []byte("app")}})
+	ui, err := loadUI(fstest.MapFS{"index.html": {Data: []byte("page")}, "app.js": {Data: compressed("app")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -599,6 +601,14 @@ func TestTheUploadOfABrowserHasALimit(t *testing.T) {
 	}
 }
 
+func compressed(s string) []byte {
+	var b bytes.Buffer
+	w := brotli.NewWriter(&b)
+	_, _ = w.Write([]byte(s))
+	_ = w.Close()
+	return b.Bytes()
+}
+
 type zeros struct{}
 
 func (zeros) Read(b []byte) (int, error) { clear(b); return len(b), nil }
@@ -609,6 +619,11 @@ func TestThePageHasAStrictPolicyAndEveryOtherPathIsNotFound(t *testing.T) {
 	body, _ := io.ReadAll(got.Body)
 	if got.StatusCode != 200 || string(body) != "page" || got.Header.Get("Content-Security-Policy") != pagePolicy || got.Header.Get("X-Content-Type-Options") != "nosniff" {
 		t.Errorf("got %d %q %v", got.StatusCode, body, got.Header)
+	}
+	if got := l.send("GET", "/app.js", "Accept-Encoding", "identity"); got.Header.Get("Content-Encoding") != "" {
+		t.Errorf("a client that takes no brotli got %v", got.Header)
+	} else if body, _ := io.ReadAll(got.Body); string(body) != "app" {
+		t.Errorf("a client that takes no brotli got %q", body)
 	}
 	for _, uri := range []string{"/index.html", "/nope", "/openapi.json", "/auth/connect/x", "/app.js/", "/../app.js", "/%61pp.js", "//", "/session/x"} {
 		l.refused(uri, l.send("GET", uri), 404)

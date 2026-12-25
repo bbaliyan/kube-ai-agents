@@ -1,13 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"path"
 	"strings"
+
+	"github.com/andybalholm/brotli"
 )
 
 // The policy of the page. OpenCode's own lets the page connect to any host and shows HTML of the actor in a frame.
@@ -70,13 +74,8 @@ func (ui uiFiles) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !strings.Contains(r.Header.Get("Accept-Encoding"), "br") {
-		http.Error(w, "the UI needs a browser that takes brotli", http.StatusNotAcceptable)
-		return
-	}
 	h := w.Header()
 	h.Set("Content-Type", f.contentType)
-	h.Set("Content-Encoding", "br")
 	h.Set("Etag", f.etag)
 	h.Set("Cache-Control", "no-cache")
 	h.Set("Content-Security-Policy", pagePolicy)
@@ -88,8 +87,15 @@ func (ui uiFiles) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	h.Set("Content-Length", fmt.Sprint(len(f.body)))
+	h.Set("Vary", "Accept-Encoding")
+	var body io.Reader = bytes.NewReader(f.body)
+	if strings.Contains(r.Header.Get("Accept-Encoding"), "br") {
+		h.Set("Content-Encoding", "br")
+		h.Set("Content-Length", fmt.Sprint(len(f.body)))
+	} else {
+		body = brotli.NewReader(body) // a browser asks for sounds without compression
+	}
 	if r.Method == http.MethodGet {
-		_, _ = w.Write(f.body)
+		_, _ = io.Copy(w, body)
 	}
 }
