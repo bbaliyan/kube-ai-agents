@@ -21,7 +21,7 @@ The directories of `charts/` name the job of each chart. A chart is in one direc
 | Chart | What it renders | Who calls it |
 |---|---|---|
 | `charts/stack/ai-agents` | The parent. The Argo CD project `ai-agents-stack`, one project for each agent, the Application `substrate` and one Application for each agent. | You. One Application of yours points at it. |
-| `charts/runtime/substrate-stack` | The shared control plane as three Applications: the credential policy, the install and the workers. | The Application `substrate` of the parent. |
+| `charts/runtime/substrate-stack` | The shared control plane as four Applications: the credential policy, the install, the atespaces and the workers. | The Application `substrate` of the parent. |
 | `charts/runtime/credential-policy` | The namespace policy of the credential provider, built from the list of agents. | The Application `substrate-credential-policy` of the stack. |
 | `charts/runtime/agent-task` | The custom resource `AgentTask`, the record of one task. See [Task record](#task-record). | No Application yet. The agent type `task` will use it. |
 | `charts/instance/agent` | One agent of type `pr-agent` or `opencode`. The Applications of its actors, its registration, idle suspend and model gateway, and the Applications of its type. Also its deployment account: the Roles, the bindings and the admission policies. | The Application of the agent, from the parent. |
@@ -70,12 +70,14 @@ The Applications `substrate` and one for each agent use the shared project `ai-a
 ## How it fits together
 
 1. The project `ai-agents-stack` and the project of each agent sync first (wave -1).
-2. The Application `substrate` syncs next (wave 0). Inside it, the credential policy comes first, then the install, then the workers.
+2. The Application `substrate` syncs next (wave 0). Inside it, the credential policy comes first, then the install, then the atespaces and the workers.
 3. One Application for each agent syncs last (wave 1). Inside it, the actor, the shim, the collector and the model gateway come first, then the registration, then idle suspend.
 
 Argo CD does not assess the health of a child Application unless the platform has a health rule for the Application kind. Without that rule, a wave only sets the order of creation and does not wait for the previous wave to be ready. The charts work either way, but a strict order needs the rule.
 
-The install lists the registration service account of each agent as an owner of the control plane. The router allow-list holds the shim of each agent that has a webhook. The chart builds both lists from `agents`, so you do not write them.
+The control plane has one owner: the service account `substrate-operator` in `ate-system`. The Application `substrate-atespaces` runs its Job. The Job makes one atespace for each agent, and gives the registration account of that agent the role `owner` in it. An agent account has no right in the atespace of another agent, and it cannot create an atespace. The registration of a new agent waits for its role, so the order of the syncs does not matter.
+
+The router allow-list holds the shim of each agent that has a webhook. The chart builds both lists from `agents`, so you do not write them.
 
 ## Install
 
@@ -815,6 +817,24 @@ Do not delete the Job. Its finalizer keeps it until the sync ends.
 
 An agent that is new has no old version. It works after you correct the values.
 
+## Use kubectl ate
+
+`kubectl ate` acts as the account `ate-client` by default, and that account has no rights here. To act as the operator:
+
+1. Get the right to create a token of the account `substrate-operator` in `ate-system`. That account owns the whole control plane, so give this right to operators only.
+2. Run `export ATE_CLIENT_SERVICE_ACCOUNT=substrate-operator`.
+3. Run `kubectl ate get atespaces` to verify the access.
+
+## Move an existing stack to one owner
+
+Before this version, the registration account of each agent and `ate-client` owned the whole control plane.
+
+1. Set `sources.agents.revision` to this version.
+2. In the same commit, set `sources.substrate.revision` to a revision whose registration chart accepts the role `owner` in `accessBindings`. With an older one, the Applications `substrate-atespaces` and `<name>-registration` fail.
+3. Let Argo CD sync.
+
+There is no other step. The old accounts lose their rights when `ate-api-server` restarts with the new list. The Job of the operator then gives each registration account its role. The actors and their state stay.
+
 ## Remove an instance
 
 > **Warning:** with `registration.unregister: true`, this deletes the actors and their state. You cannot undo this.
@@ -824,7 +844,7 @@ An agent that is new has no old version. It works after you correct the values.
 
 Argo CD deletes the Applications of the instance before its project. It does not delete the namespace or your Secrets.
 
-By default, the actors, their templates and the atespace stay registered in Agent Substrate. With `registration.unregister: true`, a hook deletes them first. Set it and sync before you delete the entry. It needs a `sources.substrate.revision` whose registration chart has `unregister.enabled`.
+By default, the actors, their templates and the atespace stay registered in Agent Substrate. With `registration.unregister: true`, a hook deletes everything in the atespace first, also the actors that a client created at run time. Set it and sync before you delete the entry.
 
 If the hook fails or hangs, the sync of the whole stack waits. Delete the hook Job, or remove the finalizer of the Application, to go on. Then delete the actor, the templates and the atespace with `kubectl ate delete`.
 
