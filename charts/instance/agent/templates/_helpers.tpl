@@ -54,7 +54,7 @@ reaches it. */ -}}
 
 {{- /* The actor list that the actor chart and the registration chart share, as JSON. */ -}}
 {{- define "agent.actors" -}}
-{{- if eq .Values.agent.type "opencode" }}{{ include "agent.opencodeActors" . }}{{ else }}{{ include "agent.prAgentActors" . }}{{ end -}}
+{{- if eq .Values.agent.type "opencode" }}{{ include "agent.opencodeActors" . }}{{ else if eq .Values.agent.type "task" }}{{ include "agent.taskActors" . }}{{ else }}{{ include "agent.prAgentActors" . }}{{ end -}}
 {{- end -}}
 
 {{/* The metadata and the project that every Application of an agent has. Deleting the Application deletes what it made. Without the finalizer, removing an agent leaves its children behind. */}}

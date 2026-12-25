@@ -323,8 +323,8 @@ PY
 is "each agent project names its deployment account for every destination, and the stack project can make that account's rights" "$?"
 
 # Everything that the local child charts of an agent make must be covered by the rights of the account, and the account
-# must make nothing in the control plane namespace.
-python3 - "$incluster" "$work/routed.yaml" <<'PY'
+# must make nothing in the control plane namespace. Only a task agent grants a right: two Roles read its task records.
+python3 - "$incluster" "$work/routed.yaml" "$repo/tests/values/ai-agents/task.yaml" <<'PY'
 import sys, yaml
 values = yaml.safe_load(open(sys.argv[1]))
 values["agents"]["pr-agent"]["webhook"]["ingressRoute"] = {"enabled": True, "host": "review.example.test"}
@@ -337,10 +337,11 @@ agent["modelGateway"] = {"enabled": True, "trustedCaPem": "x", "routes": [
 # A sign-in Middleware too, so the route of a page load meets the route policy.
 coder = values["agents"]["coder"]
 coder["opencode"]["access"]["signInMiddlewares"] = [{"name": "to-sign-in"}]
+values["agents"].update(yaml.safe_load(open(sys.argv[3]))["agents"])
 yaml.safe_dump(values, open(sys.argv[2], "w"))
 PY
 render_chain deploy "$work/routed.yaml"
-for deployed in pr-agent coder; do
+for deployed in pr-agent coder shop; do
 python3 - "$work/deploy" "$repo" "$deployed" <<'PY'
 import json, pathlib, subprocess, sys, yaml
 chain, repo = pathlib.Path(sys.argv[1]), sys.argv[2]
@@ -358,6 +359,8 @@ plane = "ate-system"
 plural = lambda kind: {"NetworkPolicy": "networkpolicies"}.get(kind, kind.lower() + "s")
 def allows(rules, group, resource, verb, obj=None):
     return any(group in r["apiGroups"] and resource in r["resources"] and verb in r["verbs"] and (not r.get("resourceNames") or obj in r["resourceNames"]) for r in rules)
+# The account of a task agent writes the two Roles that read the task records, by name. The admission policy limits what they hold.
+record_roles = {"shop-task-gate", "shop-idle-suspend-substrate-idle-suspend"} if kind == "task" else set()
 problems, checked, routes, network_policies, middlewares = [], 0, [], [], []
 for app in (d for d in tree if d["kind"] == "Application"):
     path = app["spec"]["source"]["path"]
@@ -385,17 +388,29 @@ for app in (d for d in tree if d["kind"] == "Application"):
         if doc["kind"] == "NetworkPolicy":
             network_policies.append(obj)
             peers = [p for r in doc["spec"].get("ingress", []) for p in r.get("from") or [None]]
-            if "egress" in doc["spec"] or doc["spec"].get("policyTypes") != ["Ingress"] or doc["spec"]["podSelector"] != {"matchLabels": {"app.kubernetes.io/name": obj}} or not all(peers):
+            limited = kind == "task" and obj == "model-gateway"  # The policy asks for named receivers here, and refuses them elsewhere.
+            peers += [p for r in doc["spec"].get("egress", []) for p in r.get("to") or [None]]
+            if ("egress" in doc["spec"]) != limited or doc["spec"].get("policyTypes") != ["Ingress"] + ["Egress"] * limited or doc["spec"]["podSelector"] != {"matchLabels": {"app.kubernetes.io/name": obj}} or not all(peers):
                 problems.append(f"{release}: the policy refuses the NetworkPolicy {obj}")
         resource = plural(doc["kind"])
         rules = roles.get(namespace, [])
         if namespace == plane:
             problems.append(f"{release}: an agent makes the {doc['kind']} {obj} in {plane}")
-        if doc["kind"] in ("Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding"):
+        if doc["kind"] in ("Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding") and not (doc["kind"] in ("Role", "RoleBinding") and obj in record_roles):
             problems.append(f"{release}: an agent grants a right with the {doc['kind']} {obj}")
         for verb in ("create", "patch", "delete"):
             if not allows(rules, group, resource, verb, None if verb == "create" else obj):
                 problems.append(f"{release}: the account cannot {verb} {doc['kind']} {namespace}/{obj}")
+        if doc["kind"] == "Role" and obj in record_roles and [(r["apiGroups"], r["resources"]) for r in doc["rules"]] != [(["bbaliyan.github.io"], ["agenttasks"])]:
+            problems.append(f"{release}: the Role {obj} grants more than the task records")
+        if doc["kind"] == "Role":
+            for rule in doc["rules"]:
+                for g in rule["apiGroups"]:
+                    for r in rule["resources"]:
+                        for v in rule["verbs"]:
+                            for n in rule.get("resourceNames", [None]):
+                                if not allows(rules, g, r, v, n):
+                                    problems.append(f"{release}: Role {obj} grants {v} {r}, which the account does not hold")
 held = roles[plane]
 old = [f"{name}-registration-substrate-registration"[:40].rstrip("-"), f"{name}-idle-suspend-substrate-idle-suspend"[:40].rstrip("-")]
 if held != [{"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["roles", "rolebindings"], "resourceNames": old, "verbs": ["get", "delete"]}]:
@@ -403,7 +418,8 @@ if held != [{"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["roles", 
 policies = {d["metadata"]["name"]: d["spec"] for d in tree if d["kind"] == "ValidatingAdmissionPolicy"}
 bound = {d["spec"]["policyName"] for d in tree if d["kind"] == "ValidatingAdmissionPolicyBinding" and d["spec"]["validationActions"] == ["Deny"]}
 user = f"request.userInfo.username == 'system:serviceaccount:argocd:{name}-deployer'"
-for policy, resource in ((f"{name}-deployer-routes", "ingressroutes"), (f"{name}-deployer-middlewares", "middlewares"), (f"{name}-deployer-services", "services"), (f"{name}-deployer-monitors", "servicemonitors"), (f"{name}-deployer-networkpolicies", "networkpolicies")):
+for policy, resource in ((f"{name}-deployer-routes", "ingressroutes"), (f"{name}-deployer-middlewares", "middlewares"), (f"{name}-deployer-services", "services"), (f"{name}-deployer-monitors", "servicemonitors"), (f"{name}-deployer-networkpolicies", "networkpolicies"),
+                         *(((f"{name}-deployer-roles", "roles"), (f"{name}-deployer-bindings", "rolebindings")) if kind == "task" else ())):
     spec = policies.get(policy)
     if not spec or policy not in bound or spec["failurePolicy"] != "Fail" or spec["matchConditions"][0]["expression"] != user             or spec["matchConstraints"]["resourceRules"][0]["resources"] != [resource]:
         problems.append(f"the policy {policy} is missing, not bound with Deny, or does not match the account and {resource}")
@@ -417,6 +433,12 @@ for match, entry_points, used in routes:
 shapes = [v["expression"] for v in policies.get(f"{name}-deployer-middlewares", {}).get("validations", [])]
 for m in middlewares:
     spec = m["spec"]
+    if kind == "task":
+        auth = spec.get("forwardAuth", {})
+        if set(spec) != {"forwardAuth"} or set(auth) != {"address", "authResponseHeaders"} or not all(json.dumps(v) in shapes[0] for v in (m["metadata"]["name"], auth["address"])) \
+                or f"authResponseHeaders == {json.dumps(auth['authResponseHeaders'])}" not in shapes[0]:
+            problems.append(f"the middleware policy refuses the Middleware {m['metadata']['name']}")
+        continue
     ok = json.dumps(m["metadata"]["name"]) in shapes[0] and len(spec) == 1
     ok = ok and (("forwardAuth" in spec and list(spec["forwardAuth"]) == ["address"] and json.dumps(spec["forwardAuth"]["address"]) in shapes[0])
                  or ("headers" in spec and list(spec["headers"]) == ["customRequestHeaders"] and set(spec["headers"]["customRequestHeaders"]) <= {"ate-target-actor", "Authorization"}
@@ -434,7 +456,7 @@ for made in network_policies:
 own = next(d for d in parent if d["kind"] == "AppProject" and d["metadata"]["name"] == "ai-agent-" + name)
 if "argocd" in {d["namespace"] for d in own["spec"]["destinations"]}:
     problems.append("the agent project reaches argocd, where its deployment account lives")
-if any("secrets" in r["resources"] or "*" in r["resources"] or "roles" in r["resources"] for r in roles[agent_ns]):
+if any("secrets" in r["resources"] or "*" in r["resources"] or ("roles" in r["resources"] and not (record_roles and (r["verbs"] == ["create"] or set(r.get("resourceNames", [])) == record_roles))) for r in roles[agent_ns]):
     problems.append("the account can reach Secrets or Roles in the namespace of the agent")
 if not checked:
     problems.append("no object of a child chart was checked")
@@ -1007,8 +1029,8 @@ is "the agent chart checks the envelope only: the parent schema is the one defin
 # A Python check: its message, if any, is the detail of the failure.
 py_check() { out="$(python3 - "$@" 2>&1)"; }
 
-# ---- the three stacks: pr-agent only, OpenCode only, and both --------------------------------
-for stack in pr-agent opencode mixed; do
+# ---- the stacks: each type alone, and all types --------------------------------
+for stack in pr-agent opencode task mixed; do
   render_chain "stack-$stack" "$repo/tests/values/ai-agents/$stack.yaml"
   is "the $stack stack renders the whole chain" "$?"
   out="$(fits_project "$work/stack-$stack" 2>&1)"
@@ -1026,22 +1048,25 @@ def by_key(docs):
     return {(d["kind"], d["metadata"]["name"]): d for d in docs}
 problems = []
 mixed = by_key(load(work + "/stack-mixed/parent.yaml"))
-for agent, alone_dir, other in (("reviewer", "stack-pr-agent", "coder"), ("coder", "stack-opencode", "reviewer")):
+agents = {"reviewer": "stack-pr-agent", "coder": "stack-opencode", "shop": "stack-task"}
+for agent, alone_dir in agents.items():
+    others = sorted(set(agents) - {agent})
     alone = by_key(load(f"{work}/{alone_dir}/parent.yaml"))
     for key in (("Application", agent), ("AppProject", "ai-agent-" + agent)):
         if mixed[key] != alone[key]:
-            problems.append(f"{key} of {agent} differs when {other} is added")
+            problems.append(f"{key} of {agent} differs when {others} are added")
     changed = {k for k in alone if k in mixed and alone[k] != mixed[k]}
     if changed != {("Application", "substrate"), ("AppProject", "ai-agents-stack")}:
-        problems.append(f"adding {other} to {agent} changes {sorted(changed)}")
-    if {k for k in mixed if k not in alone} != {("Application", other), ("AppProject", "ai-agent-" + other)}:
-        problems.append(f"adding {other} makes other objects than its Application and its project")
+        problems.append(f"adding {others} to {agent} changes {sorted(changed)}")
+    if {k for k in mixed if k not in alone} != {k for other in others for k in (("Application", other), ("AppProject", "ai-agent-" + other))}:
+        problems.append(f"adding {others} makes other objects than their Applications and projects")
     if open(f"{work}/stack-mixed/{agent}.yaml").read() != open(f"{work}/{alone_dir}/{agent}.yaml").read():
-        problems.append(f"the objects of {agent} differ when {other} is added")
+        problems.append(f"the objects of {agent} differ when {others} are added")
     stack_alone = by_key(load(f"{work}/{alone_dir}/stack.yaml"))
     stack_mixed = by_key(load(work + "/stack-mixed/stack.yaml"))
-    if set(stack_alone) != set(stack_mixed):
-        problems.append("the shared stack has other objects when a second agent is added")
+    # The kind of the task records comes with the first agent that serves tasks.
+    if set(stack_mixed) - set(stack_alone) != ({("Application", "substrate-agent-task")} if agent != "shop" else set()) or set(stack_alone) - set(stack_mixed):
+        problems.append(f"the shared stack of {agent} has other objects when {others} are added")
 sys.exit(chr(10).join(problems) if problems else 0)
 PY
 is "an agent renders the same alone and beside an agent of the other type, and the other agent changes only the shared control plane" "$?" "$out"
@@ -1055,10 +1080,11 @@ def load(path):
     return [d for d in yaml.safe_load_all(open(path)) if d]
 parent = load(work + "/stack-mixed/parent.yaml")
 projects = {d["metadata"]["name"]: d["spec"] for d in parent if d["kind"] == "AppProject"}
-namespaces = {"reviewer": "reviewer", "coder": "coder"}
+namespaces = {"reviewer": "reviewer", "coder": "coder", "shop": "shop"}
+# The runner accounts of the tasks have Roles of their own. The test of the task agent below compares them.
+runner_roles = {f"shop-task-{use}" for use in ("start", "publish", "clean-up", "client")}
 problems = []
 for agent, namespace in namespaces.items():
-    other = next(a for a in namespaces if a != agent)
     docs = load(f"{work}/stack-mixed/{agent}.yaml")
     account = agent + "-deployer"
     owned = {(d["kind"], d["metadata"]["name"]) for d in docs}
@@ -1068,6 +1094,8 @@ for agent, namespace in namespaces.items():
         kind, name, ns = d["kind"], d["metadata"]["name"], d["metadata"].get("namespace")
         if kind in ("Role", "RoleBinding") and ns not in (namespace, "ate-system"):
             problems.append(f"{kind} {name} of {agent} is in {ns}")
+        if kind in ("Role", "RoleBinding") and agent == "shop" and name in runner_roles:
+            continue
         if kind in ("Role", "RoleBinding", "ServiceAccount", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding") and not name.startswith(account):
             problems.append(f"{kind} {name} of {agent} does not belong to {account}")
         if kind == "ValidatingAdmissionPolicy":
@@ -1082,7 +1110,7 @@ for agent, namespace in namespaces.items():
         if kind == "RoleBinding" and any(s["name"] != account or s["namespace"] != "argocd" for s in d["subjects"]):
             problems.append(f"{name} binds a subject other than {account}")
     text = yaml.safe_dump(docs)
-    for forbidden in (other + "-deployer", f"namespace: {namespaces[other]}"):
+    for forbidden in [f for other in set(namespaces) - {agent} for f in (other + "-deployer", f"namespace: {namespaces[other]}")]:
         if forbidden in text:
             problems.append(f"the objects of {agent} name {forbidden}")
     project = projects["ai-agent-" + agent]
@@ -1102,6 +1130,85 @@ sys.exit(chr(10).join(problems) if problems else 0)
 PY
 is "each agent of the mixed stack has its own deployment account, project and namespace, and names no other agent" "$?" "$out"
 
+# ---- the task agent ----------------------------------------------------------------------------
+# What each account may do is the interface between the pipelines and the cluster, so the test holds the whole list.
+py_check "$work" <<'PY'
+import sys, yaml
+work = sys.argv[1]
+docs = [d for d in yaml.safe_load_all(open(work + "/stack-task/shop.yaml")) if d]
+apps = {d["metadata"]["name"]: d["spec"]["source"]["helm"]["valuesObject"] for d in docs if d["kind"] == "Application"}
+assert set(apps) == {"shop-" + s for s in ("actor", "registration", "idle-suspend", "model-gateway", "access-proxy", "task-gate")}, sorted(apps)
+rules = {d["metadata"]["name"]: d["rules"] for d in docs if d["kind"] == "Role"}
+got = {}
+for d in docs:
+    if d["kind"] == "RoleBinding" and d["metadata"]["name"].startswith("shop-task-"):
+        for s in d["subjects"]:
+            for r in rules[d["roleRef"]["name"]]:
+                got.setdefault(s["namespace"], set()).update((d["metadata"]["namespace"], x, v, *r.get("resourceNames", [])) for x in r["resources"] for v in r["verbs"])
+client = {("ate-system", "services", "get", "api"), ("ate-system", "pods", "list"), ("ate-system", "pods/portforward", "get"), ("ate-system", "pods/portforward", "create")}
+assert got == {
+    "runner-start": {("shop", "agenttasks", "create"), ("shop", "agenttasks", "list"), ("shop", "configmaps", "get", "shop-task")} | client,
+    "runner-publish": {("shop", "agenttasks", "get")},
+    "runner-clean-up": {("shop", "agenttasks", "list"), ("shop", "agenttasks", "delete")} | client,
+}, got
+member = "user:system:serviceaccount:%s:%s"
+bindings = {(b["role"], m) for b in apps["shop-registration"]["accessBindings"] for m in b["members"]}
+assert bindings == {("editor", member % ("shop", "shop-idle-suspend")), ("editor", member % ("runner-start", "runner")), ("editor", member % ("runner-clean-up", "runner")),
+                    ("viewer", member % ("shop", "shop-task-gate"))}, bindings
+(actor,) = apps["shop-actor"]["actors"]
+proxy = "access-proxy.shop.svc.cluster.local"
+assert apps["shop-registration"]["actors"] == [actor]
+assert actor["templateOnly"] and actor["actorNameFile"] and actor["goldenSnapshot"] is False and actor["client"]["configMap"] == "shop-task", actor
+(rule,) = actor["egress"]
+assert rule["protocol"] == "http" and rule["hostnames"] == [proxy] and rule["ports"] == [80], rule
+assert rule["credential"]["actorJwt"]["audiences"] == [apps["shop-access-proxy"]["identity"]["audience"]] == ["http://" + proxy], rule
+urls = [v for k, v in actor["env"].items() if "URL" in k for v in v.split()]
+assert len(urls) == 4 and all(u.startswith(f"http://{proxy}/") for u in urls), urls
+gateway = apps["shop-model-gateway"]
+assert gateway["untrustedClients"] is True and gateway["mock"]["enabled"] is False, gateway
+assert gateway["allowFrom"] == [{"podSelector": {"matchLabels": {"app.kubernetes.io/name": "access-proxy"}}}] and gateway["allowTo"] == [{"ipBlock": {"cidr": "192.0.2.10/32"}}], gateway
+gate = apps["shop-task-gate"]
+assert gate["allowFrom"]["probe"] == [{"podSelector": {"matchLabels": {"app.kubernetes.io/instance": "shop-idle-suspend"}}}], gate
+assert gate["allowFrom"]["publish"] == [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "runner-publish"}}}], gate
+assert gate["serverPassword"] == actor["env"]["OPENCODE_SERVER_PASSWORD"] == apps["shop-idle-suspend"]["busyProbe"]["password"]
+assert apps["shop-idle-suspend"]["tasks"] == {"atespace": "shop", "maxActiveMinutes": 120}, apps["shop-idle-suspend"]
+PY
+is "a task agent gives each account its rights and no more, its actors reach only the access proxy, and its gateway only its model server" "$?" "$out"
+[ "$(install_value "$work/stack-task/stack.yaml" config.ingressAllowedSPIFFEIDs)" = 'spiffe://cluster.local/ns/shop/sa/shop-task-gate' ]
+is "the router admits the task gate" "$?"
+! app_names "$work/stack-opencode/stack.yaml" | grep -qx substrate-agent-task
+is "a stack without a task agent does not install the kind of the task records" "$?"
+two="$work/two-tasks.yaml"
+python3 - "$repo/tests/values/ai-agents/task.yaml" "$two" <<'PY'
+import copy, sys, yaml
+values = yaml.safe_load(open(sys.argv[1]))
+values["agents"]["docs"] = copy.deepcopy(values["agents"]["shop"])
+values["agents"]["docs"]["task"]["baseHost"] = "docs.example.test"
+yaml.safe_dump(values, open(sys.argv[2], "w"))
+PY
+render_chain two-tasks "$two"
+[ "$(app_names "$work/two-tasks/stack.yaml" | grep -cx substrate-agent-task)" = 1 ]
+is "two task agents share one kind of the task records" "$?"
+task_fails() { # name, expected text, Python that changes values["agents"]
+  local file="$work/task-fails.yaml" out
+  python3 -c '
+import sys, yaml
+values = yaml.safe_load(open(sys.argv[1]))
+agents = values["agents"]
+shop = agents["shop"]
+exec(sys.argv[3])
+yaml.safe_dump(values, open(sys.argv[2], "w"))' "$repo/tests/values/ai-agents/mixed.yaml" "$file" "$3"
+  out="$(render_chain task-fails "$file" 2>&1)"
+  [ $? -ne 0 ] && grep -qE -- "$2" <<<"$out"
+  is "$1" "$?" "$out"
+}
+task_fails "a gateway with two models fails" 'must serve one model' 'shop["modelGateway"]["mock"] = {"enabled": True}'
+task_fails "a gateway with a route and no receiver fails" 'task.modelTo must name the model server' 'del shop["task"]["modelTo"]'
+task_fails "one account for two uses fails" 'are one account' 'shop["task"]["accounts"]["publish"] = shop["task"]["accounts"]["start"]'
+task_fails "a task agent without its limits fails" '/agents/shop/idleSuspend/enabled' 'shop["idleSuspend"] = {"enabled": False}'
+task_fails "a base host of another agent fails" 'is also the baseHost of agents.coder' 'shop["task"]["baseHost"] = "agents.example.test"'
+task_fails "a webhook on a host of a task fails" 'is also a host of a task of agents.shop' 'agents["reviewer"]["webhook"]["ingressRoute"]["host"] = "t0123456789ab.tasks.example.test"'
+
 # Every chart on disk is reached through the parent with the values that an Application gives it, and no two charts
 # share a directory name, because the test values of a chart are in tests/values/<directory name>/.
 py_check "$repo" "$work" <<'PY'
@@ -1113,10 +1220,7 @@ for path in glob.glob(work + "/*/*.yaml"):
     for d in yaml.safe_load_all(open(path)):
         if isinstance(d, dict) and d.get("kind") == "Application":
             reached.add(d["spec"]["source"]["path"])
-# The agent type task will call this chart (bbaliyan/cloud-hub#389). Remove the entry then.
-waiting = {"charts/services/access-proxy", "charts/runtime/agent-task", "charts/services/task-gate"}
-problems = ["%s is not reached by any rendered Application" % c for c in on_disk if c not in reached | waiting]
-problems += ["%s is reached now, so remove it from waiting" % c for c in waiting & reached]
+problems = ["%s is not reached by any rendered Application" % c for c in on_disk if c not in reached]
 names = collections.Counter(os.path.basename(c) for c in on_disk)
 problems += ["the directory name %s is used by more than one chart" % n for n, count in names.items() if count > 1]
 for c in on_disk:

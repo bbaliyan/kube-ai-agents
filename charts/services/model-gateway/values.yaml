@@ -11,7 +11,7 @@ image: ghcr.io/berriai/litellm:v1.112.2@sha256:3c608333c550304e7fbfa2bcfc0cb9d6a
 routes: []
 
 # The mock model answers every call at once with files/mock/<agentType>.yaml and calls no model server. The gateway
-# also serves the scripted mocks of files/scripts/<agentType>.yaml, if the file exists. agentType: pr-agent or opencode.
+# also serves the scripted mocks of files/scripts/<agentType>.yaml, if the file exists. agentType: pr-agent, opencode or task.
 mock:
   enabled: true
   name: mock

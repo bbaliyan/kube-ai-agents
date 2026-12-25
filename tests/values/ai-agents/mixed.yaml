@@ -1,4 +1,4 @@
-# A pr-agent and an OpenCode agent in one stack: the case where two types share the control plane.
+# One agent of each type in one stack: the case where the types share the control plane.
 sources:
   agents:
     repoURL: https://github.com/bbaliyan/kube-ai-agents
@@ -57,3 +57,33 @@ agents:
         forwardAuthUrl: http://oauth2-proxy.auth.svc:4180/oauth2/auth
         signInMiddlewares:
         - name: oauth2-sign-in
+  shop:
+    type: task
+    model: openai/large
+    modelGateway:
+      enabled: true
+      routes:
+        - {name: large, provider: openai, url: "https://llm.example.test/v1", apiKeySecret: {name: llm-key, key: token}}
+    task:
+      git:
+        url: https://gitlab.example.test
+        project: group/shop
+        secret: {name: git-read, key: basic}
+      packages:
+        url: https://nexus.example.test
+        paths: [/repository/shop-pypi/, /repository/tools-pypi/]
+        secret: {name: packages-read, key: basic}
+      baseHost: tasks.example.test
+      access:
+        forwardAuthUrl: http://oauth2-proxy.auth.svc:4180/oauth2/auth
+        signInMiddlewares: [{name: oauth2-sign-in, namespace: auth}]
+      contextLength: 32000
+      outputLength: 4000
+      accounts:
+        start: {namespace: runner-start, name: runner}
+        publish: {namespace: runner-publish, name: runner}
+        cleanUp: {namespace: runner-clean-up, name: runner}
+      publishFrom:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: runner-publish}}
+      modelTo:
+        - ipBlock: {cidr: 192.0.2.10/32}

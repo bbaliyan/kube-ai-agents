@@ -27,6 +27,11 @@ kind: Application
         {{- range $a.opencode.users }}{{ $actors = append $actors (dict "atespace" $a.atespace "name" .name) }}{{ end -}}
         {{- $_ := set $idle "actors" $actors -}}
         {{- $_ := set $idle "busyProbe" (dict "enabled" true "url" (printf "http://%s-session-gate.%s.svc:8080" $a.name $a.namespace) "password" (include "agent.serverPassword" .)) -}}
+        {{- else if eq $a.type "task" -}}
+        {{- /* The actors come and go with the tasks, so the run lists them itself. */ -}}
+        {{- $_ := unset $idle "actors" -}}
+        {{- $_ := set $idle "tasks" (dict "atespace" $a.atespace "maxActiveMinutes" $a.task.maxActiveMinutes) -}}
+        {{- $_ := set $idle "busyProbe" (dict "enabled" true "url" (printf "http://%s.%s.svc:8082" (include "agent.taskNames" . | fromJson).gate $a.namespace) "password" (include "agent.serverPassword" .)) -}}
         {{- else -}}
         {{- $_ := set $idle "prometheus" (dict "url" $a.idleSuspend.prometheusUrl) -}}
         {{- if $a.idleSuspend.busySignal }}{{ $_ := set $idle "busy" (dict "enabled" true) }}{{ end -}}

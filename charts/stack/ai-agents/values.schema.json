@@ -242,7 +242,7 @@
       "unevaluatedProperties": false,
       "oneOf": [{"required": ["email"]}, {"required": ["group"]}]
     },
-    "access": {
+    "signIn": {
       "type": "object",
       "required": ["forwardAuthUrl"],
       "properties": {
@@ -252,9 +252,9 @@
         "entryPoints": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"}, "minItems": 1},
         "tlsSecretName": {"type": "string"},
         "ingressFrom": {"type": "array", "items": {"$ref": "#/$defs/peer"}, "minItems": 1}
-      },
-      "unevaluatedProperties": false
+      }
     },
+    "access": {"$ref": "#/$defs/signIn", "unevaluatedProperties": false},
     "opencode": {
       "type": "object",
       "required": ["baseHost", "users", "access"],
@@ -348,6 +348,92 @@
       "unevaluatedProperties": false,
       "allOf": [{"properties": {"modelGateway": {"required": ["enabled"], "properties": {"enabled": {"const": true}}}}}]
     },
+    "proxyUrl": {"type": "string", "pattern": "^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~-]+)*$"},
+    "account": {
+      "type": "object",
+      "required": ["namespace", "name"],
+      "properties": {
+        "namespace": {"$ref": "#/$defs/dnsLabel"},
+        "name": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$", "maxLength": 253}
+      },
+      "unevaluatedProperties": false
+    },
+    "taskIdleSuspend": {
+      "type": "object",
+      "properties": {
+        "enabled": {"const": true, "description": "The hard limits of a task are part of it."},
+        "idleMinutes": {"type": "integer", "minimum": 1},
+        "schedule": {"$ref": "#/$defs/text"}
+      },
+      "unevaluatedProperties": false
+    },
+    "task": {
+      "type": "object",
+      "required": ["git", "baseHost", "access", "contextLength", "outputLength", "accounts"],
+      "properties": {
+        "git": {
+          "type": "object",
+          "required": ["url", "project", "secret"],
+          "properties": {
+            "url": {"$ref": "#/$defs/proxyUrl"},
+            "project": {"type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)+$"},
+            "secret": {"$ref": "#/$defs/secretRef"}
+          },
+          "unevaluatedProperties": false
+        },
+        "packages": {
+          "type": "object",
+          "properties": {
+            "url": {"$ref": "#/$defs/proxyUrl"},
+            "paths": {"type": "array", "items": {"type": "string", "pattern": "^/([A-Za-z0-9_][A-Za-z0-9._-]*/)+$"}, "minItems": 1},
+            "secret": {"$ref": "#/$defs/secretRef"}
+          },
+          "unevaluatedProperties": false,
+          "if": {"minProperties": 1},
+          "then": {"required": ["url", "paths", "secret"]}
+        },
+        "trustedCaPem": {"type": "string"},
+        "baseHost": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+$"},
+        "access": {
+          "$ref": "#/$defs/signIn",
+          "properties": {"userHeader": {"type": "string", "pattern": "^[A-Za-z0-9-]+$"}},
+          "unevaluatedProperties": false
+        },
+        "contextLength": {"type": "integer", "minimum": 1},
+        "outputLength": {"type": "integer", "minimum": 1},
+        "maxActiveMinutes": {"type": "integer", "minimum": 1},
+        "accounts": {
+          "type": "object",
+          "required": ["start", "publish", "cleanUp"],
+          "properties": {
+            "start": {"$ref": "#/$defs/account"},
+            "publish": {"$ref": "#/$defs/account"},
+            "cleanUp": {"$ref": "#/$defs/account"}
+          },
+          "unevaluatedProperties": false
+        },
+        "publishFrom": {"type": "array", "items": {"$ref": "#/$defs/peer"}},
+        "modelTo": {"type": "array", "items": {"$ref": "#/$defs/peer"}}
+      },
+      "unevaluatedProperties": false
+    },
+    "taskAgent": {
+      "type": "object",
+      "required": ["type", "model", "modelGateway", "task"],
+      "properties": {
+        "type": {"const": "task"},
+        "namespace": {"$ref": "#/$defs/dnsLabel"},
+        "cpuMillicores": {"type": "integer", "minimum": 100},
+        "memoryBytes": {"type": "integer", "minimum": 1},
+        "modelGateway": {"$ref": "#/$defs/modelGateway"},
+        "registration": {"$ref": "#/$defs/registration"},
+        "model": {"type": "string", "pattern": "^openai/.+"},
+        "idleSuspend": {"$ref": "#/$defs/taskIdleSuspend"},
+        "task": {"$ref": "#/$defs/task"}
+      },
+      "unevaluatedProperties": false,
+      "allOf": [{"properties": {"modelGateway": {"required": ["enabled"], "properties": {"enabled": {"const": true}}}}}]
+    },
     "agent": {
       "type": "object",
       "required": ["type"],
@@ -356,7 +442,11 @@
       "else": {
         "if": {"required": ["type"], "properties": {"type": {"const": "pr-agent"}}},
         "then": {"$ref": "#/$defs/prAgent"},
-        "else": {"properties": {"type": {"enum": ["pr-agent", "opencode"]}}}
+        "else": {
+          "if": {"required": ["type"], "properties": {"type": {"const": "task"}}},
+          "then": {"$ref": "#/$defs/taskAgent"},
+          "else": {"properties": {"type": {"enum": ["pr-agent", "opencode", "task"]}}}
+        }
       }
     },
     "sources": {
@@ -439,6 +529,7 @@
         "prAgent": {"$ref": "#/$defs/image"},
         "opencodeAgent": {"$ref": "#/$defs/image"},
         "sessionGate": {"$ref": "#/$defs/image"},
+        "taskAgent": {"$ref": "#/$defs/image"},
         "registration": {"$ref": "#/$defs/digest"}
       },
       "unevaluatedProperties": false

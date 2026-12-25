@@ -1,13 +1,15 @@
 {{- $stack := include "ai-agent.stack" . | fromJson }}
 {{- $agents := list }}
 {{- range $stack.agents }}
-{{- $agents = append $agents (dict
+{{- $agent := dict
   "name" .name
   "namespace" .namespace
   "atespace" .atespace
   "webhook" (hasKey . "webhook")
   "sessionGate" (eq .type "opencode")
-  "idleSuspend" .idleSuspend.enabled) }}
+  "idleSuspend" .idleSuspend.enabled }}
+{{- if eq .type "task" }}{{ $_ := set $agent "taskGate" true }}{{ end }}
+{{- $agents = append $agents $agent }}
 {{- end }}
 apiVersion: argoproj.io/v1alpha1
 kind: Application

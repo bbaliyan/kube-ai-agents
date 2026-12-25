@@ -51,6 +51,19 @@ rules:
   - apiGroups: [traefik.io]
     resources: [ingressroutes, middlewares]
     verbs: {{ toJson $manage }}
+{{- if eq .Values.agent.type "task" }}
+  # The gate and the idle suspend read the task records with a Role. The account holds what those Roles grant.
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    verbs: [create]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    resourceNames: {{ include "agent.recordRoles" . }}
+    verbs: [get, list, watch, update, patch, delete]
+  - apiGroups: [bbaliyan.github.io]
+    resources: [agenttasks]
+    verbs: [get, list, watch]
+{{- end }}
 ---
 # Before this version the charts of an agent made two Roles here, which let its Jobs forward a port to any Pod of the
 # control plane. Argo CD removes them with this account when it syncs the new charts, so the account may delete exactly

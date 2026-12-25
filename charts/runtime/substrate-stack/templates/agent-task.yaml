@@ -1,0 +1,33 @@
+{{- $tasks := false }}
+{{- range .Values.agents }}{{ if .taskGate }}{{ $tasks = true }}{{ end }}{{ end }}
+{{- if $tasks }}
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: substrate-agent-task
+  namespace: argocd
+  finalizers:
+    # Deleting the Application deletes what it made. Without it, Argo CD leaves its objects behind.
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    # The kind of the task records, once for all instances that serve tasks.
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  project: ai-agents-stack
+  source:
+    repoURL: {{ .Values.self.repoURL | quote }}
+    targetRevision: {{ .Values.self.revision | quote }}
+    path: charts/runtime/agent-task
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: {{ .Values.runtime.namespace | quote }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 5
+      backoff:
+        duration: 1m
+        maxDuration: 10m
+{{- end }}
