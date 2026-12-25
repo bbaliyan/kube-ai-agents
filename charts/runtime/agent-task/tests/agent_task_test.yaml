@@ -1,0 +1,17 @@
+suite: agent task
+templates:
+  - templates/agent-task.yaml
+# The kind test (make test-integration-agent-task) proves what the API server refuses.
+tests:
+  - it: requires each field of the record
+    asserts:
+      - isKind: {of: CustomResourceDefinition}
+      - equal:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.required
+          value: [webUser, requesterId, requesterLogin, actorUID, baseCommit, expiresAt, ticket, ticketHash, model, image]
+  - it: is namespaced, so a Role of one instance cannot reach the records of another
+    asserts:
+      - equal: {path: spec.scope, value: Namespaced}
+  - it: has no status subresource, so nothing on a record can change
+    asserts:
+      - notExists: {path: 'spec.versions[0].subresources'}

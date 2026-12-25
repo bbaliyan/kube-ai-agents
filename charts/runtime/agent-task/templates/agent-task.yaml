@@ -1,0 +1,75 @@
+# A record has no controller. It exists while the task is open: to delete it is to close the task.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: agenttasks.bbaliyan.github.io
+spec:
+  group: bbaliyan.github.io
+  scope: Namespaced
+  names: {kind: AgentTask, listKind: AgentTaskList, plural: agenttasks, singular: agenttask}
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      additionalPrinterColumns:
+        - {name: User, type: string, jsonPath: .spec.webUser}
+        - {name: Ticket, type: integer, jsonPath: .spec.ticket}
+        - {name: Expires, type: string, format: date-time, jsonPath: .spec.expiresAt}
+        - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          x-kubernetes-validations:
+            - rule: self.metadata.name.matches('^t[0-9a-f]{12}$')
+              message: the name must be a task ID, t and 12 hex digits
+          properties:
+            apiVersion: {type: string}
+            kind: {type: string}
+            metadata: {type: object}
+            spec:
+              type: object
+              required: [webUser, requesterId, requesterLogin, actorUID, baseCommit, expiresAt, ticket, ticketHash, model, image]
+              x-kubernetes-validations:
+                - rule: self == oldSelf
+                  message: a task record is immutable
+              properties:
+                webUser:
+                  description: The user that the gate compares with the verified login header, exact match.
+                  type: string
+                  pattern: '^[!-~]{1,254}$'
+                requesterId:
+                  description: The GitLab user ID, from the signed ID token.
+                  type: string
+                  pattern: '^[1-9][0-9]{0,18}$'
+                requesterLogin:
+                  description: The GitLab login, from the signed ID token.
+                  type: string
+                  pattern: '^[A-Za-z0-9_.][A-Za-z0-9_.-]{0,254}$'
+                actorUID:
+                  description: The metadata.uid of the actor.
+                  type: string
+                  pattern: '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+                baseCommit:
+                  type: string
+                  pattern: '^[0-9a-f]{40}$'
+                expiresAt:
+                  description: RFC 3339, with seconds and a time zone.
+                  type: string
+                  format: date-time
+                  pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$'
+                ticket:
+                  description: The number (iid) of the ticket.
+                  type: integer
+                  format: int64
+                  minimum: 1
+                ticketHash:
+                  type: string
+                  pattern: '^sha256:[0-9a-f]{64}$'
+                model:
+                  type: string
+                  pattern: '^[!-~]{1,253}$'
+                image:
+                  description: The image of the actor, pinned by digest.
+                  type: string
+                  pattern: '^[a-z0-9][A-Za-z0-9._:/-]{0,253}@sha256:[0-9a-f]{64}$'

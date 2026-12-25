@@ -1,0 +1,2 @@
+# The chart takes no values. Install it once for each cluster, before the instances that use it.
+{}

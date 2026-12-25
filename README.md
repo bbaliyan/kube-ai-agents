@@ -23,6 +23,7 @@ The directories of `charts/` name the job of each chart. A chart is in one direc
 | `charts/stack/ai-agents` | The parent. The Argo CD project `ai-agents-stack`, one project for each agent, the Application `substrate` and one Application for each agent. | You. One Application of yours points at it. |
 | `charts/runtime/substrate-stack` | The shared control plane as three Applications: the credential policy, the install and the workers. | The Application `substrate` of the parent. |
 | `charts/runtime/credential-policy` | The namespace policy of the credential provider, built from the list of agents. | The Application `substrate-credential-policy` of the stack. |
+| `charts/runtime/agent-task` | The custom resource `AgentTask`, the record of one task. See [Task record](#task-record). | No Application yet. The agent type `task` will use it. |
 | `charts/instance/agent` | One agent of type `pr-agent` or `opencode`. The Applications of its actors, its registration, idle suspend and model gateway, and the Applications of its type. Also its deployment account: the Roles, the bindings and the admission policies. | The Application of the agent, from the parent. |
 | `charts/services/idle-suspend` | A CronJob that suspends idle actors, from Prometheus metrics or from a busy probe that asks the actor. | The Application `<name>-idle-suspend` of the agent. |
 | `charts/services/model-gateway` | A LiteLLM proxy that serves one agent its models, a mock model and scripted mock models for tests. | The Application `<name>-model-gateway` of the agent. |
@@ -366,6 +367,18 @@ An agent of type `opencode` does steps 2 to 5 for you. To install it by hand:
 | `routes` | none | One route for each user: `users` (`name`, `host`, `actor`, and `email` or `group`), `forwardAuthUrl`, `middlewares`, `signInMiddlewares`, `entryPoints`, `tlsSecretName` and `headers`. |
 
 A message wakes the actor in about 1 second. On a worker that has not unpacked the image yet, the resume can take longer than the router waits, and the router answers 503. The UI keeps the text, and the user sends it again.
+
+## Task record
+
+Each task of the agent type `task` has one `AgentTask` (`bbaliyan.github.io/v1alpha1`) in the namespace of its instance. The chart `charts/runtime/agent-task` installs the kind. Install it once for each cluster. There is no controller.
+
+- The name is the task ID: `t` and 12 hex digits.
+- The record says who may open the task (`webUser`), which actor it has (`actorUID`, `baseCommit`), when it ends (`expiresAt`), and facts for the audit.
+- All fields are required, and the API server refuses each change. To close a task, delete its record.
+
+If you uninstall the chart, Kubernetes deletes all records. That closes all tasks.
+
+`make test-integration-agent-task` verifies on kind that the API server refuses a bad record, a missing field and an update.
 
 ## Webhook and pipeline route
 

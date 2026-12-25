@@ -22,7 +22,7 @@ TAG      ?=
 IMAGES   := $(notdir $(wildcard images/*))
 export REQUIRE_SIGNOFF := 0
 
-.PHONY: test-commit test-fast hooks lint-yaml lint-pipelines lint-renovate lint-images secrets commit-messages charts test-charts test-scripts test-images test-shim test-access-proxy publish
+.PHONY: test-commit test-fast hooks lint-yaml lint-pipelines lint-renovate lint-images secrets commit-messages charts test-charts test-scripts test-images test-shim test-access-proxy test-integration-agent-task publish
 
 test-commit: test-fast lint-yaml lint-pipelines lint-renovate lint-images charts test-charts test-scripts commit-messages
 
@@ -76,7 +76,7 @@ lint-renovate:
 # The entrypoint runs in the busybox sh of Alpine, so it must parse as POSIX sh.
 lint-images:
 	sh -n images/opencode-agent/entrypoint.sh
-	shellcheck images/opencode-agent/entrypoint.sh tests/images/*.sh tests/shim.sh tests/access-proxy/run.sh
+	shellcheck images/opencode-agent/entrypoint.sh tests/images/*.sh tests/shim.sh tests/access-proxy/run.sh tests/kind/*.sh
 
 # Builds one image for the platform of this host, or for PLATFORM. Nothing is pushed.
 image-%:
@@ -95,6 +95,10 @@ test-shim:
 # Runs the access proxy and the model gateway in Docker with the config of the charts. Needs helm, git and jq too.
 test-access-proxy:
 	tests/access-proxy/run.sh
+
+# The API server of a kind cluster refuses a bad task record. Needs Docker, kubectl, helm, jq and curl.
+test-integration-agent-task:
+	tests/kind/run.sh tests/kind/agent-task.sh
 
 publish: $(addprefix publish-,$(IMAGES))
 
