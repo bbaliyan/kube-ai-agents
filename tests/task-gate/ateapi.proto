@@ -1,0 +1,11 @@
+// The part of the Agent Substrate v1.1.0 control API that the gate reads (api/ateapi/v1/ateapi.proto).
+syntax = "proto3";
+package substrate.ateapi.v1;
+
+service Control { rpc GetActor(GetActorRequest) returns (Actor); }
+
+message ObjectRef { string atespace = 1; string name = 2; }
+message GetActorRequest { ObjectRef actor = 1; }
+message ResourceMetadata { string uid = 3; }
+message ActorStatus { int32 state = 1; }
+message Actor { ResourceMetadata metadata = 1; ActorStatus status = 5; }

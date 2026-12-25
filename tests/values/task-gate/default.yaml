@@ -1,0 +1,9 @@
+name: a-task-gate
+atespace: a
+baseHost: tasks.example.test
+access:
+  forwardAuthUrl: http://oauth2-proxy.auth.svc:4180/oauth2/auth
+  signInMiddlewares: [{name: sign-in, namespace: auth}]
+allowFrom:
+  publish: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: runner-publish}}}]
+  probe: [{podSelector: {matchLabels: {app.kubernetes.io/name: a-idle-suspend}}}]

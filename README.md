@@ -28,6 +28,7 @@ The directories of `charts/` name the job of each chart. A chart is in one direc
 | `charts/services/idle-suspend` | A CronJob that suspends idle actors, from Prometheus metrics or from a busy probe that asks the actor. | The Application `<name>-idle-suspend` of the agent. |
 | `charts/services/model-gateway` | A LiteLLM proxy that serves one agent its models, a mock model and scripted mock models for tests. | The Application `<name>-model-gateway` of the agent. |
 | `charts/services/session-gate` | A proxy in front of atenet-router that keeps an open OpenCode tab from waking a suspended actor, and the routes of the users. | The Application `<name>-session-gate` of an OpenCode agent. |
+| `charts/services/task-gate` | The session gate in task mode: one web address for each task, the port of the publisher and the port of the busy probe. See [Task gate](#task-gate). | No Application yet. The agent type `task` will use it. |
 | `charts/services/access-proxy` | An Envoy between the actors of one instance and its repo, packages and model. See [Access proxy](#access-proxy). | No Application yet. The agent type `task` will use it. |
 | `charts/services/mock-mcp` | A mock MCP server for tests: the reference server `server-everything`. | The Application `<name>-mock-mcp` of an OpenCode agent. |
 | `charts/types/pr-agent/webhook` | The GitLab webhook shim, an Envoy proxy. | The Application `<name>-webhook` of an agent with `webhook` set. |
@@ -392,6 +393,58 @@ Each task of the agent type `task` has one `AgentTask` (`bbaliyan.github.io/v1al
 When you remove the last task instance, the chart goes too. Kubernetes then deletes the CRD and all records.
 
 `make test-integration-agent-task` verifies on kind that the API server refuses a bad record, a missing field and an update.
+
+## Task gate
+
+`charts/services/task-gate` gives each task its own address, `https://<task ID>.<baseHost>`. It runs the image `session-gate` with the argument `task`. The gate serves the OpenCode web UI from its own image. The actor supplies only data, so an actor that runs hostile code cannot run a script in the browser of the user.
+
+| Port | Who may call it | What it answers |
+|---|---|---|
+| 8080 | The ingress, `allowFrom.web` | The web UI, and the API requests that a session needs. The list is in `images/session-gate/task_paths.go`. |
+| 8081 | The publisher, `allowFrom.publish` | `GET /tasks/<task ID>/bundle`: the file `.task/bundle` of the actor, up to 64 MiB. |
+| 8082 | Idle suspend, `allowFrom.probe` | The two busy probes of OpenCode, for an actor that runs. |
+| 8083 | The kubelet | Readiness: 200 while the task records are up to date. The Service does not have this port. |
+
+For each request on port 8080, the gate finds the task by the host and reads its [task record](#task-record). It forwards the request only if all of these are true:
+
+- The record exists and `expiresAt` is in the future.
+- The verified login (`access.userHeader`) is equal to `webUser`.
+- The method and the path are on the list.
+- The browser says that the page of the same task sent the request.
+- The control plane reports a state that the gate knows, and the actor has the UID of the record.
+
+If a check fails, or its answer is not known, the gate refuses the request.
+
+The gate watches the records and lists them again every 5 seconds. If the last good list is older than 15 seconds, the gate refuses all tasks and is not ready. It looks at the record again as the last step before it forwards a request. When a task closes or expires, its open streams end in seconds.
+
+These limits remain:
+
+- If the watch hangs, the gate can forward a request to a running actor for up to 15 seconds after its task closed. Before the gate wakes an actor, it reads the record from the API server.
+- If an actor is suspended between the state check and the forward, the request can wake it again. Port 8082 has this limit too. Idle suspend sends its probe before its suspend, in one process, so its own probe cannot do this.
+- The publisher can read the bundle of every open task of the instance.
+- The page is static and holds no data. The service worker of the UI keeps it in the browser, so it can load for a closed task, or for another user of the same browser profile. The gate still refuses every API request.
+- The web address must use port 443. The gate does not know a host with a port.
+
+The chart runs one pod, and a rollout stops the old pod first. The gate keeps in memory which actor wakes, so two pods would refuse some requests of a page that loads. A restart ends the open streams and stops the web address for some seconds. The UI connects again.
+
+A body can have 32 MiB, attachments included. The gate refuses every WebSocket. These parts of the UI do not work: the terminal, the artifact preview, the UI of plugins, goals, and undo, fork and revert.
+
+On a slow connection, a first message that is sent before the page has loaded fully can hang at "Starting session": reload the page and send it again (a fault of the OpenCode UI, also in 2.6.7).
+
+To install it:
+
+1. Install the chart [agent-task](#task-record) once for each cluster.
+2. Set the label `ate.dev/api-access=true` on the namespace of the instance. The NetworkPolicy of ate-api-server admits only such namespaces.
+3. Add `spiffe://cluster.local/ns/<namespace>/sa/<name>` to the router's `ingressAllowedSPIFFEIDs`.
+4. Grant `user:system:serviceaccount:<namespace>:<name>` the `viewer` role in the atespace, with `accessBindings` of the registration chart.
+5. Make a DNS record and a certificate for `*.<baseHost>`. Use a domain that has no other application.
+6. Set `image` to the published image with its digest, and set `atespace`, `baseHost`, `access.forwardAuthUrl` and `allowFrom`, then install the chart in the namespace of the records.
+
+The gate trusts `access.userHeader`. The name must start with `X-` or `Remote-`, so it is no header that the actor gets. Admit only the ingress in `allowFrom.web`. Traefik replaces or removes this header on each request.
+
+The actor must start OpenCode in `/workspace/repo`, because the path of the bundle is relative to that directory.
+
+`make test-task-gate` tests the gate in Chromium against OpenCode and a hostile actor. `make test-integration-task-gate` verifies on kind the user header, the senders of each port and the Role of the gate.
 
 ## Webhook and pipeline route
 
@@ -777,7 +830,7 @@ Each directory of `images/` is one image. CI builds each image on x86_64 and on 
 | `opencode-agent` | The workspace of an OpenCode session: OpenCode, `git`, `rg`, `jq`, `pdftotext`, `glab` and `kubectl`. It runs as user 10001 and serves the OpenCode web UI and API on port 4096, or on `OPENCODE_PORT`. |
 | `task-agent` | The workspace of a task: OpenCode, `git`, `rg`, `jq` and Python with `pip` and `uv`. It has glibc. It runs as user 10001, clones the repo of the task and serves the OpenCode API on port 4096, or on `OPENCODE_PORT`. |
 | `mock-mcp` | The MCP reference server `server-everything`, for tests. It serves Streamable HTTP on port 3001, at the path `/mcp`. |
-| `session-gate` | The session gate (see [Session gate](#session-gate)). It serves HTTP on port 8080. The build runs its unit tests. |
+| `session-gate` | The session gate (see [Session gate](#session-gate)). It serves HTTP on port 8080. With the argument `task` it is the [task gate](#task-gate), and it holds the UI files of the same OpenCode release as `opencode-agent`. The build runs its unit tests, and it fails if it finds no UI files. |
 
 The config allows only the model gateway as a provider. The public models that OpenCode ships with are off, and a project config cannot turn them on. A project config can change a setting such as the gateway URL, so the egress policy of the actor limits where it connects.
 

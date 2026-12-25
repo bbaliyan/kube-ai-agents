@@ -1,0 +1,5 @@
+apiVersion: v2
+name: task-gate
+description: The only way to the actors of one task instance - the web address, the bundle and the busy probe
+type: application
+version: 0.1.0

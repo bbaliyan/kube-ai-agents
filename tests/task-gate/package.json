@@ -1,0 +1,10 @@
+{
+  "name": "task-gate-test",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@grpc/grpc-js": "1.14.7",
+    "@grpc/proto-loader": "0.8.1",
+    "playwright-core": "1.66.1"
+  }
+}
