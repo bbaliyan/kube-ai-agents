@@ -16,6 +16,8 @@ The files:
 
 ## Set up the control project
 
+The OpenTofu module [gitlab-task-agents](../tofu/gitlab-task-agents/README.md) makes everything of this section and the runners in GitLab. Do these steps by hand only when you do not use it.
+
 The control project is the place where people run the pipelines. Make one for each instance. **Nothing in it is trusted**, because a developer needs the right to merge there to run a pipeline on a protected branch.
 
 GitLab 17.11 or later is necessary, on any tier. These are the features and the first release of each:
@@ -128,7 +130,7 @@ Four jobs run one after the other: *base*, *fetch*, *rebuild* and *push*.
 - *rebuild* makes one clean commit. It is described below.
 - *push* reads the record again and gets the base from GitLab again. It takes only the new objects from *rebuild*, and checks the commit and every change again. It also builds the expected tree itself, and the commit must have exactly this tree. Then it pushes `agent/<task>` and opens a draft merge request.
 
-A new publish replaces the commit on the branch. Every open merge request of the branch becomes a draft before the push and again after it, also one that a person opened. This is not a lock: use a blocking manual job at the end of the pipeline of the branch.
+A new publish replaces the commit on the branch. Every open merge request of the branch becomes a draft before the push and again after it, also one that a person opened. This is not a lock. Let only Maintainers merge into `main` of the repo of the agents, keep the bot a Developer, and look at the last commit before the merge.
 
 *push* refuses in these cases:
 
@@ -161,7 +163,7 @@ When the ticket is deleted, the notices go to the audit issue.
 
 ### The schedule
 
-A schedule stops when its owner is blocked or leaves. So make a service account and let it own the schedule. GitLab has service accounts on the free tier from release 18.11. Before that, use a normal user that belongs to the platform team. The owner needs the right to merge into `main` of the control project.
+A schedule stops when its owner is blocked or leaves. So make a service account and let it own the schedule. GitLab has service accounts on the free tier from release 18.11, but the image `gitlab-ce` 18.11.0 does not have them. Without them, use a normal user that belongs to the platform team. The owner needs the right to merge into `main` of the control project.
 
 ### The alert
 

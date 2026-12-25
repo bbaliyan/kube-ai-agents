@@ -22,9 +22,9 @@ TAG      ?=
 IMAGES   := $(notdir $(wildcard images/*))
 export REQUIRE_SIGNOFF := 0
 
-.PHONY: test-commit test-fast hooks lint-yaml lint-pipelines lint-renovate lint-images secrets commit-messages charts test-charts test-scripts test-images test-shim test-access-proxy test-task-gate test-integration test-integration-agent-task test-integration-task-gate publish
+.PHONY: test-commit test-fast hooks lint-yaml lint-pipelines lint-tofu lint-renovate lint-images secrets commit-messages charts test-charts test-scripts test-images test-shim test-access-proxy test-task-gate test-integration test-integration-agent-task test-integration-task-gate test-integration-gitlab publish
 
-test-commit: test-fast lint-yaml lint-pipelines lint-renovate lint-images charts test-charts test-scripts commit-messages
+test-commit: test-fast lint-yaml lint-pipelines lint-tofu lint-renovate lint-images charts test-charts test-scripts commit-messages
 
 test-fast: secrets
 
@@ -77,6 +77,14 @@ lint-pipelines:
 	$(CHECKS)/pipeline-lint.sh .
 	curl -sSfL --retry 3 $(GITLAB_SCHEMA) | python3 tests/pipelines/lint.py $(GITLAB_SCHEMA_SHA256)
 
+lint-tofu:
+	tofu fmt -check -recursive -diff tofu
+	tofu fmt -check -recursive -diff tests/gitlab
+	for root in tests/gitlab tests/gitlab/people; do \
+		tofu -chdir=$$root init -backend=false -input=false >/dev/null; \
+		tofu -chdir=$$root validate; \
+	done
+
 lint-renovate:
 	python3 -c "import json; json.load(open('renovate.json'))"
 
@@ -84,7 +92,7 @@ lint-renovate:
 lint-images:
 	sh -n images/opencode-agent/entrypoint.sh
 	sh -n images/task-agent/entrypoint.sh
-	shellcheck images/opencode-agent/entrypoint.sh images/task-agent/*.sh images/task-agent/python/*.sh images/task-tools/task-tools tests/images/*.sh tests/shim.sh tests/access-proxy/run.sh tests/task-gate/run.sh tests/kind/*.sh
+	shellcheck images/opencode-agent/entrypoint.sh images/task-agent/*.sh images/task-agent/python/*.sh images/task-tools/task-tools tests/images/*.sh tests/shim.sh tests/access-proxy/run.sh tests/gitlab/run.sh tests/task-gate/run.sh tests/kind/*.sh
 
 # Builds one image for the platform of this host, or for PLATFORM. Nothing is pushed.
 image-%:
@@ -118,6 +126,10 @@ test-integration-task-gate:
 	tests/kind/run.sh tests/kind/task-gate.sh
 
 test-integration: test-integration-agent-task test-integration-task-gate
+
+# The OpenTofu module against a real GitLab. Needs Docker, tofu and curl, and about 4 GB of memory.
+test-integration-gitlab:
+	tests/gitlab/run.sh
 
 publish: $(addprefix publish-,$(IMAGES))
 
