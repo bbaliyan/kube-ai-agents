@@ -218,7 +218,30 @@ reads a resolved value. The chart of an instance checks the rules that read two 
 {{- $agents = append $agents $a -}}
 {{- end -}}
 {{- include "ai-agent.hosts" $agents -}}
+{{- include "ai-agent.taskAccounts" (dict "agents" $agents "controlPlane" $runtime.namespace) -}}
 {{- toJson (dict "runtime" $runtime "images" $images "agents" $agents) -}}
+{{- end -}}
+
+{{- /*
+Fails when something else than the runner of one task instance could use an account of its tasks. The deployment account
+of an instance makes Pods in its namespace, so it could run one as any account there. An account of two instances could
+start, read or delete the tasks of both.
+*/ -}}
+{{- define "ai-agent.taskAccounts" -}}
+{{- $reserved := dict "argocd" "of Argo CD" .controlPlane "of the control plane" -}}
+{{- range .agents }}{{ $_ := set $reserved .namespace (printf "of agents.%s" .name) }}{{ end -}}
+{{- $owners := dict -}}
+{{- range $a := .agents -}}
+{{- if eq $a.type "task" -}}
+{{- range $use, $account := $a.task.accounts -}}
+{{- if hasKey $reserved $account.namespace }}{{ fail (printf "agents.%s.task.accounts.%s is in the namespace %q %s. Use a namespace of the runner" $a.name $use $account.namespace (get $reserved $account.namespace)) }}{{ end -}}
+{{- $id := printf "%s/%s" $account.namespace $account.name -}}
+{{- $owner := get $owners $id | default $a.name -}}
+{{- if ne $owner $a.name }}{{ fail (printf "agents.%s.task.accounts.%s %q is also an account of agents.%s, so it could reach the tasks of both" $a.name $use $id $owner) }}{{ end -}}
+{{- $_ := set $owners $id $a.name -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 
 {{- /* Fails when two instances would route one host. The login host of an opencode or task instance is auth.<baseHost>. */ -}}

@@ -52,6 +52,11 @@ rules:
     resources: [ingressroutes, middlewares]
     verbs: {{ toJson $manage }}
 {{- if eq .Values.agent.type "task" }}
+  # Argo CD applies a Role with kubectl auth reconcile, which reads the namespace first.
+  - apiGroups: [""]
+    resources: [namespaces]
+    resourceNames: [{{ $namespace | quote }}]
+    verbs: [get]
   # The gate and the idle suspend read the task records with a Role. The account holds what those Roles grant.
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [roles, rolebindings]

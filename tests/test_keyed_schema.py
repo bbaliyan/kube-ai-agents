@@ -100,6 +100,8 @@ class Parent(SchemaCase):
     def test_valid_stacks(self):
         self.accepts(STACK)
         self.accepts(changed(STACK, "agents", {}))
+        for url in ("http://gitlab.gitlab.svc", "http://gitlab.gitlab.svc.cluster.local:8080/gitlab"):
+            self.accepts(changed(STACK, "agents.shop.task.git.url", url))
 
     def test_fields_with_no_default(self):
         for path, at, message in [
@@ -179,6 +181,8 @@ class Parent(SchemaCase):
             ("agents.reviewer.idleSuspend", {"enabled": True}, None, "missing property 'prometheusUrl'"),
             ("agents.reviewer.useGroupSettingsFile", True, "/agents/reviewer", "missing property 'globalSettingsRepo'"),
             ("agents.shop.task.git.project", "shop", None, "does not match pattern"),
+            *((f"agents.shop.task.{part}.url", url, None, "does not match pattern") for part in ("git", "packages")
+              for url in ("http://gitlab.example.test", "http://gitlab.svc.example.test", "http://svc")),
             ("agents.shop.task.packages.paths", ["repository/shop"], "/agents/shop/task/packages/paths/0", "does not match pattern"),
             ("agents.shop.task.baseHost", "tasks", None, "does not match pattern"),
             ("agents.shop.task.access.userHeader", "Authorization", "/agents/shop/task/access/userHeader", "does not match pattern"),

@@ -123,7 +123,7 @@ A credential has `secretName` and `key`, and optionally `header` (`Authorization
 
 | Field | Default | Meaning |
 |---|---|---|
-| `git.url`, `git.project` | required | The address of GitLab and the path of the one repo, such as `group/shop`. |
+| `git.url`, `git.project` | required | The address of GitLab and the path of the one repo, such as `group/shop`. Use https. `http` is possible only for a name that ends with `.svc` or `.svc.cluster.local`. The same rule holds for `packages.url`. |
 | `git.secret` | required | `name` and `key` of a Secret with the base64 form of `<user>:<password>`. Use a deploy token with only `read_repository`. |
 | `packages.url`, `packages.paths`, `packages.secret` | none | The package server, the paths that an actor can read and the Secret, in the same form. Each path starts and ends with `/`. Set all three or none. |
 | `trustedCaPem` | none | A CA of GitLab and of the package server. |
@@ -132,7 +132,7 @@ A credential has `secretName` and `key`, and optionally `header` (`Authorization
 | `access.userHeader` | `X-Auth-Request-User` | The header of the login with the user. The gate compares it with `webUser` of the record. It must start with `X-` or `Remote-`. |
 | `contextLength`, `outputLength` | required | The limits of the model in tokens. |
 | `maxActiveMinutes` | `120` | Suspend an actor that is awake for this long, busy or not. |
-| `accounts.start`, `accounts.publish`, `accounts.cleanUp` | required | `namespace` and `name` of three different ServiceAccounts of your runners. |
+| `accounts.start`, `accounts.publish`, `accounts.cleanUp` | required | `namespace` and `name` of three different ServiceAccounts of your runners. They cannot be in the namespace of an agent, of Argo CD or of the control plane. No other task agent can use them. |
 | `publishFrom` | `[]` | The NetworkPolicy senders that can read a bundle. With no entry, nobody can. |
 | `modelTo` | `[]` | The NetworkPolicy receivers of the model server. Required with a route. |
 
@@ -166,5 +166,6 @@ The command is offline and has limits. See [Check your values](../README.md#chec
 - Two instances that would make the same Application name or the same host.
 - An actor that is not smaller than a worker.
 - A task gateway that serves more than one model, or one with a route and no `task.modelTo`.
-- One account for two of `task.accounts`.
+- One account for two of `task.accounts`, or for two task agents. With one account for two agents, a job of one could start, read or delete the tasks of the other.
+- An account of `task.accounts` in the namespace of an agent, of Argo CD or of the control plane.
 - A `helmValues` field, or any other field that the schema does not list.

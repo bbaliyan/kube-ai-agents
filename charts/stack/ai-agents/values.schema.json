@@ -348,7 +348,11 @@
       "unevaluatedProperties": false,
       "allOf": [{"properties": {"modelGateway": {"required": ["enabled"], "properties": {"enabled": {"const": true}}}}}]
     },
-    "proxyUrl": {"type": "string", "pattern": "^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~-]+)*$"},
+    "proxyUrl": {
+      "type": "string",
+      "pattern": "^(https://[A-Za-z0-9.-]+|http://[a-z0-9.-]+\\.svc(\\.cluster\\.local)?)(:[0-9]+)?(/[A-Za-z0-9._~-]+)*$",
+      "description": "https, because the access proxy sends a login. http only for a Service of the cluster."
+    },
     "account": {
       "type": "object",
       "required": ["namespace", "name"],

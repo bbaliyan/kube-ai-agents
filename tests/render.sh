@@ -1139,6 +1139,9 @@ docs = [d for d in yaml.safe_load_all(open(work + "/stack-task/shop.yaml")) if d
 apps = {d["metadata"]["name"]: d["spec"]["source"]["helm"]["valuesObject"] for d in docs if d["kind"] == "Application"}
 assert set(apps) == {"shop-" + s for s in ("actor", "registration", "idle-suspend", "model-gateway", "access-proxy", "task-gate")}, sorted(apps)
 rules = {d["metadata"]["name"]: d["rules"] for d in docs if d["kind"] == "Role"}
+# Argo CD reads the namespace before it applies a Role there.
+(deployer,) = [d for d in docs if d["kind"] == "Role" and d["metadata"]["name"] == "shop-deployer" and d["metadata"]["namespace"] == "shop"]
+assert {"apiGroups": [""], "resources": ["namespaces"], "resourceNames": ["shop"], "verbs": ["get"]} in deployer["rules"], "the deployment account cannot sync the Roles of the instance"
 got = {}
 for d in docs:
     if d["kind"] == "RoleBinding" and d["metadata"]["name"].startswith("shop-task-"):
@@ -1184,6 +1187,8 @@ import copy, sys, yaml
 values = yaml.safe_load(open(sys.argv[1]))
 values["agents"]["docs"] = copy.deepcopy(values["agents"]["shop"])
 values["agents"]["docs"]["task"]["baseHost"] = "docs.example.test"
+for account in values["agents"]["docs"]["task"]["accounts"].values():
+    account["name"] = "docs-runner"
 yaml.safe_dump(values, open(sys.argv[2], "w"))
 PY
 render_chain two-tasks "$two"
@@ -1205,6 +1210,18 @@ yaml.safe_dump(values, open(sys.argv[2], "w"))' "$repo/tests/values/ai-agents/mi
 task_fails "a gateway with two models fails" 'must serve one model' 'shop["modelGateway"]["mock"] = {"enabled": True}'
 task_fails "a gateway with a route and no receiver fails" 'task.modelTo must name the model server' 'del shop["task"]["modelTo"]'
 task_fails "one account for two uses fails" 'are one account' 'shop["task"]["accounts"]["publish"] = shop["task"]["accounts"]["start"]'
+for namespace in shop coder ate-system argocd; do
+  task_fails "an account of a task in the namespace $namespace fails" "accounts.start is in the namespace .?\"$namespace" 'shop["task"]["accounts"]["start"]["namespace"] = "'"$namespace"'"'
+done
+for use in start publish cleanUp; do
+  task_fails "two task agents with one $use account fail" "agents.shop.task.accounts.(start|publish|cleanUp) .* is also an account of agents.docs" '
+import copy
+docs = agents["docs"] = copy.deepcopy(shop)
+docs["task"]["baseHost"] = "docs.example.test"
+for use, account in docs["task"]["accounts"].items():
+    if use != "'"$use"'":
+        account["name"] = "docs-runner"'
+done
 task_fails "a task agent without its limits fails" '/agents/shop/idleSuspend/enabled' 'shop["idleSuspend"] = {"enabled": False}'
 task_fails "a base host of another agent fails" 'is also the baseHost of agents.coder' 'shop["task"]["baseHost"] = "agents.example.test"'
 task_fails "a webhook on a host of a task fails" 'is also a host of a task of agents.shop' 'agents["reviewer"]["webhook"]["ingressRoute"]["host"] = "t0123456789ab.tasks.example.test"'

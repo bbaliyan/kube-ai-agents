@@ -372,7 +372,7 @@ To add one:
 1. Make a hosted Python repository, a deploy token with only `read_repository` and an account that can only read the packages.
 2. In the namespace of the instance, make the Secrets of `task.git`, `task.packages` and the model.
 3. In `task.modelTo`, name the model server. The gateway reaches no other address.
-4. In `task.accounts`, name the ServiceAccounts of the runners. Label the namespaces of the start and the clean-up runner with `ate.dev/api-access=true`. Do not set this label on the namespace of the publish runner. In `task.publishFrom`, name the Pods of the publisher.
+4. In `task.accounts`, name the ServiceAccounts of the runners. Label the namespaces of the start and the clean-up runner with `ate.dev/api-access=true`. Do not set this label on the namespace of the publish runner. In `task.publishFrom`, name the Pods of the publisher. If you change the start or the clean-up account later, the old one keeps the role `editor` in Agent Substrate until you remove it. See "Correct an access policy" in the README of kube-agent-substrate.
 5. Point the DNS name `*.<baseHost>` at your ingress, with a certificate for it.
 
 The pipeline reads what it needs to make an actor from the ConfigMap `<key>-task`: `template`, `egress-policy.yaml`, `image` and `model`.
