@@ -28,6 +28,35 @@ class Publish(PublishCase):
         self.assertEqual(path, f"/tasks/{TASK}/bundle")
         self.assertFalse({"Authorization", "Private-Token", "Cookie"} & {name.title() for name in headers})
 
+    def test_a_gitlab_that_the_jobs_reach_through_its_service(self):
+        """The mock over http stands for the Service. The links are references, so no text names the Service."""
+        external = "https://gitlab.example.test"
+        self.gitlab = self.new_gitlab(None)
+        self.gitlab.url = self.gitlab.url.replace("localhost", "gitlab.demo.svc")
+        settings = {"TASK_GITLAB_ISSUER": external}
+        self.cluster.change(tasks={})
+        self.refused("start", "InvalidIssuerError", self.token(), **settings)
+        self.ok("start", self.token(iss=external), **settings)
+        self.add_record()
+        self.offer({"src/app.py": "new\n"})
+        for step in ("base", "fetch", "rebuild", "push"):
+            self.ok(step, self.token(iss=external), **settings)
+        self.assertIsNotNone(self.branch())
+        [request] = self.gitlab.merge_requests
+        self.assertIn("for #7", request["description"])
+        notes = [note["body"] for note in self.gitlab.notes.values()]
+        self.assertEqual(len(notes), 4)
+        for note in notes[2:]:
+            self.assertIn(f"!{request['iid']}", note)
+        self.assertNotIn(".svc", repr((self.gitlab.notes, self.gitlab.merge_requests)))
+
+    def test_git_follows_no_redirect(self):
+        """The other server wants no credential, because curl does not hand it on."""
+        other = self.new_gitlab(self.server_file)
+        other.git_is_public = True
+        self.gitlab.git_redirect = other.url
+        self.refused("base", "cannot be fetched")
+
     def test_a_second_publish_replaces_the_commit_and_makes_the_request_a_draft_again(self):
         self.publish({"src/app.py": "1\n"})
         first = self.branch()

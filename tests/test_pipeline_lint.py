@@ -45,6 +45,14 @@ class PipelineLint(unittest.TestCase):
                 old = rf"(^    {name}:\n(?:      (?!regex|options).*\n)*)      (?:regex|options): .*\n"
                 self.assertIn(f"input {name} takes any text", self.problems(old, r"\1"))
 
+    def test_http_is_only_for_a_service(self):
+        header, _ = lint.load(ROOT / "pipelines/task.gitlab-ci.yml")
+        regex = re.compile(header["spec"]["inputs"]["gitlab-url"]["regex"])
+        for address in ("https://gitlab.example.test/x", "http://a.b.svc", "http://a.b.svc.cluster.local:8080/x"):
+            self.assertRegex(address, regex)
+        for address in ("http://gitlab.example.test", "http://a.svc.example.test", "http://gitlab.example.test/x.svc", "http://a.svc@b"):
+            self.assertNotRegex(address, regex)
+
     def test_the_other_rules(self):
         for old, new, message in (
             (r"regex: \^\[1-9\]\[0-9\]\*\$", "regex: ^[1-9][0-9]*", "matches a part"),

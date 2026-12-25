@@ -31,8 +31,12 @@ spec:
       description: The address of the gate for the publisher (port 8081).
       regex: ^https?://[A-Za-z0-9.:-]+$
     gitlab-url:
-      description: The address of GitLab. It is also the issuer of the ID tokens.
-      regex: ^https://[A-Za-z0-9.:/-]+$
+      description: The address of GitLab for the jobs. http is possible only for a Service of the cluster.
+      regex: ^(https://[A-Za-z0-9.:/-]+|http://[a-z0-9.-]+\.svc(\.cluster\.local)?(:[0-9]+)?(/[A-Za-z0-9./-]*)?)$
+    gitlab-issuer:
+      description: The external address of GitLab, which is the issuer of the ID tokens. Empty means gitlab-url, and an http gitlab-url is then refused.
+      regex: ^(https://[A-Za-z0-9.:/-]+)?$
+      default: ""
     project:
       description: The path of the repo that the agents work on.
       regex: ^[A-Za-z0-9_./-]+$
@@ -138,6 +142,7 @@ stages: [start, base, fetch, rebuild, push, clean-up]
     TASK_INSTANCE: $[[ inputs.instance ]]
     TASK_NAMESPACE: $[[ inputs.namespace ]]
     TASK_GITLAB_URL: $[[ inputs.gitlab-url ]]
+    TASK_GITLAB_ISSUER: "$[[ inputs.gitlab-issuer ]]"
     TASK_PROJECT: $[[ inputs.project ]]
     TASK_CONTROL_PROJECT_ID: "$[[ inputs.control-project-id ]]"
     TASK_CONTROL_REF: $[[ inputs.control-ref ]]

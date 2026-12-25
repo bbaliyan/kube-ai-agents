@@ -23,11 +23,9 @@ class Person:
     claims: dict
 
 
-def verify(token, *, issuer, audience, project_id, ref, ca_file=""):
-    if not issuer.startswith("https://"):
-        raise Refused("the address of GitLab must start with https://")
+def verify(token, *, gitlab_url, issuer, audience, project_id, ref, ca_file=""):
     try:
-        keys = jwt.PyJWKClient(f"{issuer}/oauth/discovery/keys", ssl_context=tls_context(ca_file))
+        keys = jwt.PyJWKClient(f"{gitlab_url}/oauth/discovery/keys", ssl_context=tls_context(ca_file))
         claims = jwt.decode(
             token, keys.get_signing_key_from_jwt(token).key, algorithms=["RS256"], audience=audience, issuer=issuer,
             leeway=30, options={"require": ["aud", "exp", "iat", "iss", "nbf"]},
@@ -48,7 +46,8 @@ def verify(token, *, issuer, audience, project_id, ref, ca_file=""):
 def person_of_this_job():
     return verify(
         settings.text("TASK_ID_TOKEN"),
-        issuer=settings.gitlab_url(),
+        gitlab_url=settings.gitlab_url(),
+        issuer=settings.gitlab_issuer(),
         audience=f"task-agents:{settings.instance()}",
         project_id=settings.text("TASK_CONTROL_PROJECT_ID", pattern=r"[1-9][0-9]*"),
         ref=settings.text("TASK_CONTROL_REF", "main"),

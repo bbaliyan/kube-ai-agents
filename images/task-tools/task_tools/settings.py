@@ -10,6 +10,11 @@ TASK_ID = re.compile(r"t[0-9a-f]{12}")
 ACTOR_NAME = re.compile(r"t[0-9a-f]{12}-[0-9a-f]{40}")
 
 
+HTTPS_URL = r"https://[A-Za-z0-9.:/-]+"
+# Clear text only to a Service of the cluster.
+SERVICE_URL = r"http://[a-z0-9.-]+\.svc(\.cluster\.local)?(:[0-9]+)?(/[A-Za-z0-9./-]*)?"
+
+
 def text(name, default=None, pattern=None):
     value = os.environ.get(name, "") or default
     if value is None:
@@ -33,7 +38,13 @@ def secret(name, default):
 
 
 def gitlab_url():
-    return text("TASK_GITLAB_URL").rstrip("/")
+    return text("TASK_GITLAB_URL", pattern=f"{HTTPS_URL}|{SERVICE_URL}").rstrip("/")
+
+
+def gitlab_issuer():
+    """GitLab signs its external address into the ID tokens. A job can use another address to reach it."""
+    url = gitlab_url()
+    return text("TASK_GITLAB_ISSUER", url if url.startswith("https:") else None, HTTPS_URL).rstrip("/")
 
 
 def instance():

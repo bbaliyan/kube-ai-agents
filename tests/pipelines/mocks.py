@@ -104,6 +104,7 @@ class GitLabMock:
         self.tickets = {7: {"state": "opened", "title": "Fix it", "description": "Please"}, 1: {"state": "opened", "confidential": True}}
         self.notes, self.removed_notes, self.merge_requests, self.calls = {}, [], [], []
         self.fail = {}
+        self.git_redirect, self.git_is_public = None, False
         self.on_call = lambda method, path: None
         self.on_fetch = self.before_push = self.on_push = lambda: None
         self.next_id = 100
@@ -119,6 +120,8 @@ class GitLabMock:
                     key = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(KEY.public_key())) | {"kid": "k1", "use": "sig", "alg": "RS256"}
                     return self.answer(200, {"keys": [key]})
                 if parts.path.startswith("/group/repo.git/"):
+                    if mock.git_redirect:
+                        return self.answer(302, Location=mock.git_redirect + self.path)
                     return mock.git(self, parts)
                 if self.headers.get("PRIVATE-TOKEN") != TOKEN:
                     return self.answer(401, {})
@@ -210,7 +213,7 @@ class GitLabMock:
 
     def git(self, request, parts):
         expected = base64.b64encode(f"task-tools:{TOKEN}".encode()).decode()
-        if request.headers.get("Authorization") != f"Basic {expected}":
+        if not self.git_is_public and request.headers.get("Authorization") != f"Basic {expected}":
             return request.answer(401, {})
         if parts.query == "service=git-upload-pack":
             self.on_fetch()
