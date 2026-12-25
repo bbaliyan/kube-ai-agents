@@ -1208,6 +1208,20 @@ task_fails "one account for two uses fails" 'are one account' 'shop["task"]["acc
 task_fails "a task agent without its limits fails" '/agents/shop/idleSuspend/enabled' 'shop["idleSuspend"] = {"enabled": False}'
 task_fails "a base host of another agent fails" 'is also the baseHost of agents.coder' 'shop["task"]["baseHost"] = "agents.example.test"'
 task_fails "a webhook on a host of a task fails" 'is also a host of a task of agents.shop' 'agents["reviewer"]["webhook"]["ingressRoute"]["host"] = "t0123456789ab.tasks.example.test"'
+task_fails "a task agent beside an agent with the name of the kind of the records fails" 'which the stack makes' 'agents["substrate-agent-task"] = agents.pop("reviewer")'
+# What only a task agent takes is free in a stack without one.
+free="$work/no-task.yaml"
+python3 - "$repo/tests/values/ai-agents/mixed.yaml" "$free" <<'PY'
+import sys, yaml
+values = yaml.safe_load(open(sys.argv[1]))
+agents = values["agents"]
+del agents["shop"]
+agents["reviewer"]["webhook"]["ingressRoute"]["host"] = "t0123456789ab.agents.example.test"
+agents["substrate-agent-task"] = agents.pop("reviewer")
+yaml.safe_dump(values, open(sys.argv[2], "w"))
+PY
+out="$(helm template stack "$repo/charts/stack/ai-agents" -f "$free" 2>&1)"
+is "a stack without a task agent refuses no host and no name of a task" "$?" "$(tail -3 <<<"$out")"
 
 # Every chart on disk is reached through the parent with the values that an Application gives it, and no two charts
 # share a directory name, because the test values of a chart are in tests/values/<directory name>/.

@@ -161,7 +161,9 @@ reads a resolved value. The chart of an instance checks the rules that read two 
 {{- $given := .Values.agents | default dict -}}
 {{- $workerCPU := include "ai-agent.millicores" $runtime.workers.cpu | int64 -}}
 {{- $workerMemory := include "ai-agent.bytes" $runtime.workers.memory | int64 -}}
-{{- $stackApplications := list "substrate" "substrate-credential-policy" "substrate-install" "substrate-atespaces" "substrate-workers" "substrate-agent-task" -}}
+{{- $stackApplications := list "substrate" "substrate-credential-policy" "substrate-install" "substrate-atespaces" "substrate-workers" -}}
+{{- /* The stack makes it only for a task instance. */ -}}
+{{- range $given }}{{ if eq .type "task" }}{{ $stackApplications = append $stackApplications "substrate-agent-task" | uniq }}{{ end }}{{ end -}}
 {{- $applications := dict -}}
 {{- $namespaces := dict -}}
 {{- $agents := list -}}
@@ -222,6 +224,7 @@ reads a resolved value. The chart of an instance checks the rules that read two 
 {{- /* Fails when two instances would route one host. The login host of an opencode or task instance is auth.<baseHost>. */ -}}
 {{- define "ai-agent.hosts" -}}
 {{- $baseHosts := dict -}}
+{{- $taskHosts := dict -}}
 {{- $logins := dict -}}
 {{- $hosts := dict -}}
 {{- range $a := . -}}
@@ -229,6 +232,7 @@ reads a resolved value. The chart of an instance checks the rules that read two 
 {{- $base := lower (get $a $a.type).baseHost -}}
 {{- if hasKey $baseHosts $base }}{{ fail (printf "agents.%s.%s.baseHost %q is also the baseHost of agents.%s" $a.name $a.type $base (get $baseHosts $base)) }}{{ end -}}
 {{- $_ := set $baseHosts $base $a.name -}}
+{{- if eq $a.type "task" }}{{ $_ := set $taskHosts $base $a.name }}{{ end -}}
 {{- $_ := set $logins (printf "auth.%s" $base) $a.name -}}
 {{- range $i, $user := (get $a $a.type).users -}}
 {{- if eq $user.name "auth" }}{{ fail (printf "agents.%s.opencode.users[%d].name \"auth\" is the login host auth.%s" $a.name $i $base) }}{{ end -}}
@@ -241,7 +245,7 @@ reads a resolved value. The chart of an instance checks the rules that read two 
 {{- $host := dig "ingressRoute" "host" "" $a.webhook | lower -}}
 {{- if hasKey $logins $host }}{{ fail (printf "agents.%s.webhook.ingressRoute.host %q is also the login host of agents.%s" $a.name $host (get $logins $host)) }}{{ end -}}
 {{- if hasKey $hosts $host }}{{ fail (printf "agents.%s.webhook.ingressRoute.host %q is also used by agents.%s" $a.name $host (get $hosts $host)) }}{{ end -}}
-{{- range $base, $name := $baseHosts }}{{ if regexMatch (printf `^t[0-9a-f]{12}\.%s$` (regexQuoteMeta $base)) $host }}{{ fail (printf "agents.%s.webhook.ingressRoute.host %q is also a host of a task of agents.%s" $a.name $host $name) }}{{ end }}{{ end -}}
+{{- range $base, $name := $taskHosts }}{{ if regexMatch (printf `^t[0-9a-f]{12}\.%s$` (regexQuoteMeta $base)) $host }}{{ fail (printf "agents.%s.webhook.ingressRoute.host %q is also a host of a task of agents.%s" $a.name $host $name) }}{{ end }}{{ end -}}
 {{- $_ := set $hosts $host $a.name -}}
 {{- end -}}
 {{- end -}}
