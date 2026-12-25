@@ -696,7 +696,7 @@ is "the dashboard is off by default" "$?" "$out"
 grep -q 'substrateNamespace: ate-system' <<<"$out"
 is "the dashboard reads the logs of the workers in the namespace of Substrate" "$?" "$out"
 agent_fails "the dashboard without the collector fails" "agents.a.dashboard.enabled needs agents.a.metricsCollector.enabled" --set agents.a.dashboard.enabled=true
-! grep -q 'grafana_dashboard' <<<"$(helm template m "$repo/charts/types/pr-agent/metrics")"
+out="$(helm template m "$repo/charts/types/pr-agent/metrics")" && ! grep -q 'grafana_dashboard' <<<"$out"
 is "the metrics chart makes no dashboard ConfigMap by default" "$?"
 helm template reviewer-metrics "$repo/charts/types/pr-agent/metrics" --set dashboard.enabled=true --set dashboard.name=reviewer --set dashboard.actor=ate/rev --show-only templates/dashboard.yaml \
   | python3 -c '
@@ -770,7 +770,7 @@ is "modelContextLengths gives a model its own limit and raises the cap to the la
 ! grep -q 'MAX_TOKENS.update' <<<"$(agent_chart --show-only templates/applications/actor.yaml)"
 is "without modelContextLengths the command does not touch the table of pr-agent" "$?"
 agent_fails "a limit for a model that the agent does not use fails" "agents.a.modelContextLengths names" --set 'agents.a.modelContextLengths.ollama/other=1000'
-grep -q 'CONFIG__CUSTOM_MODEL_MAX_TOKENS' <<<"$(agent_chart --set agents.a.contextLength=1000000 --show-only templates/applications/actor.yaml)" && grep -q '"1000000"' <<<"$(grep -A1 'CONFIG__CUSTOM_MODEL_MAX_TOKENS' <<<"$(agent_chart --set-json agents.a.contextLength=1000000 --show-only templates/applications/actor.yaml)")"
+grep -q 'CONFIG__CUSTOM_MODEL_MAX_TOKENS' <<<"$(agent_chart --set agents.a.contextLength=1000000 --show-only templates/applications/actor.yaml)" && out="$(agent_chart --set-json agents.a.contextLength=1000000 --show-only templates/applications/actor.yaml)" && grep -q '"1000000"' <<<"$(grep -A1 'CONFIG__CUSTOM_MODEL_MAX_TOKENS' <<<"$out")"
 is "a context length of one million stays a whole number" "$?"
 many="$(python3 -c 'import json; print(json.dumps(["ollama/a-model-with-a-long-name-%02d" % i for i in range(100)]))')"
 lengths="$(python3 -c 'import json; print(json.dumps({"ollama/a-model-with-a-long-name-%02d" % i: 1000 for i in range(100)}))')"
