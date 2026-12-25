@@ -1,0 +1,54 @@
+# Stand-ins for the login and for the gate pod. The echo pod has the label of the gate, so the Service, the route and the
+# NetworkPolicy of the chart apply to it. The real gate needs the certificates of Agent Substrate to start.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: servers}
+data:
+  server.py: |
+    import http.server, json, sys, threading
+    class Login(http.server.BaseHTTPRequestHandler):
+        # The cookie names the user. "nameless" passes the login with no user header.
+        def do_GET(self):
+            user = (self.headers.get("Cookie") or "").removeprefix("login=")
+            self.send_response(200 if user else 401)
+            if user and user != "nameless":
+                self.send_header("X-Auth-Request-User", user)
+            self.end_headers()
+    class Echo(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps({"port": self.server.server_port, "users": self.headers.get_all("X-Auth-Request-User") or []}).encode())
+    ports, handler = ([8080], Login) if sys.argv[1] == "login" else ([8080, 8081, 8082], Echo)
+    for port in ports:
+        threading.Thread(target=http.server.ThreadingHTTPServer(("", port), handler).serve_forever).start()
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: login, labels: {app: login}}
+spec:
+  volumes: [{name: servers, configMap: {name: servers}}]
+  containers:
+    - name: server
+      image: python:3.14.8-alpine3.23
+      command: [python3, /servers/server.py, login]
+      volumeMounts: [{name: servers, mountPath: /servers}]
+      readinessProbe: {tcpSocket: {port: 8080}, periodSeconds: 1}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: login}
+spec: {selector: {app: login}, ports: [{port: 8080}]}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: gate, labels: {app.kubernetes.io/name: a-task-gate}}
+spec:
+  volumes: [{name: servers, configMap: {name: servers}}]
+  containers:
+    - name: server
+      image: python:3.14.8-alpine3.23
+      command: [python3, /servers/server.py, echo]
+      ports: [{name: web, containerPort: 8080}, {name: publish, containerPort: 8081}, {name: probe, containerPort: 8082}]
+      volumeMounts: [{name: servers, mountPath: /servers}]
+      readinessProbe: {tcpSocket: {port: 8080}, periodSeconds: 1}

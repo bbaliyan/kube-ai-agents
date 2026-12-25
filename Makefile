@@ -22,7 +22,7 @@ TAG      ?=
 IMAGES   := $(notdir $(wildcard images/*))
 export REQUIRE_SIGNOFF := 0
 
-.PHONY: test-commit test-fast hooks lint-yaml lint-pipelines lint-renovate lint-images secrets commit-messages charts test-charts test-scripts test-images test-shim test-access-proxy test-task-gate test-integration-agent-task publish
+.PHONY: test-commit test-fast hooks lint-yaml lint-pipelines lint-renovate lint-images secrets commit-messages charts test-charts test-scripts test-images test-shim test-access-proxy test-task-gate test-integration test-integration-agent-task test-integration-task-gate publish
 
 test-commit: test-fast lint-yaml lint-pipelines lint-renovate lint-images charts test-charts test-scripts commit-messages
 
@@ -111,6 +111,12 @@ test-task-gate: image-session-gate image-opencode-agent
 # The API server of a kind cluster refuses a bad task record. Needs Docker, kubectl, helm, jq and curl.
 test-integration-agent-task:
 	tests/kind/run.sh tests/kind/agent-task.sh
+
+# The user header, the senders of each port and the Role of the chart task-gate on a kind cluster with Traefik.
+test-integration-task-gate:
+	tests/kind/run.sh tests/kind/task-gate.sh
+
+test-integration: test-integration-agent-task test-integration-task-gate
 
 publish: $(addprefix publish-,$(IMAGES))
 

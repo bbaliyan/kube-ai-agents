@@ -52,4 +52,4 @@ start gate --network-alias gate -v "$run:/var/run/secrets/kubernetes.io/servicea
 
 created+=("$run-test")
 docker run --name "$run-test" --network "$run" --network-alias cluster.example.test --shm-size 512m \
-  -v "$run:/shared:ro" -v "${OUT:-$run-out}:/out" -e SHARED=/shared -e GATE=gate -e OPENCODE=opencode "$TEST_IMAGE" ${CMD:-node test.mjs}
+  -v "$run:/shared:ro" -v "${OUT:-$run-out}:/out" -e SHARED=/shared -e GATE=gate -e OPENCODE=opencode "$TEST_IMAGE"

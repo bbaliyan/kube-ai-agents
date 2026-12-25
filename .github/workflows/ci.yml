@@ -35,11 +35,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: make test-images
 
+  # Each target makes a kind cluster of its own and deletes it. The runner has kubectl, helm, jq and curl.
+  integration:
+    strategy:
+      matrix:
+        target: [test-integration-agent-task, test-integration-task-gate]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: make ${{ matrix.target }}
+
   # Pushes the multi-arch images on main only, and writes their digests to the summary of the run.
   # It tags main-<short sha>, never a release tag.
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [commit, image]
+    needs: [commit, image, integration]
     runs-on: ubuntu-latest
     permissions:
       contents: read
