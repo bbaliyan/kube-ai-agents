@@ -109,6 +109,9 @@ modelGateway:
     enabled: false
 idleSuspend:
   enabled: true
+# The pipelines make the actors at run time, so no sync removes them.
+registration:
+  unregister: true
 task:
   packages: {}
   trustedCaPem: ""

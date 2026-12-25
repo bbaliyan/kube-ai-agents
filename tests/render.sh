@@ -1082,7 +1082,7 @@ parent = load(work + "/stack-mixed/parent.yaml")
 projects = {d["metadata"]["name"]: d["spec"] for d in parent if d["kind"] == "AppProject"}
 namespaces = {"reviewer": "reviewer", "coder": "coder", "shop": "shop"}
 # The runner accounts of the tasks have Roles of their own. The test of the task agent below compares them.
-runner_roles = {f"shop-task-{use}" for use in ("start", "publish", "clean-up", "client")}
+runner_roles = {f"shop-task-{use}" for use in ("start", "publish", "clean-up")}
 problems = []
 for agent, namespace in namespaces.items():
     docs = load(f"{work}/stack-mixed/{agent}.yaml")
@@ -1145,11 +1145,10 @@ for d in docs:
         for s in d["subjects"]:
             for r in rules[d["roleRef"]["name"]]:
                 got.setdefault(s["namespace"], set()).update((d["metadata"]["namespace"], x, v, *r.get("resourceNames", [])) for x in r["resources"] for v in r["verbs"])
-client = {("ate-system", "services", "get", "api"), ("ate-system", "pods", "list"), ("ate-system", "pods/portforward", "get"), ("ate-system", "pods/portforward", "create")}
 assert got == {
-    "runner-start": {("shop", "agenttasks", "create"), ("shop", "agenttasks", "list"), ("shop", "configmaps", "get", "shop-task")} | client,
+    "runner-start": {("shop", "agenttasks", "create"), ("shop", "agenttasks", "list"), ("shop", "configmaps", "get", "shop-task")},
     "runner-publish": {("shop", "agenttasks", "get")},
-    "runner-clean-up": {("shop", "agenttasks", "list"), ("shop", "agenttasks", "delete")} | client,
+    "runner-clean-up": {("shop", "agenttasks", "list"), ("shop", "agenttasks", "delete")},
 }, got
 member = "user:system:serviceaccount:%s:%s"
 bindings = {(b["role"], m) for b in apps["shop-registration"]["accessBindings"] for m in b["members"]}
@@ -1158,6 +1157,7 @@ assert bindings == {("editor", member % ("shop", "shop-idle-suspend")), ("editor
 (actor,) = apps["shop-actor"]["actors"]
 proxy = "access-proxy.shop.svc.cluster.local"
 assert apps["shop-registration"]["actors"] == [actor]
+assert apps["shop-registration"]["unregister"]["enabled"] is True, "the actors stay when the instance goes"
 assert actor["templateOnly"] and actor["actorNameFile"] and actor["goldenSnapshot"] is False and actor["client"]["configMap"] == "shop-task", actor
 (rule,) = actor["egress"]
 assert rule["protocol"] == "http" and rule["hostnames"] == [proxy] and rule["ports"] == [80], rule

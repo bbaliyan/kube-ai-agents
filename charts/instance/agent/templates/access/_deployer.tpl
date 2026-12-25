@@ -16,7 +16,9 @@
 {{- toJson $controlPlaneRoles -}}
 {{- end -}}
 
-{{- /* The Roles that the charts of a task instance make in its own namespace, to read the task records, as JSON. The chart substrate-idle-suspend gives this Role the name of its Role in the control plane. */ -}}
+{{- /* The Roles that the charts of a task instance make in its own namespace, to read the task records, as JSON. The second is the name that the chart substrate-idle-suspend gives it. */ -}}
 {{- define "agent.recordRoles" -}}
-{{- toJson (list (include "agent.taskNames" . | fromJson).gate (last (include "agent.controlPlaneRoles" . | fromJsonArray))) -}}
+{{- $release := printf "%s-idle-suspend" .Values.agent.name -}}
+{{- $full := ternary $release (printf "%s-substrate-idle-suspend" $release) (contains "substrate-idle-suspend" $release) -}}
+{{- toJson (list (include "agent.taskNames" . | fromJson).gate ($full | trunc 40 | trimSuffix "-")) -}}
 {{- end -}}

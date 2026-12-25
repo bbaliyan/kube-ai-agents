@@ -2,6 +2,8 @@
 The rights of the accounts that start, publish and clean up tasks. They are service accounts of the CI runners, in
 namespaces of the consumer. The parent makes these Roles, because the deployment account of the agent must not give
 rights to an account outside its namespace. The registration gives start and clean-up their role in the atespace.
+They get nothing in the namespace of the control plane: a port-forward there reaches listeners that trust each caller.
+They call kubectl-ate with --endpoint, from a namespace with the label ate.dev/api-access=true.
 */ -}}
 {{- $a := .Values.agent }}
 {{- if eq $a.type "task" }}
@@ -14,16 +16,10 @@ rights to an account outside its namespace. The registration gives start and cle
 {{- end }}
 {{- $records := dict "apiGroups" (list "bbaliyan.github.io") "resources" (list "agenttasks") }}
 {{- $settings := dict "apiGroups" (list "") "resources" (list "configmaps") "resourceNames" (list (printf "%s-task" $a.name)) "verbs" (list "get") }}
-{{- /* What kubectl ate needs to reach ate-api-server. */}}
-{{- $client := list
-  (dict "apiGroups" (list "") "resources" (list "services") "resourceNames" (list "api") "verbs" (list "get"))
-  (dict "apiGroups" (list "") "resources" (list "pods") "verbs" (list "list"))
-  (dict "apiGroups" (list "") "resources" (list "pods/portforward") "verbs" (list "get" "create")) }}
 {{- $roles := list
   (dict "name" "start" "namespace" $a.namespace "accounts" (list $accounts.start) "rules" (list (merge (dict "verbs" (list "create" "list")) $records) $settings))
   (dict "name" "publish" "namespace" $a.namespace "accounts" (list $accounts.publish) "rules" (list (merge (dict "verbs" (list "get")) $records)))
-  (dict "name" "clean-up" "namespace" $a.namespace "accounts" (list $accounts.cleanUp) "rules" (list (merge (dict "verbs" (list "list" "delete")) $records)))
-  (dict "name" "client" "namespace" .Values.substrate.namespace "accounts" (list $accounts.start $accounts.cleanUp) "rules" $client) }}
+  (dict "name" "clean-up" "namespace" $a.namespace "accounts" (list $accounts.cleanUp) "rules" (list (merge (dict "verbs" (list "list" "delete")) $records))) }}
 {{- range $roles }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1

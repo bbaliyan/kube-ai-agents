@@ -364,14 +364,14 @@ The agent is not trusted. These rules hold also when a ticket or a file takes ov
 - The chart makes the actor template and no actor. A pipeline makes one actor and one [task record](#task-record) for each task.
 - No snapshot is shared. Each actor starts from the image and clones the repo at the commit in its own name.
 - [Idle suspend](#actors-of-tasks) stops an actor when its record is gone, has expired or names another actor. It also stops an actor that is awake for `maxActiveMinutes`. You cannot turn it off.
-- The three pipeline accounts have separate rights. The chart refuses one account for two uses.
+- The three pipeline accounts have separate rights. The chart refuses one account for two uses. None of them can forward a port in the namespace of the control plane, so they call `kubectl-ate` with `--endpoint dns:///api.<control plane namespace>.svc:443`.
 
 To add one:
 
 1. Make a hosted Python repository, a deploy token with only `read_repository` and an account that can only read the packages.
 2. In the namespace of the instance, make the Secrets of `task.git`, `task.packages` and the model.
 3. In `task.modelTo`, name the model server. The gateway reaches no other address.
-4. In `task.accounts`, name the ServiceAccounts of the runners. In `task.publishFrom`, name the Pods of the publisher.
+4. In `task.accounts`, name the ServiceAccounts of the runners. Label the namespaces of the start and the clean-up runner with `ate.dev/api-access=true`. Do not set this label on the namespace of the publish runner. In `task.publishFrom`, name the Pods of the publisher.
 5. Point the DNS name `*.<baseHost>` at your ingress, with a certificate for it.
 
 The pipeline reads what it needs to make an actor from the ConfigMap `<key>-task`: `template`, `egress-policy.yaml`, `image` and `model`.
