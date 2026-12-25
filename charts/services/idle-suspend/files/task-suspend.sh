@@ -81,8 +81,10 @@ while IFS=$'\t' read -r -u 3 name reason seen; do
         printf 'ERROR: actor %s/%s cannot be read again\n' "$ATESPACE" "$name" >&2; failed=1; continue
       fi
       present="$(jq -er --arg seen "$seen" '.metadata as $actor
-        | if (.status.state | type) != "string" then error("no state")
-          elif .status.state != "ACTOR_STATE_RUNNING" then "stopped"
+        | (.status.state // "") as $state
+        | if ($state | test("^ACTOR_STATE_.")) == false or $state == "ACTOR_STATE_UNSPECIFIED" then error("no state")
+          elif ($actor.uid // "") == "" and ($seen | startswith(" ") | not) then error("no UID")
+          elif $state != "ACTOR_STATE_RUNNING" then "stopped"
           elif $seen == "\($actor.uid // "") " or $seen == "\($actor.uid // "") \($actor.updateTime)" then "same"
           else "changed" end' "$WORK/actor")" ||
         { printf 'ERROR: actor %s/%s cannot be read again\n' "$ATESPACE" "$name" >&2; failed=1; continue; }

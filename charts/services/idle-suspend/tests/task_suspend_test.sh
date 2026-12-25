@@ -141,8 +141,10 @@ reset; add 1 . empty; echo '.status.state = "ACTOR_STATE_SUSPENDED"' >"$STATE/ch
 expect "an actor that stopped since the list needs no suspend" 0 ""
 reset; add 1 . empty; add 2 ".metadata.updateTime = \"$(ago 7201)\""; touch "$STATE/gone"
 expect "an actor that is gone since the list needs no suspend" 0 ""
-reset; add 1 . empty; echo 'del(.status)' >"$STATE/changed"
-expect "an answer with no state fails the run" 1 ""
+for change in 'del(.status)' '.status.state = ""' '.status.state = "ACTOR_STATE_UNSPECIFIED"' 'del(.metadata.uid)' '.metadata.uid = ""'; do
+  reset; add 1 . empty; echo "$change" >"$STATE/changed"
+  expect "an answer with no state or no UID fails the run: $change" 1 ""
+done
 reset; add 1 ".metadata.updateTime = \"$(ago 7201)\""; add 2 . empty; busy 1 2; touch "$STATE/fail.get"
 expect "an actor that cannot be read again stays, and fails the run" 1 ""
 
