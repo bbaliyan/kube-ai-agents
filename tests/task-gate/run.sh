@@ -41,7 +41,7 @@ start() { # name, docker arguments
 start opencode --network-alias opencode --tmpfs /tmp:exec,mode=1777 --entrypoint sh \
   -e OPENCODE_GATEWAY_URL=http://cluster.example.test:4000/v1 -e OPENCODE_MODEL=mock -e OPENCODE_SERVER_PASSWORD=pw "$OPENCODE_IMAGE" -euc '
   mkdir -p /workspace/repo && cd /workspace/repo
-  git init -q .
+  git init -q -b task-branch .
   git config user.email test@example.test && git config user.name test
   printf "one\n" >file.txt
   printf "%s" "{\"permissions\": [{\"action\": \"shell\", \"resource\": \"*\", \"effect\": \"ask\"}]}" >opencode.json

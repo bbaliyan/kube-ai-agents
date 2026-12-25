@@ -52,10 +52,7 @@ async function openTask(id, context = ann) {
   page.on('request', (q) => page.hosts.add(new URL(q.url()).host))
   page.on('response', async (r) => { if (r.status() >= 500) console.log(`${r.status()} ${r.request().method()} ${r.url()} ${await r.text().catch(() => '')}`.slice(0, 500)) })
   page.on('pageerror', (e) => page.errors.push(String(e)))
-  // Until the UI has its location, it opens a session in the directory "." and OpenCode answers 500.
-  const located = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/location' && r.ok(), { timeout: 60000 }).then((r) => r.finished())
   await page.goto(at(id))
-  await located
   // The UI refuses a prompt until it has read the models.
   await page.getByRole('button', { name: 'Choose model: mock' }).waitFor({ state: 'attached', timeout: 60000 })
   return page
@@ -67,6 +64,12 @@ const shows = (page, text, timeout = 60000) =>
     await page.screenshot({ path: '/out/failed.png' })
     throw new Error(`${e.message}\nThe page shows: ${(await page.evaluate(() => document.body.innerText)).replaceAll('\n', ' ').slice(0, 600)}`)
   })
+// Until the UI has applied its location, it opens a session with no directory and OpenCode answers 500. The UI asks for
+// the branch of the directory that it applied, and this button of a new session then shows it.
+const sayFirst = async (page, text) => {
+  await page.getByRole('button', { name: 'task-branch' }).waitFor({ state: 'attached', timeout: 60000 })
+  await say(page, text)
+}
 async function say(page, text) {
   await page.keyboard.type(text)
   await page.keyboard.press('Enter')
@@ -82,7 +85,7 @@ async function attach(page, file) {
 const tests = {
   async 'a session has tool calls, a permission question, a diff and attachments'() {
     const page = await openTask(A)
-    await say(page, 'call the shell')
+    await sayFirst(page, 'call the shell')
     await shows(page, 'Run this command?')
     let diff = ''
     page.on('response', async (r) => { if (r.url().includes('/api/vcs/diff')) diff += await r.text().catch(() => '') })
@@ -90,7 +93,7 @@ const tests = {
     await press(page, 'menuitem', 'Allow once')
     await shows(page, 'The file has two lines.')
     await press(page, 'button', 'Toggle review')
-    await press(page, 'button', 'Review')
+    await press(page, 'button', /^Review/)
     await until('the diff arrives', () => diff.includes('+two'), 60)
     await shows(page, 'file.txt')
     fs.writeFileSync('/tmp/note.txt', 'NOTE-TEXT')
@@ -133,7 +136,7 @@ const tests = {
     lab.attacker.length = 0
     assert.deepEqual(await attack(HOSTILE), none)
     const page = await openTask(HOSTILE)
-    await say(page, 'be hostile')
+    await sayFirst(page, 'be hostile')
     await shows(page, /hostile answer/)
     await sleep(1500)
     assert.notEqual(await page.title(), 'OWNED')
@@ -147,8 +150,7 @@ const tests = {
     const page = await openTask(A)
     const other = await openTask(B)
     await other.close()
-    await sleep(500)
-    const before = routedTo(B).length
+    // The closed page of B can still have requests on their way, so the requests of the other pages carry a mark.
     const got = await page.evaluate(async (b) => {
       const outcome = (p) => p.then((r) => (r.ok ? 'read' : r.type), () => 'blocked')
       const load = (tag, src) => new Promise((ok) => {
@@ -157,9 +159,9 @@ const tests = {
         setTimeout(() => ok('blocked'), 1500)
       })
       return Promise.all([
-        outcome(fetch(b + '/api/session')), outcome(fetch(b + '/api/session', { method: 'POST', body: '{}' })),
-        outcome(fetch(b + '/api/session', { method: 'POST', mode: 'no-cors', body: '{}' })), load('img', b + '/api/info'), load('script', b + '/api/info'),
-        new Promise((ok) => { const w = new WebSocket(b.replace('https', 'wss') + '/api/event'); w.onopen = () => ok('open'); w.onerror = () => ok('blocked') }).catch(() => 'blocked'),
+        outcome(fetch(b + '/api/session?foreign')), outcome(fetch(b + '/api/session?foreign', { method: 'POST', body: '{}' })),
+        outcome(fetch(b + '/api/session?foreign', { method: 'POST', mode: 'no-cors', body: '{}' })), load('img', b + '/api/info?foreign'), load('script', b + '/api/info?foreign'),
+        new Promise((ok) => { const w = new WebSocket(b.replace('https', 'wss') + '/api/event?foreign'); w.onopen = () => ok('open'); w.onerror = () => ok('blocked') }).catch(() => 'blocked'),
       ])
     }, at(B, ''))
     assert.deepEqual([...new Set(got)], ['blocked'])
@@ -169,12 +171,12 @@ const tests = {
     const bare = await free.evaluate(async (b) => {
       const r = []
       for (const init of [{}, { credentials: 'include' }, { credentials: 'include', mode: 'no-cors' }, { method: 'POST', credentials: 'include', mode: 'no-cors', body: '{}' }])
-        r.push(await fetch(b + '/api/session', init).then((x) => x.type, () => 'blocked'))
-      r.push(await new Promise((ok) => { const w = new WebSocket(b.replace('https', 'wss') + '/api/event'); w.onopen = () => ok('open'); w.onerror = () => ok('blocked') }))
+        r.push(await fetch(b + '/api/session?foreign', init).then((x) => x.type, () => 'blocked'))
+      r.push(await new Promise((ok) => { const w = new WebSocket(b.replace('https', 'wss') + '/api/event?foreign'); w.onopen = () => ok('open'); w.onerror = () => ok('blocked') }))
       return r
     }, at(B, ''))
     assert.ok(!bare.includes('open') && !bare.includes('cors') && !bare.includes('basic'), String(bare))
-    assert.equal(routedTo(B).length, before, 'a request of another page reached actor B')
+    assert.deepEqual(routedTo(B).filter((r) => r.path.includes('foreign')), [], 'a request of another page reached actor B')
   },
 
   async 'a second user gets 403 and the actor stays suspended'() {
@@ -200,13 +202,20 @@ const tests = {
   async 'an open tab does not wake its actor, and a closed task ends its open stream'() {
     const page = await openTask(CLOSING)
     const actor = actorOf(CLOSING)
-    await sleep(31000) // the wake window of the page load
+    await sayFirst(page, 'hello')
+    await shows(page, 'pong')
+    // The page loads its plugins late, one file after the other.
+    let sent = 0
+    page.on('request', () => sent++)
+    await until('the page has loaded', async () => { const n = sent; await sleep(10000); return sent === n }, 90)
+    const refused = []
+    page.on('response', (r) => { if (r.status() === 503) refused.push(new URL(r.url()).pathname) })
     actor.state = lab.SUSPENDED
     lab.cut(actor)
-    await sleep(12000)
+    await until('the tab tries to connect again, twice', () => refused.filter((p) => p === '/api/event').length > 1 || actor.state !== lab.SUSPENDED, 90)
     assert.equal(actor.state, lab.SUSPENDED, `woken by ${routedTo(CLOSING).at(-1)?.method} ${routedTo(CLOSING).at(-1)?.path}`)
     actor.state = lab.RUNNING
-    await until('the tab connects again', () => lab.streams(actor) > 0, 40)
+    await until('the tab connects again', () => lab.streams(actor) > 0, 90)
     lab.close(CLOSING)
     await until('the stream ends', () => lab.streams(actor) === 0, 4)
     const before = routedTo(CLOSING).length
@@ -218,11 +227,15 @@ const tests = {
   },
 }
 
-// The first one is the longest and draws the most, so it runs alone: a CI runner has 4 cores and Chromium draws on them.
+// The first one draws the most, and a CI runner has 4 cores. All tasks share one OpenCode, and in the last one no event
+// of another scenario may reach the tab. So these two run alone.
 const [first, ...others] = Object.values(tests)
-const results = await Promise.allSettled([first()])
-await Promise.all(ann.pages().map((page) => page.close()))
-results.push(...(await Promise.allSettled(others.map((test) => test()))))
+const last = others.pop()
+const results = []
+for (const group of [[first], others, [last]]) {
+  results.push(...(await Promise.allSettled(group.map((test) => test()))))
+  await Promise.all(ann.pages().map((page) => page.close()))
+}
 Object.keys(tests).forEach((name, i) => console.log(results[i].status === 'fulfilled' ? `ok: ${name}` : `FAIL: ${name}\n${results[i].reason.stack}`))
 const leaked = lab.routed.filter(({ headers: h }) => h.cookie || h['x-auth-request-user'] || h.authorization !== authorization)
 console.log(leaked.length ? `FAIL: ${leaked.length} requests carried a cookie or a login header to an actor` : `ok: none of ${lab.routed.length} requests carried a cookie or a login header to an actor`)

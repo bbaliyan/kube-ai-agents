@@ -429,7 +429,7 @@ The chart runs one pod, and a rollout stops the old pod first. The gate keeps in
 
 A body can have 32 MiB, attachments included. The gate refuses every WebSocket. These parts of the UI do not work: the terminal, the artifact preview, the UI of plugins, goals, and undo, fork and revert.
 
-If the user sends the first message before the page has loaded fully, OpenCode 2.6.6 can answer `server error`. Then reload the page. This is a fault of the OpenCode UI.
+On a slow connection, a first message that is sent before the page has loaded fully can hang at "Starting session": reload the page and send it again (a fault of the OpenCode UI, also in 2.6.7).
 
 To install it:
 
