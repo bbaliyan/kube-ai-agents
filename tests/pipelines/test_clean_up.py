@@ -63,32 +63,55 @@ class CleanUp(WorldCase):
         self.ok("clean-up")
         self.assert_closed("is merged")
 
-    def test_a_closed_request_closes_the_task_a_day_later(self):
+    def test_a_closed_request_closes_the_task_a_day_after_the_notice(self):
+        """The first run sees the close days later. The task still gets its day."""
+        self.merge_request("closed", closed_at=ago(days=30))
         self.merge_request("closed", closed_at=ago(days=9))
-        self.merge_request("closed", closed_at=ago(hours=23))
         for _ in range(2):
             self.ok("clean-up")
         self.assert_open()
         self.assertEqual((len(self.bodies(7)), self.bodies(1)), (1, []))
-        self.assertIn("Open the merge request again", self.bodies(7)[0])
-        self.gitlab.merge_requests[1]["closed_at"] = ago(hours=25)
-        self.ok("clean-up", TASK_CLOSED_HOURS="26")
+        self.assertIn("closes 24 hours after this note", self.bodies(7)[0])
+        self.add_notice(days=23 / 24)
+        self.ok("clean-up")
         self.assert_open()
+        self.add_notice(days=25 / 24)
         self.ok("clean-up")
         self.assert_closed("is closed")
 
-    def test_a_request_that_opens_again_keeps_the_task(self):
-        self.merge_request("closed", closed_at=ago(hours=1))
-        self.ok("clean-up")
-        self.gitlab.merge_requests[0] |= {"state": "opened", "closed_at": ago(hours=25)}
+    def test_the_time_after_the_notice_is_a_setting(self):
+        self.merge_request("closed", closed_at=ago(days=9))
+        self.ok("clean-up", TASK_CLOSED_HOURS="26")
+        self.assertIn("closes 26 hours after this note", self.bodies(7)[0])
+
+    def test_a_closed_request_of_a_deleted_ticket(self):
+        del self.gitlab.tickets[7]
+        self.merge_request("closed", closed_at=ago(days=9))
         self.ok("clean-up")
         self.assert_open()
+        self.assertEqual(len(self.bodies(1)), 1)
+        self.add_notice(days=2)
+        self.ok("clean-up")
+        self.assertEqual(self.cluster.read()["tasks"], {})
+
+    def test_a_request_that_opens_again_keeps_the_task_and_a_new_close_needs_a_new_notice(self):
+        self.merge_request("closed", closed_at=ago(days=30))
+        self.merge_request("closed", closed_at=ago(days=3))
+        self.ok("clean-up")
+        self.add_notice(days=2)
+        [_, request] = self.gitlab.merge_requests
+        request["state"] = "opened"
+        self.ok("clean-up")
+        self.assert_open()
+        request |= {"state": "closed", "closed_at": ago(hours=1)}
+        self.ok("clean-up")
+        self.assert_open()
+        self.assertEqual(len(self.bodies(7)), 2)
 
     def test_a_closed_request_without_its_time(self):
         self.merge_request("closed", updated_at=ago(hours=1))
         self.ok("clean-up")
-        self.assert_open()
-        self.gitlab.merge_requests[0]["updated_at"] = ago(hours=25)
+        self.add_notice(days=2)
         self.ok("clean-up")
         self.assert_closed("is closed")
 

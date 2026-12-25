@@ -140,7 +140,7 @@ The pipelines need the right to force a push to `agent/*`. GitLab allows it for 
 `task-tools clean-up` closes a task when one of these is true:
 
 - The merge request of the bot is merged, and no other one of the bot for the branch is open. GitLab locks a merge request while it merges. This does not count.
-- The merge request of the bot was closed without a merge `closed-hours` (24) ago. The ticket gets a notice at the first run that sees it. Every Developer can close a merge request, so open it again to keep the task.
+- The merge request of the bot was closed without a merge, and the ticket got a notice at least `closed-hours` (24) ago. The first run that sees the close writes this notice. Every Developer can close a merge request, so open it again to keep the task.
 - The task is past `expiresAt` of its record. `max-days` sets this at the start. The gate refuses it from that moment, also when no clean-up runs.
 - Nobody used it for `max-idle-days` (14), and the ticket got a notice at least `notice-days` (3) before.
 - Its actor is gone.

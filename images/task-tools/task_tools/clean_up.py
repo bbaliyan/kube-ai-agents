@@ -88,21 +88,26 @@ class CleanUp:
         if "merged" in states:
             return self.close(record, "its merge request is merged")
         # GitLab does not know `closed_at` of every request.
-        end = max(parse_time(item["closed_at"] or item["updated_at"]) for item in requests) + self.closed_grace
-        if self.now >= end:
+        closed = max(parse_time(item["closed_at"] or item["updated_at"]) for item in requests).astimezone(UTC)
+        # The time in the text makes a new notice when the request is closed again.
+        noticed = self.notify(record["spec"]["ticket"], (
+            f"The merge request of the task `{record['metadata']['name']}` was closed on {closed:%Y-%m-%d at %H:%M:%S} UTC. "
+            f"The task closes {self.closed_grace // timedelta(hours=1)} hours after this note. "
+            "Open the merge request again to keep it."))
+        if noticed <= self.now - self.closed_grace:
             return self.close(record, "its merge request is closed")
-        self.notify(record["spec"]["ticket"], (
-            f"The merge request of the task `{record['metadata']['name']}` is closed. The task closes on "
-            f"{end.astimezone(UTC):%Y-%m-%d at %H:%M} UTC. Open the merge request again to keep it."))
         return None
 
     def last_use(self, actor):
         in_use = actor["status"]["state"] not in ("ACTOR_STATE_SUSPENDED", "ACTOR_STATE_CRASHED")
         return self.now if in_use else parse_time(actor["metadata"]["updateTime"])
 
+    def issue_exists(self, issue):
+        return self.gitlab.find("the issue", "issues", issue) is not None
+
     def notify(self, ticket, text):
         """Writes the notice once, and returns when it was written."""
-        issue = ticket if self.gitlab.issue_exists(ticket) else self.audit_issue
+        issue = ticket if self.issue_exists(ticket) else self.audit_issue
         for note in self.gitlab.my_notes(issue):
             if note["body"] == text:
                 return parse_time(note["created_at"])
@@ -116,7 +121,7 @@ class CleanUp:
         print(f"Closed {task}: {reason}.")
         text = f"The task `{task}` is closed: {reason}. Its actor and its snapshots are deleted."
         self.gitlab.add_note(self.audit_issue, text)
-        if self.gitlab.issue_exists(ticket):
+        if self.issue_exists(ticket):
             self.gitlab.add_note(ticket, text)
 
 
