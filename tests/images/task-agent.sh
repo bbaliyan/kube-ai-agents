@@ -119,7 +119,7 @@ check_bundle() {
   docker cp -q "$work/bundle" "$run:/tmp/bundle"
   [ "$(in_repo git bundle list-heads /tmp/bundle)" = "$expected refs/heads/task" ] || fail "$1: the bundle does not hold only the branch task"
   # The header of a bundle ends with an empty line. A line with "-" is a prerequisite.
-  [ "$(sed -an '/^$/q; s/^-\([0-9a-f]*\).*/\1/p' "$work/bundle" | tr -d '\0')" = "$base" ] || fail "$1: the prerequisite is not the base commit"
+  [ "$(grep -aom1 '^-[0-9a-f]\{40\}' "$work/bundle")" = "-$base" ] || fail "$1: the prerequisite is not the base commit"
 }
 check_bundle "a commit in a session"
 in_repo git commit --quiet --amend -m 'feat: another text'
