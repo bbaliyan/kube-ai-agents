@@ -785,6 +785,8 @@ Set `tasks` in place of `actors` for an atespace whose actors come and go with t
 3. If the actor is running for `tasks.maxActiveMinutes` since its last resume, it suspends the actor at once, busy or not.
 4. Any other actor gets the busy probe, as above.
 
+Before a suspend at once, the run reads the actor again. If it is gone, stopped or replaced under the same name, the run leaves it alone.
+
 If the run cannot read the actors or the records, it suspends nothing and fails. A read error is not a missing record. One failing actor does not stop the check of the others. The limits work without GitLab, because the run is in the cluster. They are checked once for each `schedule`, so an actor can run for up to one period longer.
 
 ### When an actor is suspended

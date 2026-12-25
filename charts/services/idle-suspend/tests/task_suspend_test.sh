@@ -23,6 +23,7 @@ case "$1 $2" in
     [[ "$options" == *' --endpoint dns:///api.ate-system.svc:443 '* ]] || { echo "stub: no endpoint, so this needs a port-forward" >&2; exit 2; }
     [ ! -e "$STATE/fail.list" ] || { echo "rpc error: code = Unavailable" >&2; exit 1; }; cat "$STATE/actors" ;;
   "get actor") [ ! -e "$STATE/fail.get" ] || { echo "rpc error: code = Unavailable" >&2; exit 1; }
+    [ ! -e "$STATE/gone" ] || { echo "Error: failed to get actor: rpc error: code = NotFound desc = no such actor" >&2; exit 1; }
     # $STATE/changed is a jq change of the actor since the list.
     jq -e --arg name "$3" '.actors[] | select(.metadata.name == $name)' "$STATE/actors" | jq "$(cat "$STATE/changed" 2>/dev/null || echo .)" ;;
   "suspend actor") [ ! -e "$STATE/fail.suspend.$3" ] || { echo "rpc error: code = Internal" >&2; exit 1; }; echo "$3 $4 $5 $6 $7" >>"$STATE/suspended" ;;
@@ -128,8 +129,22 @@ for change in ".metadata.updateTime = \"$(ago 5)\"" '.metadata.uid = "uid-new"' 
   reset; add 1 ".metadata.updateTime = \"$(ago 7201)\""; busy 1; echo "$change" >"$STATE/changed"
   expect "an actor over the limit stays when it changed since the list: ${change%% =*}" 0 ""
 done
+
+# The record of each case is a reason to suspend at once. "empty" is no record.
+for record in empty ".spec.expiresAt = \"$(ago 1)\"" '.metadata.deletionTimestamp = "2026-01-01T00:00:00Z"' '.spec.baseCommit = "b"' '.spec.actorUID = "uid-new"'; do
+  reset; add 1 . "$record"; busy 1; echo '.metadata.uid = "uid-new"' >"$STATE/changed"
+  expect "an actor that was replaced since the list stays: ${record%% =*}" 0 ""
+  reset; add 1 . "$record"; busy 1; echo ".metadata.updateTime = \"$(ago 5)\"" >"$STATE/changed"
+  expect "a change of the same actor does not postpone its suspend: ${record%% =*}" 0 "1"
+done
+reset; add 1 . empty; echo '.status.state = "ACTOR_STATE_SUSPENDED"' >"$STATE/changed"
+expect "an actor that stopped since the list needs no suspend" 0 ""
+reset; add 1 . empty; add 2 ".metadata.updateTime = \"$(ago 7201)\""; touch "$STATE/gone"
+expect "an actor that is gone since the list needs no suspend" 0 ""
+reset; add 1 . empty; echo 'del(.status)' >"$STATE/changed"
+expect "an answer with no state fails the run" 1 ""
 reset; add 1 ".metadata.updateTime = \"$(ago 7201)\""; add 2 . empty; busy 1 2; touch "$STATE/fail.get"
-expect "an actor over the limit that cannot be read again stays, and fails the run" 1 "2"
+expect "an actor that cannot be read again stays, and fails the run" 1 ""
 
 reset; add 1 ".metadata.updateTime = \"$(ago 1200)\""; add 2 ".metadata.updateTime = \"$(ago 1200)\""; busy 2
 expect "an actor with a valid record is suspended when it is idle, and stays when a turn runs" 0 "1"
