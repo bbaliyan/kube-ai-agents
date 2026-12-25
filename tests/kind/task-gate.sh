@@ -105,7 +105,7 @@ object() { jq -e --arg kind "$1" 'first(.[] | select(.kind == $kind)) | '"${2:-.
 deploy() { object "$@" | kubectl create -n shop --dry-run=server --as system:serviceaccount:argocd:shop-deployer -f - 2>&1; }
 # The API server needs a moment to load the policies.
 for _ in $(seq 60); do
-  case "$(deploy IngressRoute '.spec.routes = [{match: "Host(`x`)", kind: "Rule", services: [{name: "x", port: 1}]}]')" in *ValidatingAdmissionPolicy*) break ;; esac
+  case "$(deploy IngressRoute '.spec.routes[0].services[0].port = 1')" in *ValidatingAdmissionPolicy*) break ;; esac
   sleep 1
 done
 # A binding needs its Role, so this one is made.
