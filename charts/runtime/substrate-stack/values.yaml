@@ -32,6 +32,7 @@ runtime:
     podMonitorLabels: {}
 
 # One entry for each agent: name, namespace, atespace, webhook (true when the agent has a webhook shim), sessionGate
-# (true when the agent has a session gate), idleSuspend and editors: the clients of the agent that run in another
-# namespace and need the role editor in its atespace, each as user:system:serviceaccount:<namespace>:<name>.
+# (true when the agent has a session gate), idleSuspend, taskGate (true when the agent serves tasks) and editors: the
+# clients of the agent that run in another namespace and need the role editor in its atespace, each as
+# user:system:serviceaccount:<namespace>:<name>.
 agents: []

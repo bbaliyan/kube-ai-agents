@@ -21,6 +21,7 @@ spec:
         {{- range .Values.agents }}
         {{- if .webhook }}{{- $shims = append $shims (printf "spiffe://cluster.local/ns/%s/sa/%s-webhook" .namespace .name) -}}{{- end }}
         {{- if .sessionGate }}{{- $shims = append $shims (printf "spiffe://cluster.local/ns/%s/sa/%s-session-gate" .namespace .name) -}}{{- end }}
+        {{- if .taskGate }}{{- $shims = append $shims (printf "spiffe://cluster.local/ns/%s/sa/%s-task-gate" .namespace .name) -}}{{- end }}
         {{- end }}
         {{- $egress := dict "credentialProvider" (ternary "{\"name\":\"k8s.io\"}" "{\"enabled\":false}" (gt (len .Values.agents) 0)) -}}
         {{- /* The ConfigMap holds the public roots and the private ones: its bundle replaces the roots of the egress gateway. */ -}}

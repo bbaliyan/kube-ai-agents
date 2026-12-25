@@ -23,11 +23,12 @@ monitoring:
 {{- define "ai-agent.imageDefaults" -}}
 prAgent: pragent/pr-agent:0.51.0-gitlab_webhook@sha256:b86902d057a6729cb45fe6f1a04370e3d000439d801aac7a7c9bcae5acd9ee1e
 opencodeAgent: ghcr.io/bbaliyan/kube-ai-agents/opencode-agent:main-c12f74e@sha256:a9766222eb7d06640732ff9dcb2060be64823ad8b23070e0d926591b3def856f
-sessionGate: ghcr.io/bbaliyan/kube-ai-agents/session-gate:main-610cda0@sha256:cd45dd148bc5cd21b70d247a28d88629386ab52961f2208aadd84163f18033fc
+sessionGate: ghcr.io/bbaliyan/kube-ai-agents/session-gate:main-a3f0ede@sha256:7ee6188b78888cc9e0d88e0f4371edc5d1720b256edc1822e06ca955935c23a2
+taskAgent: ghcr.io/bbaliyan/kube-ai-agents/task-agent:main-c7826e9@sha256:7214c61a78f9f50c17289abc7e41ba76aad60587d2954576fea1377bce916d8f
 registration: sha256:1dd73ddaaacc8fd8f6e88cd6efb64b31dae8e907759522a2885396f884abeee9
 {{- end -}}
 
-{{- /* The defaults of an instance of both types. */ -}}
+{{- /* The defaults of an instance of each type. */ -}}
 {{- define "ai-agent.instanceDefaults" -}}
 cpuMillicores: 1000
 memoryBytes: 2147483648
@@ -101,6 +102,27 @@ opencode:
             app.kubernetes.io/name: traefik
 {{- end -}}
 
+{{- /* The hard limits of a task are part of its idle suspend, so it is always on. */ -}}
+{{- define "ai-agent.taskDefaults" -}}
+modelGateway:
+  mock:
+    enabled: false
+idleSuspend:
+  enabled: true
+# The pipelines make the actors at run time, so no sync removes them.
+registration:
+  unregister: true
+task:
+  packages: {}
+  trustedCaPem: ""
+  maxActiveMinutes: 120
+  publishFrom: []
+  modelTo: []
+  access:
+    userHeader: X-Auth-Request-User
+{{ (include "ai-agent.opencodeDefaults" . | fromYaml).opencode.access | toYaml | indent 4 }}
+{{- end -}}
+
 {{- /* Sets in the first map every key of the second that it does not have. A false or a 0 that is set stays. */ -}}
 {{- define "ai-agent.default" -}}
 {{- $into := index . 0 -}}
@@ -140,6 +162,8 @@ reads a resolved value. The chart of an instance checks the rules that read two 
 {{- $workerCPU := include "ai-agent.millicores" $runtime.workers.cpu | int64 -}}
 {{- $workerMemory := include "ai-agent.bytes" $runtime.workers.memory | int64 -}}
 {{- $stackApplications := list "substrate" "substrate-credential-policy" "substrate-install" "substrate-atespaces" "substrate-workers" -}}
+{{- /* The stack makes it only for a task instance. */ -}}
+{{- range $given }}{{ if eq .type "task" }}{{ $stackApplications = append $stackApplications "substrate-agent-task" | uniq }}{{ end }}{{ end -}}
 {{- $applications := dict -}}
 {{- $namespaces := dict -}}
 {{- $agents := list -}}
@@ -149,13 +173,14 @@ reads a resolved value. The chart of an instance checks the rules that read two 
 {{- $_ := set $a "name" $key -}}
 {{- $_ := set $a "atespace" $key -}}
 {{- if not (hasKey $a "namespace") }}{{ $_ := set $a "namespace" $key }}{{ end -}}
-{{- include "ai-agent.default" (list $a (include "ai-agent.instanceDefaults" $ | fromYaml)) -}}
-{{- $typeDefaults := ternary "ai-agent.opencodeDefaults" "ai-agent.prAgentDefaults" (eq $a.type "opencode") -}}
+{{- $typeDefaults := get (dict "pr-agent" "ai-agent.prAgentDefaults" "opencode" "ai-agent.opencodeDefaults" "task" "ai-agent.taskDefaults") $a.type -}}
 {{- include "ai-agent.default" (list $a (include $typeDefaults $ | fromYaml)) -}}
+{{- include "ai-agent.default" (list $a (include "ai-agent.instanceDefaults" $ | fromYaml)) -}}
 {{- if hasKey $a "webhook" }}{{ include "ai-agent.default" (list $a.webhook (include "ai-agent.webhookDefaults" $ | fromYaml)) }}{{ end -}}
 {{- /* The Applications that the instance makes, or that the bootstrap makes for it. */ -}}
 {{- $suffixes := list "" "-actor" "-registration" "-idle-suspend" "-webhook" "-metrics" "-model-gateway" "-session-gate" "-mock-mcp" -}}
 {{- if eq $a.type "opencode" }}{{ $suffixes = append $suffixes "-oauth2-proxy" }}{{ end -}}
+{{- if eq $a.type "task" }}{{ $suffixes = concat $suffixes (list "-oauth2-proxy" "-access-proxy" "-task-gate") }}{{ end -}}
 {{- range $suffix := $suffixes -}}
 {{- $application := printf "%s%s" $key $suffix -}}
 {{- if has $application $stackApplications }}{{ fail (printf "agents.%s makes the Application %q, which the stack makes" $key $application) }}{{ end -}}
@@ -193,21 +218,46 @@ reads a resolved value. The chart of an instance checks the rules that read two 
 {{- $agents = append $agents $a -}}
 {{- end -}}
 {{- include "ai-agent.hosts" $agents -}}
+{{- include "ai-agent.taskAccounts" (dict "agents" $agents "controlPlane" $runtime.namespace) -}}
 {{- toJson (dict "runtime" $runtime "images" $images "agents" $agents) -}}
 {{- end -}}
 
-{{- /* Fails when two instances would route one host. The login host of an opencode instance is auth.<baseHost>. */ -}}
+{{- /*
+Fails when something else than the runner of one task instance could use an account of its tasks. The deployment account
+of an instance makes Pods in its namespace, so it could run one as any account there. An account of two instances could
+start, read or delete the tasks of both.
+*/ -}}
+{{- define "ai-agent.taskAccounts" -}}
+{{- $reserved := dict "argocd" "of Argo CD" .controlPlane "of the control plane" -}}
+{{- range .agents }}{{ $_ := set $reserved .namespace (printf "of agents.%s" .name) }}{{ end -}}
+{{- $owners := dict -}}
+{{- range $a := .agents -}}
+{{- if eq $a.type "task" -}}
+{{- range $use, $account := $a.task.accounts -}}
+{{- if hasKey $reserved $account.namespace }}{{ fail (printf "agents.%s.task.accounts.%s is in the namespace %q %s. Use a namespace of the runner" $a.name $use $account.namespace (get $reserved $account.namespace)) }}{{ end -}}
+{{- $id := printf "%s/%s" $account.namespace $account.name -}}
+{{- $owner := get $owners $id | default $a.name -}}
+{{- if ne $owner $a.name }}{{ fail (printf "agents.%s.task.accounts.%s %q is also an account of agents.%s, so it could reach the tasks of both" $a.name $use $id $owner) }}{{ end -}}
+{{- $_ := set $owners $id $a.name -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* Fails when two instances would route one host. The login host of an opencode or task instance is auth.<baseHost>. */ -}}
 {{- define "ai-agent.hosts" -}}
 {{- $baseHosts := dict -}}
+{{- $taskHosts := dict -}}
 {{- $logins := dict -}}
 {{- $hosts := dict -}}
 {{- range $a := . -}}
-{{- if eq $a.type "opencode" -}}
-{{- $base := lower $a.opencode.baseHost -}}
-{{- if hasKey $baseHosts $base }}{{ fail (printf "agents.%s.opencode.baseHost %q is also the baseHost of agents.%s" $a.name $base (get $baseHosts $base)) }}{{ end -}}
+{{- if has $a.type (list "opencode" "task") -}}
+{{- $base := lower (get $a $a.type).baseHost -}}
+{{- if hasKey $baseHosts $base }}{{ fail (printf "agents.%s.%s.baseHost %q is also the baseHost of agents.%s" $a.name $a.type $base (get $baseHosts $base)) }}{{ end -}}
 {{- $_ := set $baseHosts $base $a.name -}}
+{{- if eq $a.type "task" }}{{ $_ := set $taskHosts $base $a.name }}{{ end -}}
 {{- $_ := set $logins (printf "auth.%s" $base) $a.name -}}
-{{- range $i, $user := $a.opencode.users -}}
+{{- range $i, $user := (get $a $a.type).users -}}
 {{- if eq $user.name "auth" }}{{ fail (printf "agents.%s.opencode.users[%d].name \"auth\" is the login host auth.%s" $a.name $i $base) }}{{ end -}}
 {{- $_ := set $hosts (lower (printf "%s.%s" $user.name $base)) $a.name -}}
 {{- end -}}
@@ -218,6 +268,7 @@ reads a resolved value. The chart of an instance checks the rules that read two 
 {{- $host := dig "ingressRoute" "host" "" $a.webhook | lower -}}
 {{- if hasKey $logins $host }}{{ fail (printf "agents.%s.webhook.ingressRoute.host %q is also the login host of agents.%s" $a.name $host (get $logins $host)) }}{{ end -}}
 {{- if hasKey $hosts $host }}{{ fail (printf "agents.%s.webhook.ingressRoute.host %q is also used by agents.%s" $a.name $host (get $hosts $host)) }}{{ end -}}
+{{- range $base, $name := $taskHosts }}{{ if regexMatch (printf `^t[0-9a-f]{12}\.%s$` (regexQuoteMeta $base)) $host }}{{ fail (printf "agents.%s.webhook.ingressRoute.host %q is also a host of a task of agents.%s" $a.name $host $name) }}{{ end }}{{ end -}}
 {{- $_ := set $hosts $host $a.name -}}
 {{- end -}}
 {{- end -}}

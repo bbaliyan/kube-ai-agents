@@ -19,22 +19,45 @@ other. A chart that makes another shape needs a change here, or its sync fails.
 {{- $auths = $opencode.auths -}}
 {{- $targets = $opencode.targets -}}
 {{- end -}}
+{{- $task := eq .Values.agent.type "task" -}}
+{{- $taskAuth := dict -}}
+{{- $service := "" -}}
+{{- if $task -}}
+{{- $routes := include "agent.taskRoutes" . | fromJson -}}
+{{- $entryPoints = $routes.entryPoints -}}
+{{- $userRoutes = $routes.userRoutes -}}
+{{- $taskAuth = $routes.auth -}}
+{{- /* The other ports of the gate trust their callers more, and only a network policy guards them. */ -}}
+{{- $service = printf " && s.name == '%s' && has(s.port) && s.port == %d" $routes.service.name (int $routes.service.port) -}}
+{{- end -}}
 {{- $matches := list -}}
 {{- if $host }}{{ $matches = append $matches (printf "(r.match == 'Host(`%s`)' && !has(r.middlewares))" $host) }}{{ end -}}
 {{- if $userRoutes }}{{ $matches = append $matches (printf "(r.match in %s && has(r.middlewares) && r.middlewares.map(m, (has(m.namespace) ? m.namespace : object.metadata.namespace) + '/' + m.name) == %s[r.match])" (toRawJson $userRoutes) (toRawJson $userRoutes)) }}{{ end -}}
 {{- $route := "false" -}}
 {{- if $matches -}}
-{{- $route = printf "object.spec.routes.all(r, (%s) && !has(r.priority) && !has(r.syntax) && !has(r.observability) && has(r.services) && r.services.all(s, (!has(s.kind) || s.kind == 'Service') && (!has(s.namespace) || s.namespace == object.metadata.namespace) && !s.name.contains('@') && !has(s.middlewares) && !has(s.serversTransport)))" (join " || " $matches) -}}
+{{- $route = printf "object.spec.routes.all(r, (%s) && !has(r.priority) && !has(r.syntax) && !has(r.observability) && has(r.services) && r.services.all(s, (!has(s.kind) || s.kind == 'Service') && (!has(s.namespace) || s.namespace == object.metadata.namespace) && !s.name.contains('@') && !has(s.middlewares) && !has(s.serversTransport)%s))" (join " || " $matches) $service -}}
 {{- end -}}
 {{- /* A Middleware of an opencode agent is the ForwardAuth of one user, or sets the actor of one user and the password. */ -}}
 {{- $middleware := "false" -}}
 {{- if $auths -}}
 {{- $middleware = printf "size(object.spec) == 1 && ((object.metadata.name in %s && has(object.spec.forwardAuth) && object.spec.forwardAuth.all(k, k == 'address') && object.spec.forwardAuth.address == %s[object.metadata.name]) || (object.metadata.name in %s && has(object.spec.headers) && object.spec.headers.all(k, k == 'customRequestHeaders') && object.spec.headers.customRequestHeaders.all(h, h in ['ate-target-actor', 'Authorization']) && 'ate-target-actor' in object.spec.headers.customRequestHeaders && object.spec.headers.customRequestHeaders['ate-target-actor'] == %s[object.metadata.name]))" (toJson $auths) (toJson $auths) (toJson $targets) (toJson $targets) -}}
 {{- end -}}
+{{- if $task -}}
+{{- $middleware = printf "size(object.spec) == 1 && object.metadata.name == %s && has(object.spec.forwardAuth) && object.spec.forwardAuth.all(k, k in ['address', 'authResponseHeaders']) && object.spec.forwardAuth.address == %s && object.spec.forwardAuth.authResponseHeaders == %s" (toJson $taskAuth.name) (toRawJson $taskAuth.address) (toJson $taskAuth.headers) -}}
+{{- end -}}
 {{- /* Network policies add up, so one broad policy would undo the policy of the shim. */ -}}
 {{- $networkPolicies := list (printf "%s-webhook" .Values.agent.name) "pr-agent-metrics" "model-gateway" (printf "%s-session-gate" .Values.agent.name) "mock-mcp" -}}
+{{- if $task }}{{ $networkPolicies = list "access-proxy" "model-gateway" (include "agent.taskNames" . | fromJson).gate }}{{ end -}}
 {{- $selects := "(!has(p.%[1]s) || (has(p.%[1]s.matchLabels) && size(p.%[1]s.matchLabels) > 0) || (has(p.%[1]s.matchExpressions) && size(p.%[1]s.matchExpressions) > 0))" -}}
 {{- $peers := printf "!has(object.spec.ingress) || object.spec.ingress.all(r, has(r.from) && size(r.from) > 0 && r.from.all(p, (has(p.ipBlock) ? !p.ipBlock.cidr.endsWith('/0') : has(p.podSelector) || has(p.namespaceSelector)) && %s && %s))" (printf $selects "podSelector") (printf $selects "namespaceSelector") -}}
+{{- $direction := "!has(object.spec.egress) && (!has(object.spec.policyTypes) || ('Ingress' in object.spec.policyTypes && !('Egress' in object.spec.policyTypes)))" -}}
+{{- $directionMessage := "a network policy of an agent covers only incoming traffic" -}}
+{{- if $task -}}
+{{- /* The model gateway of a task has a limit on where it connects, and a sync must not remove it. */ -}}
+{{- $to := $peers | replace "ingress" "egress" | replace "r.from" "r.to" | trimPrefix "!has(object.spec.egress) || " -}}
+{{- $direction = printf "object.metadata.name != 'model-gateway' ? (%s) : (has(object.spec.policyTypes) && 'Ingress' in object.spec.policyTypes && 'Egress' in object.spec.policyTypes && has(object.spec.egress) && %s)" $direction $to -}}
+{{- $directionMessage = "a network policy of a task agent covers only incoming traffic, and the one of the model gateway also names where it connects" -}}
+{{- end -}}
 {{- $policies := list
   (dict "name" "routes" "group" "traefik.io" "resource" "ingressroutes" "validations" (list
     (dict "expression" $route "message" "a route of an agent matches only the host of its webhook or of a user, with only the Middlewares of that user, and uses only Services of its namespace")
@@ -50,8 +73,20 @@ other. A chart that makes another shape needs a change here, or its sync fails.
   (dict "name" "networkpolicies" "group" "networking.k8s.io" "resource" "networkpolicies" "validations" (list
     (dict "expression" (printf "object.metadata.name in %s" (toJson $networkPolicies)) "message" "the deployment account of an agent writes only the network policies of the shim, the metrics collector, the model gateway, the session gate and the mock MCP server")
     (dict "expression" "has(object.spec.podSelector.matchLabels) && object.spec.podSelector.matchLabels == {'app.kubernetes.io/name': object.metadata.name}" "message" "a network policy of an agent selects only the Pods that have its own name")
-    (dict "expression" "!has(object.spec.egress) && (!has(object.spec.policyTypes) || ('Ingress' in object.spec.policyTypes && !('Egress' in object.spec.policyTypes)))" "message" "a network policy of an agent covers only incoming traffic")
+    (dict "expression" $direction "message" $directionMessage)
     (dict "expression" $peers "message" "a network policy of an agent allows incoming traffic only from named senders"))) -}}
+{{- if $task -}}
+{{- /* The gate and the idle suspend read the task records with a Role in the namespace of the agent. */ -}}
+{{- $recordRoles := include "agent.recordRoles" . -}}
+{{- $policies = concat $policies (list
+  (dict "name" "roles" "group" "rbac.authorization.k8s.io" "resource" "roles" "validations" (list
+    (dict "expression" (printf "object.metadata.name in %s" $recordRoles) "message" "the deployment account of a task agent writes only the two Roles that read the task records")
+    (dict "expression" "!has(object.rules) || object.rules.all(r, !has(r.nonResourceURLs) && has(r.apiGroups) && r.apiGroups == ['bbaliyan.github.io'] && has(r.resources) && r.resources == ['agenttasks'] && r.verbs.all(v, v in ['get', 'list', 'watch']))" "message" "a Role of a task agent only reads the task records")))
+  (dict "name" "bindings" "group" "rbac.authorization.k8s.io" "resource" "rolebindings" "validations" (list
+    (dict "expression" (printf "object.metadata.name in %s" $recordRoles) "message" "the deployment account of a task agent writes only the bindings of the two Roles that read the task records")
+    (dict "expression" (printf "object.roleRef.kind == 'Role' && object.roleRef.name in %s" $recordRoles) "message" "the deployment account of a task agent binds only the two Roles that read the task records")
+    (dict "expression" (printf "has(object.subjects) && object.subjects.all(s, s.kind == 'ServiceAccount' && has(s.namespace) && s.namespace == '%s')" $namespace) "message" "the deployment account of a task agent binds only to service accounts of the namespace of the agent")))) -}}
+{{- end -}}
 {{- $user := printf "system:serviceaccount:argocd:%s" $name }}
 {{- range $policies }}
 ---

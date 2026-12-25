@@ -1,0 +1,35 @@
+{{- $a := .Values.agent }}
+{{- if eq $a.type "task" }}
+{{- $t := $a.task }}
+{{- $names := include "agent.taskNames" . | fromJson }}
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+{{- include "agent.application" (dict "suffix" "access-proxy" "wave" 0 "root" $) | nindent 0 }}
+  source:
+    repoURL: {{ .Values.self.repoURL | quote }}
+    targetRevision: {{ .Values.self.revision | quote }}
+    path: charts/services/access-proxy
+    helm:
+      releaseName: {{ $a.name }}-access-proxy
+      valuesObject:
+        {{- $given := dict
+          "atespace" $a.atespace
+          "identity" (dict "audience" (printf "http://%s" $names.proxy) "issuer" (printf "https://idp.%s.svc" .Values.substrate.namespace) "keyServer" (printf "idp.%s.svc" .Values.substrate.namespace))
+          "git" $t.git
+          "packages" $t.packages
+          "trustedCaPem" $t.trustedCaPem
+          "model" (dict "url" "http://model-gateway:4000" "secret" (dict "name" "model-gateway" "key" "key")) -}}
+        {{- toYaml $given | nindent 8 }}
+  destination:
+    {{- include "agent.destination" $a | nindent 4 }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    # The Secrets of the consumer can come later than this Application.
+    retry:
+      limit: 10
+      backoff:
+        duration: 1m
+        maxDuration: 10m
+{{- end }}

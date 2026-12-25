@@ -24,6 +24,13 @@ REVIEWER = {"type": "pr-agent", "model": "ollama/example:1b", "modelEndpoint": "
 DEVELOPER = {"type": "opencode", "model": "openai/example:1b", "modelGateway": {"enabled": True},
              "opencode": {"baseHost": "dev.example.test", "users": [{"name": "alice", "email": "alice@example.test"}],
                           "access": {"forwardAuthUrl": "http://auth.example.test/oauth2/auth"}}}
+SECRET = {"name": "s", "key": "k"}
+SHOP = {"type": "task", "model": "openai/example:1b", "modelGateway": {"enabled": True},
+        "task": {"git": {"url": "https://gitlab.example.test", "project": "group/shop", "secret": SECRET},
+                 "packages": {"url": "https://nexus.example.test", "paths": ["/repository/shop/"], "secret": SECRET},
+                 "baseHost": "tasks.example.test", "access": {"forwardAuthUrl": "http://auth.example.test/oauth2/auth", "userHeader": "X-User"},
+                 "contextLength": 32000, "outputLength": 4000,
+                 "accounts": {use: {"namespace": "runner-" + use.lower(), "name": "runner"} for use in ("start", "publish", "cleanUp")}}}
 STACK = {
     "sources": {
         "agents": {"repoURL": "https://git.example.test/agents", "revision": "a" * 40},
@@ -31,7 +38,7 @@ STACK = {
                       "installImageDigest": DIGEST},
     },
     "runtime": {"storage": {"endpoint": "http://s3.example.test:9000"}},
-    "agents": {"reviewer": REVIEWER, "developer": DEVELOPER},
+    "agents": {"reviewer": REVIEWER, "developer": DEVELOPER, "shop": SHOP},
 }
 OMIT = object()
 
@@ -93,6 +100,8 @@ class Parent(SchemaCase):
     def test_valid_stacks(self):
         self.accepts(STACK)
         self.accepts(changed(STACK, "agents", {}))
+        for url in ("http://gitlab.gitlab.svc", "http://gitlab.gitlab.svc.cluster.local:8080/gitlab"):
+            self.accepts(changed(STACK, "agents.shop.task.git.url", url))
 
     def test_fields_with_no_default(self):
         for path, at, message in [
@@ -106,6 +115,10 @@ class Parent(SchemaCase):
             ("agents.developer.modelGateway", "/agents/developer", "missing property 'modelGateway'"),
             ("agents.developer.opencode.users", "/agents/developer/opencode", "missing property 'users'"),
             ("agents.developer.opencode.access", "/agents/developer/opencode", "missing property 'access'"),
+            ("agents.shop.modelGateway", "/agents/shop", "missing property 'modelGateway'"),
+            *((f"agents.shop.task.{field}", "/agents/shop/task", f"missing property '{field}'") for field in SHOP["task"] if field != "packages"),
+            ("agents.shop.task.accounts.publish", "/agents/shop/task/accounts", "missing property 'publish'"),
+            ("agents.shop.task.packages.secret", "/agents/shop/task/packages", "missing property 'secret'"),
         ]:
             with self.subTest(path):
                 self.refuses(changed(STACK, path, OMIT), at, message)
@@ -127,7 +140,8 @@ class Parent(SchemaCase):
             "agents.reviewer.idleSuspend.helmValues", "agents.developer.webhook",
             "agents.developer.gitlabUrl", "agents.developer.idleSuspend.prometheusUrl",
             "agents.developer.idleSuspend.busySignal", "agents.developer.opencode.serverPassword",
-            "agents.developer.opencode.sessionGate",
+            "agents.developer.opencode.sessionGate", "agents.shop.opencode", "agents.shop.task.serverPassword",
+            "agents.shop.task.access.users", "agents.shop.idleSuspend.prometheusUrl", "agents.developer.task",
         ]:
             with self.subTest(path):
                 self.refuses(changed(STACK, path, {}), "/" + path.replace(".", "/"), "false schema")
@@ -166,6 +180,17 @@ class Parent(SchemaCase):
              "/agents/reviewer/webhook/ingressRoute", "missing property 'host'"),
             ("agents.reviewer.idleSuspend", {"enabled": True}, None, "missing property 'prometheusUrl'"),
             ("agents.reviewer.useGroupSettingsFile", True, "/agents/reviewer", "missing property 'globalSettingsRepo'"),
+            ("agents.shop.task.git.project", "shop", None, "does not match pattern"),
+            *((f"agents.shop.task.{part}.url", url, None, "does not match pattern") for part in ("git", "packages")
+              for url in ("http://gitlab.example.test", "http://gitlab.svc.example.test", "http://svc")),
+            ("agents.shop.task.packages.paths", ["repository/shop"], "/agents/shop/task/packages/paths/0", "does not match pattern"),
+            ("agents.shop.task.baseHost", "tasks", None, "does not match pattern"),
+            ("agents.shop.task.access.userHeader", "Authorization", "/agents/shop/task/access/userHeader", "does not match pattern"),
+            ("agents.shop.task.maxActiveMinutes", 0, None, "minimum"),
+            ("agents.shop.registration", {"unregister": False}, "/agents/shop/registration/unregister", "must be true"),
+            ("agents.shop.idleSuspend", {"enabled": False}, "/agents/shop/idleSuspend/enabled", "must be true"),
+            ("agents.shop.task.publishFrom", [{"namespaceSelector": {}}], "/agents/shop/task/publishFrom/0/namespaceSelector", "minProperties"),
+            ("agents.shop.task.modelTo", [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "/agents/shop/task/modelTo/0/ipBlock/cidr", "'not' failed"),
             (user + ".group", "devs", "/agents/developer/opencode/users/0", "oneOf"),
             (user + ".name", "a" * 21, None, "maxLength"),
         ]:

@@ -36,7 +36,7 @@
       "properties": {
         "enabled": {"type": "boolean"},
         "name": {"type": "string", "minLength": 1},
-        "agentType": {"enum": ["pr-agent", "opencode"]}
+        "agentType": {"enum": ["pr-agent", "opencode", "task"]}
       }
     },
     "scriptedMocks": {

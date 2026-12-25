@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # The parts of the chart task-gate that the cluster enforces: the user header, the senders of each port and the Role.
+# Then what the deployment account of a task instance may write for it.
 # Run by tests/kind/run.sh.
 set -euo pipefail
 
@@ -88,4 +89,43 @@ is "the gate cannot read the records of another instance" no "$(kubectl auth can
 is "the gate cannot read a Secret" no "$(kubectl auth can-i get secrets -n ns-a --as "$gate_account" || true)"
 is "the gate cannot list the pods of Agent Substrate" no "$(kubectl auth can-i list pods -n ate-system --as "$gate_account" || true)"
 is "the gate cannot forward a port to a pod of Agent Substrate" no "$(kubectl auth can-i create pods/portforward -n ate-system --as "$gate_account" || true)"
+
+# The admission policies of the deployment account, on the objects of the gate that the real charts make.
+values_of() { sed -n '/^      valuesObject:/,/^  destination:/{/valuesObject:/d;/^  destination:/d;s/^        //p;}'; }
+helm template p charts/stack/ai-agents -f tests/values/ai-agents/task.yaml --show-only templates/agents.yaml | values_of >"$work/instance"
+helm template shop charts/instance/agent -f "$work/instance" --show-only templates/types/task/task-gate.yaml | values_of >"$work/gate"
+for ns in argocd shop ate-system; do kubectl create namespace "$ns" >/dev/null; done
+helm template shop charts/instance/agent -f "$work/instance" --show-only templates/access/deployer-rbac.yaml \
+  --show-only templates/access/deployer-policies.yaml >"$work/access"
+kubectl apply -f "$work/access" >/dev/null
+# As JSON: one object for each kind that the policies limit.
+helm template shop-task-gate charts/services/task-gate -n shop -f "$work/gate" >"$work/gate.yaml"
+kubectl create --dry-run=client -n shop -o json -f "$work/gate.yaml" | jq -s '[.[] | if .kind == "List" then .items[] else . end]' >"$work/objects"
+object() { jq -e --arg kind "$1" 'first(.[] | select(.kind == $kind)) | '"${2:-.}" "$work/objects"; }
+deploy() { object "$@" | kubectl create -n shop --dry-run=server --as system:serviceaccount:argocd:shop-deployer -f - 2>&1; }
+# The API server needs a moment to load the policies.
+for _ in $(seq 60); do
+  case "$(deploy IngressRoute '.spec.routes[0].services[0].port = 1')" in *ValidatingAdmissionPolicy*) break ;; esac
+  sleep 1
+done
+# A binding needs its Role, so this one is made.
+object Role | kubectl create -n shop --as system:serviceaccount:argocd:shop-deployer -f - >/dev/null || fail "the deployment account cannot make the Role of the gate"
+for kind in IngressRoute Middleware RoleBinding Service NetworkPolicy; do
+  out="$(deploy "$kind")" || fail "the deployment account cannot make the $kind of the gate: $out"
+  echo "ok: the deployment account makes the $kind of the gate"
+done
+refused() { # name, message of the policy, kind, jq change
+  local out
+  if out="$(deploy "$3" "$4")"; then fail "$1 is allowed"; fi
+  case "$out" in *"$2"*) echo "ok: $1 is refused" ;; *) fail "$1: $out" ;; esac
+}
+route='uses only Services of its namespace'
+for port in 8081 8082 8083 '"8081"' '"bundle"'; do
+  refused "a route to the port $port of the gate" "$route" IngressRoute ".spec.routes[0].services[0].port = $port"
+done
+refused "a route with no port" "$route" IngressRoute 'del(.spec.routes[0].services[0].port)'
+refused "a route to another Service" "$route" IngressRoute '.spec.routes[0].services[0].name = "model-gateway"'
+refused "a second Service in a route" "$route" IngressRoute '.spec.routes[0].services += [{name: "shop-task-gate", port: 8081}]'
+refused "a binding of another name" 'writes only the bindings of the two Roles' RoleBinding '.metadata.name = "other"'
+refused "a binding of another Role" 'binds only the two Roles' RoleBinding '.roleRef.name = "shop-deployer"'
 echo "task-gate: ok"

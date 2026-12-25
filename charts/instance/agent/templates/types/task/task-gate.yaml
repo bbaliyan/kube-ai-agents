@@ -1,0 +1,43 @@
+{{- $a := .Values.agent }}
+{{- if eq $a.type "task" }}
+{{- $t := $a.task }}
+{{- $names := include "agent.taskNames" . | fromJson }}
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+# The router allow-list of the install names the service account <name>-task-gate.
+{{- include "agent.application" (dict "suffix" "task-gate" "wave" 0 "root" $) | nindent 0 }}
+  source:
+    repoURL: {{ .Values.self.repoURL | quote }}
+    targetRevision: {{ .Values.self.revision | quote }}
+    path: charts/services/task-gate
+    helm:
+      releaseName: {{ $a.name }}-task-gate
+      valuesObject:
+        {{- $s := .Values.substrate.namespace -}}
+        {{- /* The idle suspend probes the actors through the gate. */ -}}
+        {{- $probe := dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/instance" (printf "%s-idle-suspend" $a.name))) -}}
+        {{- $given := dict
+          "name" $names.gate
+          "image" .Values.images.sessionGate
+          "router" (printf "atenet-router.%s.svc:443" $s)
+          "api" (printf "api.%s.svc:443" $s)
+          "atespace" $a.atespace
+          "baseHost" $t.baseHost
+          "serverPassword" (include "agent.serverPassword" .)
+          "access" (omit $t.access "ingressFrom")
+          "allowFrom" (dict "web" $t.access.ingressFrom "publish" $t.publishFrom "probe" (list $probe))
+          "nodeSelector" .Values.substrate.nodeSelector -}}
+        {{- toYaml $given | nindent 8 }}
+  destination:
+    {{- include "agent.destination" $a | nindent 4 }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    # The CRDs of Traefik and of the task records come from the platform and the stack, which may still be starting.
+    retry:
+      limit: 10
+      backoff:
+        duration: 1m
+        maxDuration: 10m
+{{- end }}

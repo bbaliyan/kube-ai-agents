@@ -1,0 +1,50 @@
+{{- /*
+The names that the Applications of a task instance share, as JSON: gate is the name of the task gate and of its
+ServiceAccount, proxy the address of the access proxy. The proxy needs its full name: the egress gateway matches it.
+*/ -}}
+{{- define "agent.taskNames" -}}
+{{- $a := .Values.agent -}}
+{{- toJson (dict "gate" (printf "%s-task-gate" $a.name) "proxy" (printf "access-proxy.%s.svc.cluster.local" $a.namespace)) -}}
+{{- end -}}
+
+{{- /*
+The one template of a task instance, as JSON. The chart makes no actor: the start job makes one for each task, from the
+ConfigMap <name>-task. An actor reaches the access proxy and nothing else, and it holds no credential.
+There is no golden snapshot: each actor clones the base commit that its own name gives, and no two tasks share memory.
+The wakeup probe sends no login and needs a 200, but OpenCode tells its state only on /api/health, behind the login. So it
+probes / and a client must retry an answer 503 with Retry-After, which OpenCode can give just after the first start.
+*/ -}}
+{{- define "agent.taskActors" -}}
+{{- $p := .Values.agent -}}
+{{- $t := $p.task -}}
+{{- $host := (include "agent.taskNames" . | fromJson).proxy -}}
+{{- $url := printf "http://%s" $host -}}
+{{- $model := trimPrefix "openai/" $p.model -}}
+{{- $_ := include "agent.gatewayModel" . -}}
+{{- $served := include "agent.gatewayServed" . | fromJsonArray -}}
+{{- if ne (len $served) 1 }}{{ fail (printf "agents.%s.modelGateway must serve one model, because a task can ask for each model that it serves. It serves: %s" $p.name (join ", " $served)) }}{{ end -}}
+{{- $packages := list -}}
+{{- range ($t.packages.paths | default list) }}{{ $packages = append $packages (printf "%s%s" $url .) }}{{ end -}}
+{{- $env := dict
+  "TASK_REPOSITORY_URL" (printf "%s/%s.git" $url $t.git.project)
+  "TASK_PACKAGE_URLS" (join " " $packages)
+  "OPENCODE_PORT" "80"
+  "OPENCODE_GATEWAY_URL" (printf "%s/v1" $url)
+  "OPENCODE_MODEL" $model
+  "OPENCODE_CONTEXT_LENGTH" ($t.contextLength | int64 | toString)
+  "OPENCODE_OUTPUT_LENGTH" ($t.outputLength | int64 | toString)
+  "OPENCODE_SERVER_PASSWORD" (include "agent.serverPassword" .) -}}
+{{- $credential := dict "header" "Authorization" "prefix" "Bearer " "actorJwt" (dict "audiences" (list $url) "expirationSeconds" 300) -}}
+{{- toJson (list (dict
+  "name" "task"
+  "atespace" $p.atespace
+  "templateOnly" true
+  "goldenSnapshot" false
+  "actorNameFile" true
+  "image" $.Values.images.taskAgent
+  "env" $env
+  "resources" (dict "cpuMillicores" $p.cpuMillicores "memoryBytes" $p.memoryBytes)
+  "wakeupProbe" (dict "path" "/" "port" 80 "timeoutSeconds" 120)
+  "egress" (list (dict "protocol" "http" "hostnames" (list $host) "ports" (list 80) "credential" $credential))
+  "client" (dict "configMap" (printf "%s-task" $p.name) "data" (dict "model" $model)))) -}}
+{{- end -}}

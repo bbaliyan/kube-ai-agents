@@ -15,6 +15,12 @@ kind: Application
         {{- /* The agent reads the key from model-gateway/key. Only the egress gateway of the control plane calls the gateway. */ -}}
         {{- $egress := dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" .Values.substrate.namespace)) "podSelector" (dict "matchLabels" (dict "app" "atenet-egress")) -}}
         {{- $given := dict "routes" $g.routes "mock" $mock "timeoutSeconds" (int $g.timeoutSeconds) "trustedCaPem" $g.trustedCaPem "key" (dict "name" "model-gateway" "key" "key") "allowFrom" (list $egress) -}}
+        {{- if eq $a.type "task" -}}
+        {{- /* Only the access proxy calls it, and it reaches only its model server. A gateway with the mock alone needs no server, so it gets the proxy, which refuses it. */ -}}
+        {{- $proxy := list (dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "access-proxy"))) -}}
+        {{- if and $g.routes (not $a.task.modelTo) }}{{ fail (printf "agents.%s.task.modelTo must name the model server: the model gateway of a task reaches nothing else" $a.name) }}{{ end -}}
+        {{- $given = merge (dict "untrustedClients" true "allowFrom" $proxy "allowTo" ($a.task.modelTo | default $proxy)) $given -}}
+        {{- end -}}
         {{- toYaml $given | nindent 8 }}
   destination:
     {{- include "agent.destination" $a | nindent 4 }}
