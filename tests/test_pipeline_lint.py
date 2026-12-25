@@ -32,6 +32,7 @@ class PipelineLint(unittest.TestCase):
     def test_a_resource_group_that_is_gone_or_shared_too_widely(self):
         for old, new in (
             (r"^  resource_group: start\n", ""), (r"^  resource_group: push-.*\n", ""),
+            (r"^  resource_group: clean-up\n", ""),
             (r"^  resource_group: start$", "  resource_group: start-$CI_JOB_ID"),
         ):
             with self.subTest(old=old, new=new):

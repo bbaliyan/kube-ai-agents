@@ -7,6 +7,7 @@ from .errors import Refused
 
 COMMIT = re.compile(r"[0-9a-f]{40}")
 TASK_ID = re.compile(r"t[0-9a-f]{12}")
+ACTOR_NAME = re.compile(r"t[0-9a-f]{12}-[0-9a-f]{40}")
 
 
 def text(name, default=None, pattern=None):

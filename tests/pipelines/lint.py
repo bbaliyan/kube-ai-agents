@@ -16,7 +16,7 @@ import yaml
 INPUT = re.compile(r"\$\[\[ inputs\.([a-z-]+) \]\]")
 WITHOUT_IDENTITY = {"rebuild"}
 # Two runs of these at the same time could pass a limit or replace the work of each other.
-RESOURCE_GROUPS = {"start": "start", "push": "push-$[[ inputs.task ]]"}
+RESOURCE_GROUPS = {"start": "start", "push": "push-$[[ inputs.task ]]", "clean-up": "clean-up"}
 ROOT = pathlib.Path(__file__).parents[2] / "pipelines"
 
 

@@ -74,6 +74,28 @@ class Cluster:
         record = {"apiVersion": "bbaliyan.github.io/v1alpha1", "kind": "AgentTask", "metadata": {"name": task}, "spec": spec}
         self.kubectl("the new task record", "create", "--filename=-", data=json.dumps(record).encode())
 
+    def delete_task(self, task):
+        self.kubectl("the removal of the task record", "delete", "agenttasks.bbaliyan.github.io", task, "--ignore-not-found=true")
+
+    def renew_lease(self):
+        """kube-state-metrics shows this time, and the alert reads it."""
+        now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        patch = json.dumps({"spec": {"holderIdentity": "clean-up", "renewTime": now}})
+        name = f"{self.atespace}-task-clean-up"
+        self.kubectl("the lease of the clean-up", "patch", "lease", name, "--type=merge", f"--patch={patch}")
+
+    def actors(self):
+        return json.loads(self.ate("the list of actors", "get", "actors", "--output=json")).get("actors", [])
+
+    def actor(self, name):
+        """None when it does not exist."""
+        try:
+            return json.loads(self.ate("the actor", "get", "actor", name, "--output=json"))
+        except ClusterError as error:
+            if error.reason == "NotFound":
+                return None
+            raise
+
     def create_actor(self, name, template):
         what = "the new actor"
         actor = json.loads(self.ate(what, "create", "actor", name, f"--template={template}", "--output=json"))

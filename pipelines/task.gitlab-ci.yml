@@ -58,6 +58,18 @@ spec:
       description: A task closes after this time, also when it is in use.
       regex: ^[1-9][0-9]{0,11}$
       default: "30"
+    max-idle-days:
+      description: A task closes when nobody used it for this time.
+      regex: ^[1-9][0-9]{0,11}$
+      default: "14"
+    closed-hours:
+      description: A task closes this long after the notice that its merge request was closed without a merge.
+      regex: ^[1-9][0-9]{0,11}$
+      default: "24"
+    notice-days:
+      description: The ticket gets a notice this long before a task closes.
+      regex: ^[1-9][0-9]{0,11}$
+      default: "3"
     opt-in-file:
       description: The repo takes part when this file is on its default branch.
       regex: ^[A-Za-z0-9._/-]+$
@@ -104,13 +116,16 @@ spec:
     push-tag:
       regex: ^[A-Za-z0-9_.-]+$
       default: task-push
+    clean-up-tag:
+      regex: ^[A-Za-z0-9_.-]+$
+      default: task-clean-up
 ---
 # A push to the control project starts nothing.
 workflow:
   rules:
-    - if: $CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_REF_PROTECTED == "true"
+    - if: $CI_PIPELINE_SOURCE =~ /^(web|schedule)$/ && $CI_COMMIT_REF_PROTECTED == "true"
 
-stages: [start, base, fetch, rebuild, push]
+stages: [start, base, fetch, rebuild, push, clean-up]
 
 .task:
   image: $[[ inputs.image ]]
@@ -132,7 +147,7 @@ stages: [start, base, fetch, rebuild, push]
 .publish:
   extends: .task
   rules:
-    - if: '"$[[ inputs.action ]]" == "publish"'
+    - if: '$CI_PIPELINE_SOURCE == "web" && "$[[ inputs.action ]]" == "publish"'
   variables:
     <<: *settings
     TASK_ID: "$[[ inputs.task ]]"
@@ -151,7 +166,7 @@ start:
   # One start at a time, so two runs cannot both be the last one below the limit.
   resource_group: start
   rules:
-    - if: '"$[[ inputs.action ]]" == "start"'
+    - if: '$CI_PIPELINE_SOURCE == "web" && "$[[ inputs.action ]]" == "start"'
   id_tokens: &identity
     TASK_ID_TOKEN:
       aud: task-agents:$[[ inputs.instance ]]
@@ -218,3 +233,19 @@ push:
   id_tokens: *identity
   dependencies: [rebuild]
   script: [task-tools push]
+
+clean-up:
+  extends: .task
+  stage: clean-up
+  tags: ["$[[ inputs.clean-up-tag ]]"]
+  timeout: 30 minutes
+  resource_group: clean-up
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+  id_tokens: *identity
+  variables:
+    <<: *settings
+    TASK_MAX_IDLE_DAYS: "$[[ inputs.max-idle-days ]]"
+    TASK_NOTICE_DAYS: "$[[ inputs.notice-days ]]"
+    TASK_CLOSED_HOURS: "$[[ inputs.closed-hours ]]"
+  script: [task-tools clean-up]

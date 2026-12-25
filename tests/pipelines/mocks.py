@@ -167,7 +167,8 @@ class GitLabMock:
                 self.next_id += 1
                 created = datetime.datetime.now(datetime.UTC).isoformat()
                 self.notes[self.next_id] = {
-                    "id": self.next_id, "issue": int(number), "body": body["body"], "created_at": created, "author": {"id": 900}}
+                    "id": self.next_id, "issue": int(number), "body": body["body"], "created_at": created, "updated_at": created,
+                    "author": {"id": 900}}
                 return 201, self.notes[self.next_id]
             case ["DELETE", "issues", _, "notes", note]:
                 self.removed_notes.append(self.notes.pop(int(note)))
@@ -294,7 +295,8 @@ if name == "kubectl":
             state["tasks"][record["metadata"]["name"]] = record
             done(error=late)
         case ["delete", "agenttasks.bbaliyan.github.io", task]:
-            done({}, None if state["tasks"].pop(task, None) else "Error from server (NotFound): x")
+            state["tasks"].pop(task, None)
+            done({}, None if "ignore-not-found" in flags else "Error from server (NotFound): x")
         case ["patch", "lease", lease]:
             state["lease"] = [lease, json.loads(flags["patch"])]
             done({})
@@ -313,6 +315,8 @@ else:
             done({}, late)
         case ["get", "actors"]:
             done({"actors": list(state["actors"].values())} if state["actors"] else {})
+        case ["get", "actor", actor]:
+            done(state["actors"].get(actor), None if actor in state["actors"] else "Error: rpc error: code = NotFound desc = x")
         case ["delete", "actor", actor]:
             state["policies"].pop(actor, None)
             done(error=None if state["actors"].pop(actor, None) else "Error: rpc error: code = NotFound desc = x")
