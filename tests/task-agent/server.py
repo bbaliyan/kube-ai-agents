@@ -6,6 +6,7 @@ each request. So a test sees whether a client sends the header on its first requ
 import json
 import os
 import subprocess
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -94,7 +95,26 @@ class Handler(BaseHTTPRequestHandler):
             return 200, {}, (PACKAGES / Path(self.path).name).read_bytes()
         return 404, {}, b""
 
+    def never_end(self, chunk):
+        """Sends a chunk each second. An empty one sends nothing, so the transfer stands still."""
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-git-upload-pack-advertisement")
+        self.send_header("Content-Length", str(10**9))
+        self.end_headers()
+        try:
+            while True:
+                self.wfile.write(chunk)
+                self.wfile.flush()
+                time.sleep(1)
+        except OSError:
+            self.close_connection = True
+
     def handle_request(self):
+        if self.path.startswith("/group/stalled.git/"):
+            print(json.dumps({"stalled": True}))
+            return self.never_end(b"")
+        if self.path.startswith("/group/slow.git/"):
+            return self.never_end(b"0" * 5000)
         status, headers, content = self.answer(self.body())
         self.send_response(status)
         for name, value in headers.items():

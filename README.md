@@ -795,7 +795,8 @@ The entrypoint of `task-agent` reads the name of the actor, `<task id>-<base com
 
 - **Logins:** the image holds no credential. Git, OpenCode, `pip` and `uv` send a placeholder with each request, the first one included. The egress gateway of the actor replaces it.
 - **Approvals:** no session waits for a person to approve a tool. The config of a repo cannot change this, and it cannot name another model.
-- **Bundle:** a Git hook writes the commits of the branch `task` to `/workspace/repo/.task/bundle`. The agent can break the hook, so a reader of the bundle must trust nothing in it. A tool that sets `core.hooksPath` turns the hook off.
+- **Bundle:** a Git hook writes the commits of the branch `task` to `/workspace/repo/.task/bundle`. The agent can break the hook, so a reader of the bundle must trust nothing in it. A tool that sets `core.hooksPath` turns the hook off. When the hook cannot write a new bundle, it removes the old one. If `.task` is not writable, the old bundle stays until the container starts again. A branch `task` that does not hold the base commit has no bundle.
+- **Clone:** the actor stops when the clone does not end in 90 seconds.
 - **Python packages:** a `uv.lock` holds the URLs of its registry. A lock file that names another host does not install.
 - **Another stack:** the tools of Python are in the last build stage. For another stack, add a stage on `base` with its own `stack.sh`. There is no C compiler in the image.
 

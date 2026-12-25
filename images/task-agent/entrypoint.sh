@@ -35,18 +35,31 @@ if [ ! -d "$repo" ]; then
   # In a directory of its own first, so a clone that stops halfway is never taken for the workspace.
   new="$repo.new"
   try=1
-  until rm -rf "$new" && git clone --quiet --no-checkout "$TASK_REPOSITORY_URL" "$new"; do
+  # The wakeup probe of the chart stops the actor after 120 seconds and gives no reason. So the clone gives up before.
+  # A transfer that stands still ends after 15 seconds and starts again.
+  left=90
+  end=$(($(date +%s) + left))
+  export GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=15
+  until rm -rf "$new" && timeout "$left" git clone --quiet --no-checkout "$TASK_REPOSITORY_URL" "$new"; do
     [ "$try" -lt 5 ] || fail "the clone failed $try times"
     try=$((try + 1))
     sleep 2
+    left=$((end - $(date +%s)))
+    [ "$left" -gt 0 ] || fail "the clone took more than 90 seconds"
   done
-  git -C "$new" switch --quiet --no-track --create task "$base" || fail "the repo has no commit $base"
+  unset GIT_HTTP_LOW_SPEED_LIMIT GIT_HTTP_LOW_SPEED_TIME
+  # The default branch of the repo can have the name task.
+  git -C "$new" switch --quiet --no-track --force-create task "$base" || fail "the repo has no commit $base"
   git -C "$new" config task.base "$base"
   mkdir -p "$new/.git/info" "$new/.git/hooks"
   echo /.task/ >>"$new/.git/info/exclude"
   cp "$share/update-bundle" "$new/.git/hooks/reference-transaction"
   mv "$new" "$repo"
 fi
+# A hook that the last run did not finish, or a directory that is not writable, can leave an old bundle.
+[ ! -d "$repo/.task" ] || chmod u+rwx "$repo/.task"
+rm -rf "$repo/.task"
+(cd "$repo" && "$share/update-bundle" committed) || echo "task-agent: there is no bundle of the branch task" >&2
 
 # The managed config of OpenCode: it loads after the config of the repo, so the repo cannot name another model or provider.
 jq -n \

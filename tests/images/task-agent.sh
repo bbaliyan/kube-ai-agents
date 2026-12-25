@@ -20,7 +20,7 @@ cleanup() {
     docker logs "$run" 2>&1 | tail -20 >&2 || true
     docker logs "$run-servers" 2>&1 | tail -40 >&2 || true
   fi
-  docker rm -f "$run" "$run-servers" >/dev/null 2>&1 || true
+  docker rm -f "$run" "$run-servers" "$run-stalled" "$run-slow" "$run-default" >/dev/null 2>&1 || true
   docker network rm "$run" >/dev/null 2>&1 || true
   docker rmi "$run-servers" >/dev/null 2>&1 || true
   rm -rf "$work"
@@ -71,8 +71,14 @@ NAMES
 [ "$refused" = 6 ] || fail "$refused names were tried, not 6"
 [ -z "$(records '.method // empty')" ] || fail "an actor with a bad name reached the git host"
 
-echo "== the clone ends on the branch task at the base commit"
 printf 't0123456789ab-%s' "$base" >"$work/name"
+# These two run until the clone gives up. The check is at the end.
+for host in stalled slow; do
+  docker run -d --name "$run-$host" --network "$run" "${variables[@]}" -e "TASK_REPOSITORY_URL=http://access-proxy.test/group/$host.git" \
+    -v "$work/name:/run/ate/actor/name:ro" "$IMAGE" >/dev/null
+done
+
+echo "== the clone ends on the branch task at the base commit"
 docker run -d --name "$run" --network "$run" -p 127.0.0.1::80 "${variables[@]}" -v "$work/name:/run/ate/actor/name:ro" "$IMAGE" >/dev/null
 api() {
   local path=$1 port
@@ -93,6 +99,17 @@ ready
 [ "$(in_repo git rev-parse HEAD refs/heads/task | sort -u)" = "$base" ] || fail "the branch task is not at the base commit"
 [ "$(in_repo git symbolic-ref HEAD)" = refs/heads/task ] || fail "the workspace is not on the branch task"
 [ -z "$(in_repo git status --porcelain)" ] || fail "the workspace is not clean"
+
+echo "== a repo whose default branch is task starts too"
+docker run -d --name "$run-default" --network "$run" "${variables[@]}" -e TASK_REPOSITORY_URL=http://access-proxy.test/group/default-task.git \
+  -v "$work/name:/run/ate/actor/name:ro" "$IMAGE" >/dev/null
+for _ in $(seq 60); do
+  docker exec "$run-default" test -e /etc/opencode/opencode.json && break
+  sleep 0.5
+done
+[ "$(docker exec -w /workspace/repo "$run-default" git rev-parse HEAD refs/heads/task | sort -u)" = "$base" ] ||
+  fail "the branch task is not at the base commit: $(docker logs "$run-default" 2>&1 | tail -3)"
+docker rm -f "$run-default" >/dev/null
 
 echo "== the model of the values is used and no step waits for an approval"
 session=$(api /api/session -d '{}' | jq -er .data.id)
@@ -127,12 +144,45 @@ check_bundle "an amend"
 in_repo git commit --quiet --allow-empty -m 'second' && in_repo git reset --quiet --hard HEAD~1
 check_bundle "a reset"
 [ -z "$(in_repo git status --porcelain)" ] || fail "the bundle shows up in git status"
+in_repo sh -euc 'git checkout --quiet -b fix; git commit --quiet --allow-empty -m renamed; git branch -M task'
+check_bundle "a rename to task"
+in_repo sh -euc 'git checkout --quiet -b fix; git commit --quiet --allow-empty -m pushed; git push --quiet . +HEAD:refs/heads/task; git checkout --quiet task; git branch -D fix'
+check_bundle "a push to task"
+
+echo "== there is no bundle when the hook cannot make a right one"
+no_bundle() {
+  [ -z "$(in_repo sh -c 'ls -A .task 2>/dev/null')" ] || fail "$1: there is still a file: $(in_repo ls -A .task)"
+}
+head=$(in_repo git rev-parse HEAD)
+in_repo git branch -m other
+no_bundle "the branch has another name"
+in_repo git branch -m task
+check_bundle "the branch has its name again"
+in_repo sh -euc 'git checkout --quiet --detach; git branch -D task'
+no_bundle "the branch is gone"
+in_repo git checkout --quiet -B task "$head"
+check_bundle "the branch is back"
+# A history that does not hold the base commit.
+in_repo sh -euc 'git checkout --quiet --orphan start; git commit --quiet -m start; git branch -M task'
+no_bundle "the base commit is not in the branch"
+in_repo git reset --quiet --hard "$head"
+check_bundle "the base commit is in the branch again"
+# A full disk or another fault of git bundle.
+in_repo sh -euc 'mkdir /tmp/broken; printf "#!/bin/sh\n[ \"\$2\" != create ] || { echo half >\"\$4\"; exit 1; }\nexec /usr/bin/git \"\$@\"\n" >/tmp/broken/git
+  chmod +x /tmp/broken/git; sed -i "2i PATH=/tmp/broken:\$PATH" .git/hooks/reference-transaction
+  git commit --quiet --allow-empty -m full; sed -i 2d .git/hooks/reference-transaction'
+no_bundle "git bundle fails"
+in_repo git commit --quiet --amend --allow-empty -m 'after the fault'
+check_bundle "the fault is gone"
+# The hook cannot remove the old bundle here, so the start does.
+in_repo sh -euc 'chmod a-w .task; git commit --quiet --allow-empty -m "not in the bundle"'
 
 echo "== a restart keeps the work and the sessions"
 head=$(in_repo git rev-parse HEAD)
 docker restart --time 5 "$run" >/dev/null
 ready
 [ "$(in_repo git rev-parse refs/heads/task)" = "$head" ] || fail "the restart lost the commit"
+check_bundle "a start after a directory that was not writable"
 api "/api/session/$session" >/dev/null || fail "the restart lost the session"
 
 echo "== the project builds and its tests run, with pip and with uv"
@@ -156,4 +206,12 @@ for client in git/ pip/ uv/ opencode/; do
 done
 missing=$(records 'select(.method != null and .authorization == null)')
 [ -z "$missing" ] || fail "requests without the header: $missing"
+
+echo "== a clone that stands still or does not end stops the actor before the wakeup probe does"
+for host in stalled slow; do
+  [ "$(timeout 100 docker wait "$run-$host")" = 1 ] || fail "$host: the clone did not give up"
+  seconds=$(docker inspect "$run-$host" | jq '.[0].State | [.FinishedAt, .StartedAt] | map(sub("[.][0-9]+"; "") | fromdateiso8601) | .[0] - .[1]')
+  [ "$seconds" -le 105 ] || fail "$host: the clone gave up after $seconds seconds"
+done
+[ "$(records 'select(.stalled)' | wc -l)" -gt 1 ] || fail "a clone that stood still did not start again"
 echo "task-agent: ok"

@@ -10,5 +10,7 @@ RUN git config --global init.defaultBranch main \
  && git init --quiet /tmp/work && cp -a /srv/project/. /tmp/work && cd /tmp/work \
  && git add -A && git commit --quiet -m base && git commit --quiet --allow-empty -m later \
  && git clone --quiet --bare /tmp/work /srv/git/group/shop.git \
- && git rev-parse HEAD~1 >/srv/base
+ && git rev-parse HEAD~1 >/srv/base \
+ && git clone --quiet --bare /tmp/work /srv/git/group/default-task.git \
+ && git -C /srv/git/group/default-task.git branch -m main task
 CMD ["python3", "-u", "/server.py"]
