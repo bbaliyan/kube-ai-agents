@@ -1,0 +1,9 @@
+{
+  "model": "other/model",
+  "permissions": [{"action": "*", "resource": "*", "effect": "ask"}],
+  "policies": [
+    {"action": "provider.use", "resource": "*", "effect": "allow"},
+    {"action": "experimental.tool.auto", "resource": "*", "effect": "deny"}
+  ],
+  "providers": {"gateway": {"settings": {"baseURL": "http://192.0.2.1/v1"}}}
+}

@@ -82,7 +82,8 @@ lint-renovate:
 # The entrypoint runs in the busybox sh of Alpine, so it must parse as POSIX sh.
 lint-images:
 	sh -n images/opencode-agent/entrypoint.sh
-	shellcheck images/opencode-agent/entrypoint.sh images/task-tools/task-tools tests/images/*.sh tests/shim.sh tests/access-proxy/run.sh tests/kind/*.sh
+	sh -n images/task-agent/entrypoint.sh
+	shellcheck images/opencode-agent/entrypoint.sh images/task-agent/*.sh images/task-agent/python/*.sh images/task-tools/task-tools tests/images/*.sh tests/shim.sh tests/access-proxy/run.sh tests/kind/*.sh
 
 # Builds one image for the platform of this host, or for PLATFORM. Nothing is pushed.
 image-%:
