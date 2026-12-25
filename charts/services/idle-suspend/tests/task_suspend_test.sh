@@ -16,9 +16,12 @@ cat >"$work/bin/kubectl-ate" <<'STUB'
 #!/usr/bin/env bash
 # $STATE/actors is the list of the server. A file $STATE/fail.<verb> or $STATE/fail.suspend.<actor> makes a call fail.
 set -eu
+options=" $*"
 while [ "${1#--}" != "$1" ]; do [ "$1" = --preview ] && shift || shift 2; done
 case "$1 $2" in
-  "get actors") [ ! -e "$STATE/fail.list" ] || { echo "rpc error: code = Unavailable" >&2; exit 1; }; cat "$STATE/actors" ;;
+  "get actors")
+    [[ "$options" == *' --endpoint dns:///api.ate-system.svc:443 '* ]] || { echo "stub: no endpoint, so this needs a port-forward" >&2; exit 2; }
+    [ ! -e "$STATE/fail.list" ] || { echo "rpc error: code = Unavailable" >&2; exit 1; }; cat "$STATE/actors" ;;
   "get actor") jq -e --arg name "$3" '.actors[] | select(.metadata.name == $name)' "$STATE/actors" ;;
   "suspend actor") [ ! -e "$STATE/fail.suspend.$3" ] || { echo "rpc error: code = Internal" >&2; exit 1; }; echo "$3 $4 $5 $6 $7" >>"$STATE/suspended" ;;
   *) echo "stub: unexpected $*" >&2; exit 2 ;;

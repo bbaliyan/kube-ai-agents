@@ -23,7 +23,9 @@ API_ACCOUNT="${API_ACCOUNT:-/var/run/secrets/kubernetes.io/serviceaccount}"
 export ATE_NAMESPACE="${SUBSTRATE_NAMESPACE:-ate-system}"
 WORK="$(mktemp -d)"
 
-ate() { kubectl-ate --preview --token-file "$TOKEN_FILE" "$@"; }
+# Without the endpoint, kubectl-ate forwards a port to a pod of the control plane. No account of an agent has that right:
+# a forward also reaches listeners there that trust each caller.
+ate() { kubectl-ate --preview --endpoint "dns:///api.$ATE_NAMESPACE.svc:443" --token-file "$TOKEN_FILE" "$@"; }
 stop() { printf 'ERROR: %s. Nothing was suspended.\n' "$1" >&2; exit 1; }
 
 # The actors first: a client makes the actor and then its record, so a record that is new since this read is still seen.

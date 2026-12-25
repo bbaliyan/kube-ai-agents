@@ -778,7 +778,7 @@ An OpenCode tab keeps the router busy, so the Prometheus signals never read idle
 
 ### Actors of tasks
 
-Set `tasks` in place of `actors` for an atespace whose actors come and go with task records (`AgentTask`). The run lists the actors itself. It needs the busy probe. For each running actor:
+Set `tasks` in place of `actors` for an atespace whose actors come and go with task records (`AgentTask`). The run lists the actors itself. It needs the busy probe. The release namespace needs the label `ate.dev/api-access=true`, because the run connects to ate-api-server directly. For each running actor:
 
 1. It reads the record of the task in the release namespace. The first part of the actor name is the name of the record.
 2. If there is no valid record, it suspends the actor at once, busy or not. A record is valid when it is not expired and not in deletion, and when it names the UID and the base commit of the actor.
