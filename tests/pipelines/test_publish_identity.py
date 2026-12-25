@@ -46,6 +46,12 @@ class Fetch(PublishCase):
         self.refused("fetch", "too large", TASK_MAX_BUNDLE_BYTES="1000000")
         self.assertFalse(os.path.exists(self.file("job/fetch/bundle")))
 
+    def test_an_answer_that_stops_early(self):
+        for chunked in (True, False):
+            self.gate.answers = [("truncated", chunked)]
+            self.refused("fetch", "server")
+            self.assertFalse(os.path.exists(self.file("job/fetch/bundle")))
+
     def test_a_redirect_and_a_refusal(self):
         for status in (302, 403, 404, 500):
             with self.subTest(status=status):

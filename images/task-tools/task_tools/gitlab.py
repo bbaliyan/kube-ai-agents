@@ -11,6 +11,8 @@ from .web import request
 
 MAX_BYTES = 16 << 20
 PAGE = 100
+# An audit note can hold 500,000 characters, and GitLab escapes some of them again.
+NOTES_PAGE = 10
 
 
 class GitLabError(Refused):
@@ -60,9 +62,9 @@ class GitLab:
                 return None
             raise
 
-    def pages(self, what, *path, **query):
+    def pages(self, what, *path, per_page=PAGE, **query):
         page = 1
-        while found := self.call(what, *path, per_page=PAGE, page=page, **query):
+        while found := self.call(what, *path, per_page=per_page, page=page, **query):
             yield from found
             page += 1
 
@@ -73,7 +75,11 @@ class GitLab:
 
     def my_notes(self, issue):
         """Another person can write the same text, so only our notes count."""
-        return (note for note in self.pages("the notes", "issues", issue, "notes") if note["author"]["id"] == self.me)
+        found = self.pages("the notes", "issues", issue, "notes", per_page=NOTES_PAGE)
+        return (note for note in found if note["author"]["id"] == self.me)
+
+    def issue_exists(self, issue):
+        return self.find("the issue", "issues", issue) is not None
 
     def ensure_note(self, issue, text):
         """Writes the note once, also when an earlier run stopped before it."""

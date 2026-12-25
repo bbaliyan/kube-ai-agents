@@ -68,6 +68,8 @@ class Server(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
     def log_message(self, *_):
         pass
 
@@ -80,6 +82,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(name, value)
         self.end_headers()
         self.wfile.write(data)
+
+    def truncate(self, chunked):
+        """An answer that stops early."""
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header(*(("Transfer-Encoding", "chunked") if chunked else ("Content-Length", "100")))
+        self.end_headers()
+        self.wfile.write(b"64\r\nhalf" if chunked else b"half")
 
     def body(self):
         return self.rfile.read(int(self.headers.get("Content-Length") or 0))
@@ -116,6 +126,8 @@ class GitLabMock:
                 mock.calls.append((self.command, "/".join(path)))
                 for (method, prefix), status in mock.fail.items():
                     if self.command == method and "/".join(path[2:]).startswith(prefix):
+                        if status == "truncated":
+                            return self.truncate(chunked=True)
                         return self.answer(status, {}, Location="https://elsewhere.example.test/")
                 status, answer = mock.api(self.command, path, parse_qs(parts.query), body)
                 return self.answer(status, answer)
@@ -178,10 +190,15 @@ class GitLabMock:
                     if item["source_branch"] == query["source_branch"][0] and query["state"][0] in ("all", item["state"])
                     and query.get("author_id", [str(item["author"]["id"])]) == [str(item["author"]["id"])]])
             case ["POST", "merge_requests"]:
+                if any((item["state"], item["source_branch"], item.get("target_branch")) ==
+                       ("opened", body["source_branch"], body["target_branch"]) for item in self.merge_requests):
+                    return 409, {}
                 self.merge_requests.append(body | {
                     "iid": len(self.merge_requests) + 1, "state": "opened", "draft": body["title"].startswith("Draft: "),
                     "author": {"id": 900}, "source_project_id": 1, "target_project_id": 1})
                 return 201, self.merge_requests[-1]
+            case ["PUT", "merge_requests", _] if len(body["title"]) > 255:
+                return 400, {}
             case ["PUT", "merge_requests", iid]:
                 item = next(item for item in self.merge_requests if item["iid"] == int(iid))
                 item |= body | {"draft": body["title"].startswith("Draft: ")}
@@ -230,6 +247,8 @@ class GateMock:
             def do_GET(self):
                 mock.requests.append((self.path, dict(self.headers)))
                 status, body = mock.answers.pop(0) if len(mock.answers) > 1 else mock.answers[0]
+                if status == "truncated":
+                    return self.truncate(chunked=body)
                 self.answer(status, body, Location="https://elsewhere.example.test/")
 
         self.server = Server(Requests)
@@ -278,7 +297,8 @@ if name == "kubectl":
             state["lease"] = [lease, json.loads(flags["patch"])]
             done({})
 else:
-    if flags["atespace"] != "demo" or "preview" not in flags or not flags.get("token-file"):
+    if flags["atespace"] != "demo" or "preview" not in flags or not flags.get("token-file") \
+            or flags.get("endpoint") != "dns:///api.substrate.svc:443":
         done(error="rpc error: code = PermissionDenied desc = x")
     match words:
         case ["create", "actor", actor]:

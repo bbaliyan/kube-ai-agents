@@ -19,16 +19,22 @@ from .cluster import Cluster
 from .errors import Refused
 from .git import Repo
 from .gitlab import GitLab
-from .rebuild import AUTHOR_EMAIL, AUTHOR_NAME, commit_message
+from .isolation import limit_job
+from .rebuild import AUTHOR_EMAIL, AUTHOR_NAME, commit_message, rebuilt_tree
+
+MAX_TITLE = 255
 
 
-def import_commit(repo, path, base, task, max_bytes):
+def import_commit(repo, path, base, task, max_bytes, max_object_bytes):
     if os.path.getsize(path) > max_bytes:
         raise Refused("the rebuilt commit is too large")
     with open(path, "rb", buffering=0) as pack:
         objects = repo.import_pack(
             pack, "--strict", f"--max-input-size={max_bytes}", failure="the pack of the rebuilt commit is not valid")
-    commits = [name for name, (kind, _) in repo.describe(objects).items() if kind == "commit"]
+    found = repo.describe(objects)
+    if any(size > max_object_bytes for _, size in found.values()):
+        raise Refused("the rebuild holds an object that is too large")
+    commits = [name for name, (kind, _) in found.items() if kind == "commit"]
     if len(commits) != 1:
         raise Refused("the rebuild must give one commit")
     person = re.escape(f"{AUTHOR_NAME} <{AUTHOR_EMAIL}>") + r" [0-9]{1,10} \+0000"
@@ -39,24 +45,31 @@ def import_commit(repo, path, base, task, max_bytes):
     return commits[0]
 
 
-def find_merge_request(gitlab, branch):
-    """The open merge request of the task, or None before the first publish."""
+def check_tree(repo, base, commit, rules):
+    """The rules read the changes. This also refuses what is no change for them, such as other permission bits."""
+    if rebuilt_tree(repo, base, accepted_changes(repo, base, commit, rules)) != repo.tree(commit):
+        raise Refused("the rebuilt commit changes more than its files")
+
+
+def find_merge_request(gitlab, branch, seen=None):
+    """The open merge request of the task, or None before the first publish. `seen` must still be open."""
     requests = gitlab.my_merge_requests(branch)
     if any(item["state"] != "opened" for item in requests):
         raise Refused("the merge request of this task is merged or closed. Start a new task")
+    if seen and seen["iid"] not in [item["iid"] for item in requests]:
+        raise Refused(f"the merge request !{seen['iid']} of this task is gone")
+    if not requests and (others := gitlab.merge_requests(branch, state="opened")):
+        # GitLab opens no second one for the same branches.
+        raise Refused(f"another person opened !{others[0]['iid']} for the branch of the task. Close it first")
     return requests[0] if requests else None
-
-
-def branch_commit(gitlab, branch):
-    found = gitlab.find("the branch of the task", "repository", "branches", branch)
-    return found["commit"] if found else None
 
 
 def published_commit(gitlab, branch, base, merge_request):
     """The commit of an earlier publish, or an empty string."""
-    commit = branch_commit(gitlab, branch)
-    if not commit:
+    found = gitlab.find("the branch of the task", "repository", "branches", branch)
+    if not found:
         return ""
+    commit = found["commit"]
     if not merge_request:
         raise Refused("the branch of the task exists, but this pipeline opened no merge request for it. Delete the branch")
     # An amend or a rebase keeps the author and changes the committer.
@@ -70,16 +83,18 @@ def make_drafts(gitlab, branch):
     for item in gitlab.merge_requests(branch, state="opened"):
         if not item["draft"]:
             gitlab.call(
-                "the change to a draft", "merge_requests", item["iid"], method="PUT", body={"title": f"Draft: {item['title']}"})
+                "the change to a draft", "merge_requests", item["iid"], method="PUT",
+                body={"title": f"Draft: {item['title']}"[:MAX_TITLE]})
 
 
 def replace_commit(repo, gitlab, branch, before, commit, still_open):
     """Pushes `commit`. Returns the undo, which has already run when this fails."""
     def put_back():
-        # A push that GitLab refused, or a later commit of a person, leaves nothing to undo.
-        tip = branch_commit(gitlab, branch)
-        if tip and tip["id"] == commit:
+        # The lease protects a later commit of a person. The job then reports why the publish failed, not this.
+        try:
             repo.push(gitlab.remote, before, branch, expected=commit)
+        except Refused:
+            print("The branch was not put back. It moved, or GitLab refused the push.")
 
     with ExitStack() as undo:
         still_open()
@@ -107,6 +122,7 @@ def open_merge_request(gitlab, branch, task, spec):
 def main():
     # A canceled job gets this signal. The exit runs the undo.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    limit_job()
     task = settings.task_id()
     cluster = Cluster.from_environment()
     spec = cluster.open_task(task)
@@ -120,19 +136,22 @@ def main():
     def still_open():
         """A person can merge or close the request, and the clean-up can close the task, while this runs."""
         cluster.open_task(task)
-        find_merge_request(gitlab, branch)
+        find_merge_request(gitlab, branch, seen=merge_request)
 
     with tempfile.TemporaryDirectory() as work:
         repo = Repo(os.path.join(work, "repo"))
         repo.fetch_commit(gitlab.remote, base)
-        commit = import_commit(repo, "rebuild/pack", base, task, settings.number("TASK_MAX_BUNDLE_BYTES", 20 << 20))
-        accepted_changes(repo, base, commit, rules)
+        commit = import_commit(
+            repo, "rebuild/pack", base, task, settings.number("TASK_MAX_BUNDLE_BYTES", 20 << 20), rules.max_blob_bytes)
+        check_tree(repo, base, commit, rules)
         if before:
             repo.fetch_published(gitlab.remote, before)
         make_drafts(gitlab, branch)
         with replace_commit(repo, gitlab, branch, before, commit, still_open) as undo:
             merge_request = merge_request or open_merge_request(gitlab, branch, task, spec)
             undo.pop_all()
-    for issue in (audit_issue, spec["ticket"]):
-        gitlab.ensure_note(issue, f"Task `{task}`: merge request !{merge_request['iid']}")
+    note = f"Task `{task}`: merge request !{merge_request['iid']}"
+    gitlab.ensure_note(audit_issue, note)
+    if gitlab.issue_exists(spec["ticket"]):
+        gitlab.ensure_note(spec["ticket"], note)
     print(f"The merge request !{merge_request['iid']} is up to date.")

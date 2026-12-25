@@ -161,6 +161,11 @@ class Start(WorldCase):
         self.cluster.change(fail={"kubectl create": "after:timeout"})
         self.refused("start", "record")
         self.assertEqual(self.cluster.read()["actors"], {})
+        self.assertEqual([note["issue"] for note in self.gitlab.notes.values()], [1])
+
+    def test_the_address_of_agent_substrate(self):
+        for address in ("api.ate-system.svc:443", "dns:///x:443 --token=x", "dns:///x"):
+            self.refused("start", "TASK_ATE_ENDPOINT", TASK_ATE_ENDPOINT=address)
 
     def test_an_actor_that_already_runs_is_removed(self):
         self.cluster.change(new_state="ACTOR_STATE_RUNNING")

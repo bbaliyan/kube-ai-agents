@@ -40,7 +40,7 @@ class WorldCase(TestCase):
             "TASK_ID_TOKEN": token or self.token(), "TASK_GITLAB_URL": self.gitlab.url, "TASK_CA_FILE": self.ca,
             "TASK_CONTROL_PROJECT_ID": "20", "TASK_CONTROL_REF": "main", "TASK_INSTANCE": "demo", "TASK_NAMESPACE": "demo-ns",
             "TASK_PROJECT": "group/repo", "TASK_GITLAB_TOKEN_FILE": self.file("token"), "TASK_AUDIT_ISSUE": "1",
-            "TASK_BASE_HOST": "tasks.example.test", "TASK_TICKET": "7", "TASK_ID": TASK, "TASK_GATE_URL": self.gate.url,
+            "TASK_ATE_ENDPOINT": "dns:///api.substrate.svc:443", "TASK_BASE_HOST": "tasks.example.test", "TASK_TICKET": "7", "TASK_ID": TASK, "TASK_GATE_URL": self.gate.url,
         } | variables
         return subprocess.run(
             ["task-tools", name], cwd=self.file("job"), env=env, text=True, capture_output=True, check=False, timeout=60)

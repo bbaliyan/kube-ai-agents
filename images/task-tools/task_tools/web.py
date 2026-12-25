@@ -1,5 +1,6 @@
 """HTTP with the rules of every step: no redirect, no proxy, a size limit and a time limit."""
 
+import http.client
 import ssl
 import time
 import urllib.error
@@ -33,8 +34,10 @@ def request(url, *, method="GET", headers=None, data=None, ca_file="", max_bytes
                     raise Refused("the answer of the server is too large")
                 if time.monotonic() > end:
                     raise Refused("the server took too long")
+            if answer.length:
+                raise Refused("the answer of the server stopped early")
             return answer.status, bytes(body)
-    except OSError as error:
+    except (OSError, http.client.HTTPException) as error:
         raise Refused(f"the server cannot be reached ({type(error).__name__})") from None
 
 

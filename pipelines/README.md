@@ -51,13 +51,29 @@ Use one runner for each step, with its own tag. Make each one protected, locked 
 | `task-push` | publish | Yes: `api`, `write_repository`, role Developer | GitLab, the Kubernetes API |
 
 - Mount the GitLab token as the file `/var/run/task/gitlab/token`. Use the token of a bot. Do not use a CI/CD variable: every job of the project gets it.
-- `task-start` needs a token for Agent Substrate, with the audience `api.ate-system.svc`, as the file `/var/run/ate/token`. Use a projected service account token. The account also needs the role `editor` in the atespace, and in the namespace of Agent Substrate the right to read the Service `api`, to list Pods and to forward a port to a Pod.
+- `task-start` needs a token for Agent Substrate, with the audience `api.ate-system.svc`, as the file `/var/run/ate/token`. Use a projected service account token. See [The way to Agent Substrate](#the-way-to-agent-substrate).
 - Limit the CPU, the memory and the ephemeral storage of every pod.
 - If GitLab has a private CA, mount it and set `ca-file`.
 
+### The way to Agent Substrate
+
+`task-start` calls the Service `api` of Agent Substrate. `ate-endpoint` is its address. A NetworkPolicy of Agent Substrate admits only pods in a namespace with the label `ate.dev/api-access=true`.
+
+1. Put the runner pods of `task-start` in their own namespace with this label. Give the label to no other runner namespace.
+2. Give the accounts these rights and no others:
+
+| Account | Kubernetes, in the namespace of the instance | Role in the atespace |
+|---|---|---|
+| start | `create`, `list` on `agenttasks`; `get` on the ConfigMap `<instance>-task` | `editor` |
+| publish | `get` on `agenttasks` | none |
+
+`kubectl-ate` also lists ClusterTrustBundles, to verify the server. Default Kubernetes RBAC allows this for every service account.
+
+> **Warning:** never give an account of a pipeline `pods/portforward`, or `list` on pods, in the namespace of Agent Substrate. A forward to a pod of `atenet-egress` reaches listeners that trust each caller, and they give out the credentials of every actor.
+
 ### The network of fetch and rebuild
 
-Every pod needs GitLab, because the runner moves the artifacts in the pod of the job. So a NetworkPolicy cannot block the Git address for *fetch* and *rebuild*, and both hold the job token. This is safe only when all of these are true:
+Every pod needs GitLab, because the runner moves the artifacts in the pod of the job. So a NetworkPolicy cannot block the Git address for *fetch* and *rebuild*, and both hold the job token. All of these must be true:
 
 - A NetworkPolicy allows *rebuild* to reach GitLab and DNS, and *fetch* also port 8081 of the gate. It allows no Kubernetes API, no API of Agent Substrate and no other address.
 - The pods have no service account token (`automountServiceAccountToken: false`).
@@ -97,7 +113,7 @@ Four jobs run one after the other: *base*, *fetch*, *rebuild* and *push*.
 - *base* reads the record and gets the base commit from GitLab.
 - *fetch* gets the bundle from the gate, with a limit on size and time. It follows no redirect.
 - *rebuild* makes one clean commit. It is described below.
-- *push* reads the record again and gets the base from GitLab again. It takes only the new objects from *rebuild*, and checks the commit and every change again. Then it pushes `agent/<task>` and opens a draft merge request.
+- *push* reads the record again and gets the base from GitLab again. It takes only the new objects from *rebuild*, and checks the commit and every change again. It also builds the expected tree itself, and the commit must have exactly this tree. Then it pushes `agent/<task>` and opens a draft merge request.
 
 A new publish replaces the commit on the branch. Every open merge request of the branch becomes a draft before the push and again after it, also one that a person opened. This is not a lock: use a blocking manual job at the end of the pipeline of the branch.
 
@@ -106,8 +122,11 @@ A new publish replaces the commit on the branch. Every open merge request of the
 - Its merge request is merged or closed, or the task is closed.
 - A person pushed to the branch, amended the commit or rebased it.
 - The branch exists, but *push* opened no merge request for it. Then someone else made the branch. Look at it and delete it.
+- Another person opened a merge request for the branch before the first publish. The message names it. Close it.
 
 It checks the task and the merge request immediately before the push and again after it. If one of them ended in between, *push* puts the previous commit back. Each push names the commit that it replaces, so GitLab refuses it when the branch moved.
+
+One limit: a person who writes the name and the address of the agent into a commit on the base looks like the agent. The next publish replaces this commit.
 
 The pipelines need the right to force a push to `agent/*`. GitLab allows it for a Developer when the branch is not protected.
 

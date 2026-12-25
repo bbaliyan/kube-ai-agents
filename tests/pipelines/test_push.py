@@ -8,9 +8,9 @@ from world import PublishCase
 class HostileRebuild(PublishCase):
     """push does not trust what rebuild hands over."""
 
-    def hand_over(self, *commits):
+    def hand_over(self, *commits, extra=()):
         self.prepare()
-        names = []
+        names = list(extra)
         for commit in commits:
             names += [line.split()[0] for line in self.actor.git("rev-list", "--objects", commit, f"^{self.actor.base}").splitlines()]
         pack = subprocess.run(["git", "pack-objects", "--quiet", "--stdout"], input="".join(f"{n}\n" for n in names).encode(),
@@ -77,6 +77,29 @@ class HostileRebuild(PublishCase):
         self.hand_over(self.forge({f"src/{number}": "x" * 1000 for number in range(5)}))
         self.refused("push", "too large together", TASK_MAX_TOTAL_BYTES="4999")
         self.ok("push", TASK_MAX_TOTAL_BYTES="5000")
+
+    def test_a_change_that_the_rules_do_not_see(self):
+        """Other permission bits of a protected file, and an empty directory of the base that is gone."""
+        def entries(treeish):
+            lines = (line.split(maxsplit=3) for line in self.actor.git("ls-tree", treeish).splitlines())
+            return [(mode, name, item) for mode, _, item, name in lines]
+
+        root = [("100664" if name == "CODEOWNERS" else mode, name, item) for mode, name, item in entries(self.forge({"src/app.py": "x\n"}))]
+        self.hand_over(self.forge({}, tree=self.actor.raw_tree(root)))
+        self.refused("push", "changes more than its files")
+        self.assertIsNone(self.branch())
+
+    def test_a_large_object_that_no_file_uses(self):
+        """300 MiB of zeros in a pack of 300 kB."""
+        commit, big = self.forge({"src/app.py": "x\n"}), self.actor.blob(bytes(300 << 20))
+        self.hand_over(commit, extra=[big])
+        self.refused("push", "an object that is too large")
+        self.assertIsNone(self.branch())
+
+    def test_the_step_limits_itself(self):
+        self.hand_over(self.forge({"src/app.py": "x\n"}))
+        self.assertNotEqual(self.step("push", TASK_MEMORY_BYTES=str(20 << 20)).returncode, 0)
+        self.assertIsNone(self.branch())
 
     def test_a_large_file(self):
         self.hand_over(self.forge({"src/big": "x" * 5000}))

@@ -4,7 +4,8 @@ Why a program: one transaction over GitLab, Agent Substrate and Kubernetes, with
 rollback after a failure. No declarative tool spans the three.
 
 The record comes last, because it opens the task. The gate wakes no actor without a record, so an actor never runs
-before its egress policy exists. When a step fails, the actor and the notes are removed. When the run is killed, the
+before its egress policy exists. When a step fails, the actor and the notes are removed. The
+audit note stays when it is not known whether the record exists. When the run is killed, the
 clean-up removes the actor, because it has no record.
 """
 
@@ -18,7 +19,7 @@ from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 
 from . import settings
-from .cluster import Cluster
+from .cluster import Cluster, ClusterError
 from .errors import Refused
 from .gitlab import GitLab
 from .identity import person_of_this_job
@@ -126,7 +127,7 @@ def main():
 
     task = "t" + secrets.token_hex(6)
     actor = f"{task}-{base}"
-    with ExitStack() as undo:
+    with ExitStack() as undo, ExitStack() as undo_audit:
         # Before the call: a call that times out can still make the actor.
         undo.callback(cluster.delete_actor, actor)
         uid = cluster.create_actor(actor, config["template"])
@@ -136,8 +137,15 @@ def main():
             "expiresAt": (datetime.now(UTC) + lifetime).strftime("%Y-%m-%dT%H:%M:%SZ"), "ticket": ticket,
             "ticketHash": "sha256:" + hashlib.sha256(text.encode()).hexdigest(), "model": config["model"], "image": config["image"],
         }
-        for issue, note in ((audit_issue, audit_note(task, spec, recorded_text)), (ticket, ticket_note(task, spec, host))):
-            undo.callback(gitlab.delete_note, issue, gitlab.add_note(issue, note))
-        cluster.create_task(task, spec)
+        undo_audit.callback(gitlab.delete_note, audit_issue, gitlab.add_note(audit_issue, audit_note(task, spec, recorded_text)))
+        undo.callback(gitlab.delete_note, ticket, gitlab.add_note(ticket, ticket_note(task, spec, host)))
+        # A call without an answer can still make the record, and every record needs its audit note.
+        remove_audit_note = undo_audit.pop_all()
+        try:
+            cluster.create_task(task, spec)
+        except ClusterError as error:
+            if error.is_certain:
+                remove_audit_note.close()
+            raise
         undo.pop_all()
     print(f"The task {task} is open. Its link is on the ticket.")

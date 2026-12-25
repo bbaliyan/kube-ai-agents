@@ -8,6 +8,9 @@ from datetime import UTC, datetime
 from . import settings
 from .errors import Refused
 
+# The API server gives these when it did not store the object. After any other error it can exist.
+CERTAIN = {"AlreadyExists", "BadRequest", "Forbidden", "Invalid", "NotFound", "Unauthorized"}
+
 
 def _run(command, what, data=None):
     try:
@@ -25,17 +28,18 @@ def _run(command, what, data=None):
 class ClusterError(Refused):
     def __init__(self, what, reason):
         super().__init__(f"{what}: {reason}")
-        self.reason = reason
+        self.reason, self.is_certain = reason, reason in CERTAIN
 
 
 class Cluster:
-    def __init__(self, namespace, atespace, token_file):
-        self.namespace, self.atespace, self.token_file = namespace, atespace, token_file
+    def __init__(self, namespace, atespace, endpoint, token_file):
+        self.namespace, self.atespace, self.endpoint, self.token_file = namespace, atespace, endpoint, token_file
 
     @classmethod
     def from_environment(cls):
         return cls(
             settings.text("TASK_NAMESPACE", pattern=r"[a-z0-9]([a-z0-9-]*[a-z0-9])?"), settings.instance(),
+            settings.text("TASK_ATE_ENDPOINT", "dns:///api.ate-system.svc:443", r"dns:///[a-z0-9.-]+:[0-9]+"),
             settings.text("TASK_ATE_TOKEN_FILE", "/var/run/ate/token"),
         )
 
@@ -43,8 +47,10 @@ class Cluster:
         return _run(["kubectl", f"--namespace={self.namespace}", "--request-timeout=60s", *args], what, data)
 
     def ate(self, what, *args, data=None):
-        return _run(
-            ["kubectl-ate", "--preview", f"--token-file={self.token_file}", *args, f"--atespace={self.atespace}"], what, data)
+        # Without --endpoint, kubectl-ate forwards a port to a pod. That right also opens the gateway that gives out the
+        # credentials of every actor, so no account of a pipeline has it.
+        client = ["kubectl-ate", "--preview", f"--endpoint={self.endpoint}", f"--token-file={self.token_file}"]
+        return _run([*client, *args, f"--atespace={self.atespace}"], what, data)
 
     def instance_config(self):
         name = f"{self.atespace}-task"
