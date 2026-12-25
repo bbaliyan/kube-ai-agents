@@ -284,7 +284,7 @@ run "repair" {
   }
 }
 
-# What the provider can only report, a person removes. The next run needs it: it proves the rights of a Developer.
+# What the provider can only report, a person removes.
 run "the_manual_steps" {
   module { source = "./call" }
   variables {
@@ -299,6 +299,22 @@ run "the_manual_steps" {
   assert {
     condition     = alltrue([for status in values(output.status) : status == 204])
     error_message = "The manual steps failed: ${jsonencode(output.status)}"
+  }
+}
+
+# GitLab took the Developer out of the projects too, when the person left the group.
+run "apply_again" {
+  module { source = "../../tofu/gitlab-task-agents" }
+  providers = { gitlab = gitlab, gitlab.bot = gitlab.bot }
+  variables {
+    maintainers      = { team-maintainer = run.users.ids["team-maintainer"] }
+    developers       = { team-developer = run.users.ids["team-developer"] }
+    group_members    = { root = { id = run.users.ids["root"], role = "owner" }, team-accepted = { id = run.users.ids["team-accepted"], role = "reporter" } }
+    repository_files = {}
+  }
+  assert {
+    condition     = length(output.other_members) + length(output.other_rules) == 0
+    error_message = "The outputs still name somebody: ${jsonencode([output.other_members, output.other_rules])}"
   }
 }
 

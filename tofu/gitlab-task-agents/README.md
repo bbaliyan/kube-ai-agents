@@ -147,6 +147,9 @@ The provider sees only what it made. The module reports the rest as a warning of
 
 Run it on a schedule, so that you see a new member soon.
 
+**After you remove a person from the group, run the apply again.** GitLab can remove their roles in the projects too: the API
+does it by default, and the web form does it when you select "Also remove direct user membership from subgroups and projects".
+
 GitLab Free cannot change the levels of a branch rule, so the provider deletes the rule and makes it again. A second rule,
 `mai*`, lets nobody in and stays. So `main` is closed in between. Do not remove this rule.
 
