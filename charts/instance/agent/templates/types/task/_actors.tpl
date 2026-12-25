@@ -11,6 +11,8 @@ ServiceAccount, proxy the address of the access proxy. The proxy needs its full 
 The one template of a task instance, as JSON. The chart makes no actor: the start job makes one for each task, from the
 ConfigMap <name>-task. An actor reaches the access proxy and nothing else, and it holds no credential.
 There is no golden snapshot: each actor clones the base commit that its own name gives, and no two tasks share memory.
+The wakeup probe sends no login and needs a 200, but OpenCode tells its state only on /api/health, behind the login. So it
+probes / and a client must retry an answer 503 with Retry-After, which OpenCode can give just after the first start.
 */ -}}
 {{- define "agent.taskActors" -}}
 {{- $p := .Values.agent -}}

@@ -364,6 +364,7 @@ The agent is not trusted. These rules hold also when a ticket or a file takes ov
 - The chart makes the actor template and no actor. A pipeline makes one actor and one [task record](#task-record) for each task.
 - No snapshot is shared. Each actor starts from the image and clones the repo at the commit in its own name.
 - [Idle suspend](#actors-of-tasks) stops an actor when its record is gone, has expired or names another actor. It also stops an actor that is awake for `maxActiveMinutes`. You cannot turn it off.
+- An actor can answer 503 with `Retry-After` for a short time after its first start. A client must send the request again.
 - The three pipeline accounts have separate rights. The chart refuses one account for two uses. None of them can forward a port in the namespace of the control plane, so they call `kubectl-ate` with `--endpoint dns:///api.<control plane namespace>.svc:443`.
 
 To add one:
