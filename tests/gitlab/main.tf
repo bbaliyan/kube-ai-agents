@@ -1,5 +1,5 @@
-# A consumer without administrator rights: an Owner of the group, whose repo and bot exist. run.sh applies it and wants an
-# empty second plan, which `tofu test` cannot assert.
+# A consumer without administrator rights: an Owner of the group, whose repo and bot exist. run.sh applies it,
+# and asserts what `tofu test` cannot: an empty second plan, and what is left after the destroy.
 terraform {
   required_providers {
     gitlab = {
@@ -32,6 +32,16 @@ provider "gitlab" {
 import {
   to = module.tasks.gitlab_project.this["repository"]
   id = "${var.group}/demo"
+}
+
+# A person who is a member of the repo already.
+import {
+  to = module.tasks.gitlab_project_membership.people["repository/${var.user_ids["existing-maintainer"]}"]
+  id = "${data.gitlab_project.existing.id}:${var.user_ids["existing-maintainer"]}"
+}
+
+data "gitlab_project" "existing" {
+  path_with_namespace = "${var.group}/demo"
 }
 
 module "tasks" {

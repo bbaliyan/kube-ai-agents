@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Starts a GitLab of its own in Docker, runs `tofu test` against it, then removes it.
 # Why a script: a server, a test and a clean-up in order need a sequence, and no declarative tool gives one.
-# Needs docker, tofu and curl, and about 4 GB of memory. GITLAB_VERSION picks another release.
+# Needs docker, tofu, curl and jq, and about 4 GB of memory. GITLAB_VERSION picks another release.
 # Run: tests/gitlab/run.sh
 set -euo pipefail
 
@@ -46,20 +46,45 @@ echo "GitLab answered after $((SECONDS - started)) seconds, with $(docker stats 
 started=$SECONDS
 export GITLAB_BASE_URL="$url/api/v4/" GITLAB_TOKEN="$token" TF_VAR_gitlab_url="$url" TF_VAR_token="$token"
 tofu -chdir="$here/people" apply -no-color -auto-approve -state="$work/people.tfstate" >"$work/people.log" || { cat "$work/people.log" >&2; exit 1; }
-tokens="$(tofu -chdir="$here/people" output -json -state="$work/people.tfstate" tokens)"
+TF_VAR_tokens="$(tofu -chdir="$here/people" output -json -state="$work/people.tfstate" tokens)"
+TF_VAR_user_ids="$(tofu -chdir="$here/people" output -json -state="$work/people.tfstate" user_ids)"
+export TF_VAR_tokens TF_VAR_user_ids
 
-# The two parts use different groups, so they run at the same time.
-consumer() {
-  export TF_VAR_tokens="$tokens"
-  tofu -chdir="$here" apply -no-color -auto-approve -state="$work/consumer.tfstate" || return 1
-  # The exit code is 2 when the plan has a change.
-  tofu -chdir="$here" plan -no-color -detailed-exitcode -state="$work/consumer.tfstate" || { echo "The second plan is not empty" >&2; return 1; }
-  tofu -chdir="$here" destroy -no-color -auto-approve -state="$work/consumer.tfstate"
+want() { # what it means, path of the API, jq condition
+  local body
+  body="$(curl --silent --show-error --max-time 60 --header "PRIVATE-TOKEN: $token" "$url/api/v4/$2")"
+  jq -e "$3" <<<"$body" >/dev/null || { echo "Wrong: $1. GitLab says: $body" >&2; return 1; }
 }
-consumer >"$work/consumer.log" 2>&1 &
-consumer_pid=$!
+work_is_there() { # group
+  want "the commit is gone" "projects/$1%2Fdemo/repository/commits?ref_name=main" 'any(.title == "Initial commit")' &&
+    want "the issue is gone" "projects/$1%2Fdemo/issues?state=opened" 'any(.title == "Work")' &&
+    want "the audit issue is not closed" "projects/$1%2Fdemo/issues?state=closed" 'any(.title == "Audit record of the task agents")' &&
+    want "a text is gone" "projects/$1%2Fdemo" '.description == "The work of the team" and .merge_commit_template == "merge %{title}"
+      and .squash_commit_template == "squash %{title}" and .suggestion_commit_message == "suggestion"'
+}
+# The parts use different groups, so they run at the same time.
+consumer() { # group, archived or kept
+  export TF_VAR_group="$1"
+  local state="$work/$1.tfstate"
+  tofu -chdir="$here" apply -no-color -auto-approve -state="$state" || return 1
+  # The exit code is 2 when the plan has a change.
+  tofu -chdir="$here" plan -no-color -detailed-exitcode -state="$state" || { echo "The second plan is not empty" >&2; return 1; }
+  if [ "$2" = kept ]; then tofu -chdir="$here" state rm -state="$state" 'module.tasks.gitlab_project.this["repository"]' || return 1; fi
+  tofu -chdir="$here" destroy -no-color -auto-approve -suppress-forget-errors -state="$state" || return 1
+  work_is_there "$1" || return 1
+  if [ "$2" = kept ]; then
+    want "the repo is archived" "projects/$1%2Fdemo" '.archived == false and .marked_for_deletion_on == null'
+  else
+    want "the repo is not archived" "projects/$1%2Fdemo" '.archived and .marked_for_deletion_on == null'
+  fi
+}
+consumer existing archived >"$work/existing.log" 2>&1 &
+existing_pid=$!
+consumer kept kept >"$work/kept.log" 2>&1 &
+kept_pid=$!
 failed=0
 tofu -chdir="$here" test -no-color || failed=1
-if wait "$consumer_pid"; then echo "The consumer without administrator rights has an empty second plan, and the destroy works"; else cat "$work/consumer.log" >&2; failed=1; fi
+if wait "$existing_pid"; then echo "consumer existing: pass"; else cat "$work/existing.log" >&2; failed=1; fi
+if wait "$kept_pid"; then echo "consumer kept: pass"; else cat "$work/kept.log" >&2; failed=1; fi
 echo "The tests took $((SECONDS - started)) seconds, and GitLab has $(docker stats --no-stream --format '{{.MemUsage}}' "$container")"
 [ "$failed" = 0 ]

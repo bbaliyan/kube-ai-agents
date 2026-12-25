@@ -42,6 +42,14 @@ resource "gitlab_project" "existing" {
   suggestion_commit_message = "suggestion"
 }
 
+resource "gitlab_project_membership" "existing" {
+  for_each = gitlab_project.existing
+
+  project      = each.value.id
+  user_id      = gitlab_user.this["existing-maintainer"].id
+  access_level = "developer"
+}
+
 resource "gitlab_project_issue" "existing" {
   for_each = gitlab_project.existing
 

@@ -163,7 +163,7 @@ When the ticket is deleted, the notices go to the audit issue.
 
 ### The schedule
 
-A schedule stops when its owner is blocked or leaves. So make a service account and let it own the schedule. GitLab has service accounts on the free tier from release 18.11. Before that, use a normal user that belongs to the platform team. The owner needs the right to merge into `main` of the control project.
+A schedule stops when its owner is blocked or leaves. So make a service account and let it own the schedule. GitLab has service accounts on the free tier from release 18.11, but the image `gitlab-ce` 18.11.0 does not have them. Without them, use a normal user that belongs to the platform team. The owner needs the right to merge into `main` of the control project.
 
 ### The alert
 
