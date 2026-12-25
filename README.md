@@ -990,6 +990,8 @@ Change `agents.<key>.namespace`, and make the new namespace with its labels and 
 3. Let Argo CD sync, and wait until the Application `<name>` is gone.
 4. Verify that `substrate-atespaces` is healthy. Its Job deletes the atespace if it is empty.
 5. Delete the Role and the RoleBinding of the deployment account, which stay: `kubectl delete role,rolebinding <name>-deployer -n <namespace>`. Nothing uses them now, but a new instance with the same key would get their rights.
+6. If the type is `task`, the rights of the pipeline accounts stay too. Delete them: `kubectl delete role,rolebinding <name>-task-start <name>-task-publish <name>-task-clean-up -n <namespace>`.
+7. If another task instance stays, delete the records of this one: `kubectl delete agenttasks --all -n <namespace>`.
 
 Argo CD changes the list of the operator only when the Applications of the instance are gone. So the account keeps its role until the hook ends.
 
