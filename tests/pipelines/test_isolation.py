@@ -47,14 +47,32 @@ class Isolation(TestCase):
         result = self.run_step(TASK_WORK="/tmp")
         self.assertEqual((result.returncode, result.stderr), (1, "REFUSED: the file system filter does not work here\n"))
 
+    def test_the_first_version_of_landlock_isolates_too(self):
+        """The rights of version 1 on this kernel. `refer` and `truncate` came later."""
+        code = (
+            f"import sys\nsys.path.insert(0, {sys.path[0]!r})\nfrom task_tools import isolation, rebuild\n"
+            "isolation.landlock_version = lambda: 1\nrebuild.main()")
+        result = self.run_step(sys.executable, "-c", code)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertIn("Landlock version 1\n", result.stdout)
+        with open(self.file("job/rebuild/probe")) as file:
+            self.assertIn("environments 0\nwrite EACCES\nread EACCES", file.read())
+
+    def test_only_the_rights_that_the_kernel_knows_are_named(self):
+        for version, later in ((1, set()), (2, {"refer"}), (3, {"refer", "truncate"}), (9, {"refer", "truncate"})):
+            with (self.subTest(version=version), patch("task_tools.isolation.landlock_version", return_value=version),
+                  patch("os.execvpe") as run, patch.dict(os.environ)):
+                enter("rebuild", read=(), write=self.file("out"))
+                kind, _, rights = run.call_args.args[1][3].partition(":")
+                self.assertEqual((kind, set(rights.split(",")) & {"refer", "truncate", "execute"}), ("fs", later | {"execute"}))
+
     def test_a_kernel_without_landlock_is_refused(self):
         code = (
             "import errno, os, seccomp\nrules = seccomp.SyscallFilter(defaction=seccomp.ALLOW)\n"
             "rules.add_rule(seccomp.ERRNO(errno.ENOSYS), 'landlock_create_ruleset')\nrules.load()\n"
             "os.execvp('task-tools', ['task-tools', 'rebuild'])")
         result = self.run_step(sys.executable, "-c", code, "ignored")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("landlock", result.stderr)
+        self.assertEqual((result.returncode, result.stderr[:36]), (1, "REFUSED: this kernel has no Landlock"))
         self.assertFalse(os.path.exists(self.file("job/rebuild/pack")))
 
     def test_the_program_itself_gets_no_token(self):

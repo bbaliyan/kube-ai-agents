@@ -169,6 +169,22 @@ class RefusedChanges(RebuildCase):
             with self.subTest(files=files):
                 self.refused_change(files, message)
 
+    def test_a_directory_in_place_of_an_entry_that_must_stay(self):
+        for path, message in (
+            ("src/module", "not a regular file"), ("src/link", "not a regular file"), ("src/AGENTS.md", "protected"),
+        ):
+            with self.subTest(path=path):
+                self.refused_change({path: None, f"{path}/a.py": "x\n"}, message)
+
+    def test_a_file_in_place_of_a_directory_with_an_empty_one(self):
+        """Git shows no change for `.github` here, because it is empty."""
+        project = self.project
+        empty = project.raw_tree([])
+        inner = project.raw_tree([("100644", "x.py", project.blob("x\n")), ("040000", ".github", empty)])
+        source = project.raw_tree([("040000", "a", inner)])
+        project.base = project.commit_tree(project.raw_tree([("040000", "src", source)]))
+        self.refused(project.commit({"src/a": "x\n"}, project.base), "a directory that still holds an entry")
+
     def test_paths_outside_the_list(self):
         for path in ("README.md", "Makefile", "srcx/a.py", "SRC/a.py", "lib/src/a.py", "src"):
             with self.subTest(path=path):

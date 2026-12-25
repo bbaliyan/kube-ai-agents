@@ -57,8 +57,15 @@ A NetworkPolicy cannot take all network from this step: the pod of a job needs G
 - **seccomp:** no process can open a socket.
 - **Landlock:** the processes can read `base/`, `fetch/` and the system, and write only `rebuild/` and a temporary directory. They cannot trace or read a process outside, such as the shell of the job.
 
-The program stops when a filter does not work. There is no way to turn this off. The node needs:
+The program stops when a filter does not work. There is no way to turn this off. The log shows the version of Landlock.
 
-- Linux 6.2 or later with Landlock turned on, or a distribution kernel with version 3 of its interface. Verify that `landlock` is in `/sys/kernel/security/lsm`.
+Two things stay possible. Both can only make this job fail:
+
+- The processes can send a signal to the shell of the job, and change the mode and the time of the files of the job.
+- With version 1 or 2 of Landlock (Linux before 6.2), they can also make files of the job empty. They still cannot read or write them.
+
+The node needs:
+
+- Linux 5.13 or later with Landlock turned on. Verify that `landlock` is in `/sys/kernel/security/lsm`.
 - A container runtime that allows the calls of Landlock. The default seccomp profile of containerd and Docker does. gVisor has no Landlock.
 - A native image. Under the emulation of another architecture (QEMU), the filters do not load, so the program refuses to run. This is expected.

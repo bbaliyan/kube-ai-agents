@@ -110,6 +110,9 @@ def _write(repo, reader, base, nested):
             mode, item = entries.pop(name, (ABSENT, ""))
             if tree := _write(repo, reader, item if mode == TREE else None, inner):
                 entries[name] = (TREE, tree)
+        # A rule saw only the files of the old directory. It can also hold an empty one, such as `.github`.
+        if name in entries and entries[name][0] == TREE and any(change.new_mode != ABSENT for change in changes):
+            raise Refused("a file replaces a directory that still holds an entry")
         entries.update((name, (change.new_mode, change.blob)) for change in changes if change.new_mode != ABSENT)
     if not entries:
         return None

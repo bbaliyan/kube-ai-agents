@@ -16,7 +16,7 @@ from . import settings
 from .changes import Rules, accepted_changes
 from .errors import Refused
 from .git import Repo
-from .isolation import enter, limit_resources
+from .isolation import enter, limit_job
 from .trees import TreeReader, write_tree
 
 AUTHOR_NAME = "Task agent"
@@ -62,11 +62,16 @@ def import_bundle(repo, path, base, base_objects, rules, max_bytes, max_objects)
     return tip
 
 
-def write_commit(repo, base, changes, task):
+def rebuilt_tree(repo, base, changes):
     with TreeReader(repo) as reader:
         tree = write_tree(repo, reader, repo.tree(base), changes)
     if not tree:
         raise Refused("no file is left")
+    return tree
+
+
+def write_commit(repo, base, changes, task):
+    tree = rebuilt_tree(repo, base, changes)
     date = f"{int(time.time())} +0000"
     identity = {
         "GIT_AUTHOR_NAME": AUTHOR_NAME, "GIT_AUTHOR_EMAIL": AUTHOR_EMAIL, "GIT_AUTHOR_DATE": date,
@@ -97,11 +102,7 @@ def rebuild(base_pack, base, bundle, task, output, rules, max_bytes, max_objects
 
 def main():
     enter("rebuild", read=("base", "fetch"), write="rebuild")
-    limit_resources(
-        settings.number("TASK_CPU_SECONDS", 120),
-        settings.number("TASK_MEMORY_BYTES", 2 << 30),
-        settings.number("TASK_FILE_BYTES", 1 << 30),
-    )
+    limit_job()
     with open("base/commit") as file:
         base = file.read().strip()
     if not settings.COMMIT.fullmatch(base):
