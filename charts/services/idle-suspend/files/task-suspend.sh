@@ -12,6 +12,8 @@
 # Any other running actor gets the busy probe of idle-suspend.sh.
 #
 # A failed read is not a missing record: if the actors or the records cannot be read, the run fails and suspends nothing.
+# The same holds for a list that is only a part. The API server sends all records to a request with no limit, and kubectl-ate
+# reads every page of the actors.
 # An actor whose own data cannot be read, or whose suspend fails, does not stop the check of the others.
 set -euo pipefail
 
@@ -35,14 +37,15 @@ printf 'header = "Authorization: Bearer %s"\n' "$(cat "$API_ACCOUNT/token")" |
   curl -sS --fail-with-body --max-time 20 --cacert "$API_ACCOUNT/ca.crt" -K - -o "$WORK/records" \
     "$API_URL/apis/bbaliyan.github.io/v1alpha1/namespaces/$RECORD_NAMESPACE/agenttasks" || stop "the task records cannot be read"
 
-# One line for each running actor: its name, and why it must stop, "ok" or "error".
+# One line for each running actor: its name, and why it must stop, "ok" or "error". For the active limit, the UID and the
+# update time too.
 jq -nr --slurpfile actors "$WORK/actors" --slurpfile records "$WORK/records" --argjson limit "$MAX_ACTIVE_MINUTES" '
   # RFC 3339 to seconds, with a fraction and an offset. No output for another text.
   def seconds: strings | capture("^(?<time>\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d)([.]\\d+)?(Z|(?<sign>[+-])(?<h>\\d\\d):(?<m>\\d\\d))$")
     | (.time + "Z" | try fromdateiso8601 catch empty) - (if .sign then (.sign + "1" | tonumber) * ((.h | tonumber) * 3600 + (.m | tonumber) * 60) else 0 end);
   def one(what; kind): if length == 1 and (.[0] | type) == "object" and (.[0] | kind) then .[0] else error("the answer is not a list of " + what) end;
   ($actors | one("actors"; (.actors // []) | type == "array")) as $actorList
-  | ($records | one("records"; .kind == "AgentTaskList" and (.items | type) == "array")) as $recordList
+  | ($records | one("records"; .kind == "AgentTaskList" and (.items | type) == "array" and (.metadata.continue // "") == "")) as $recordList
   | ([$recordList.items[] | {key: .metadata.name, value: .}] | from_entries) as $byName
   | now as $now
   | $actorList.actors[]? | select(.status.state == "ACTOR_STATE_RUNNING") | .metadata as $actor
@@ -56,12 +59,12 @@ jq -nr --slurpfile actors "$WORK/actors" --slurpfile records "$WORK/records" --a
       elif ($actor.uid // "") == "" or $actor.uid != $record.spec.actorUID then "its task record is for another actor"
       elif ($expires[0] // 0) <= $now then "its task record is expired"
       elif $updated == [] then "error"
-      elif $now - $updated[0] >= $limit * 60 then "it is running for \($limit) minutes or more"
+      elif $now - $updated[0] >= $limit * 60 then "it is running for \($limit) minutes or more", "\($actor.uid) \($actor.updateTime)"
       else "ok" end] | @tsv' >"$WORK/plan" || stop "the actors or the task records are not valid"
 
 failed=0
 mkdir "$WORK/config"
-while IFS=$'\t' read -r -u 3 name reason; do
+while IFS=$'\t' read -r -u 3 name reason seen; do
   case "$reason" in
     ok) printf '%s/%s\n' "$ATESPACE" "$name" >>"$WORK/config/actors" ;;
     error)
@@ -69,6 +72,13 @@ while IFS=$'\t' read -r -u 3 name reason; do
       failed=1
       ;;
     *)
+      # A resume since the list starts the active time again.
+      if [ -n "$seen" ]; then
+        present="$(ate get actor "$name" -a "$ATESPACE" -o json |
+          jq -r 'select(.status.state == "ACTOR_STATE_RUNNING") | .metadata | "\(.uid) \(.updateTime)"')" ||
+          { printf 'ERROR: actor %s/%s cannot be read again\n' "$ATESPACE" "$name" >&2; failed=1; continue; }
+        [ "$present" = "$seen" ] || { printf 'Actor %s/%s changed during this run. The next run decides.\n' "$ATESPACE" "$name"; continue; }
+      fi
       printf 'Suspend actor %s/%s: %s.\n' "$ATESPACE" "$name" "$reason"
       ate suspend actor "$name" -a "$ATESPACE" --mode "$SUSPEND_MODE" || failed=1
       ;;

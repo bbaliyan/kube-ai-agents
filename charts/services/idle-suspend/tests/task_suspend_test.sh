@@ -22,7 +22,9 @@ case "$1 $2" in
   "get actors")
     [[ "$options" == *' --endpoint dns:///api.ate-system.svc:443 '* ]] || { echo "stub: no endpoint, so this needs a port-forward" >&2; exit 2; }
     [ ! -e "$STATE/fail.list" ] || { echo "rpc error: code = Unavailable" >&2; exit 1; }; cat "$STATE/actors" ;;
-  "get actor") jq -e --arg name "$3" '.actors[] | select(.metadata.name == $name)' "$STATE/actors" ;;
+  "get actor") [ ! -e "$STATE/fail.get" ] || { echo "rpc error: code = Unavailable" >&2; exit 1; }
+    # $STATE/changed is a jq change of the actor since the list.
+    jq -e --arg name "$3" '.actors[] | select(.metadata.name == $name)' "$STATE/actors" | jq "$(cat "$STATE/changed" 2>/dev/null || echo .)" ;;
   "suspend actor") [ ! -e "$STATE/fail.suspend.$3" ] || { echo "rpc error: code = Internal" >&2; exit 1; }; echo "$3 $4 $5 $6 $7" >>"$STATE/suspended" ;;
   *) echo "stub: unexpected $*" >&2; exit 2 ;;
 esac
@@ -122,6 +124,13 @@ expect "an actor with another base commit than its record is suspended" 0 "1"
 reset; add 1 ".metadata.updateTime = \"$(ago 7201)\""; add 2 ".metadata.updateTime = \"$(ago 7100)\""; busy 1 2
 expect "an actor that is running longer than the limit is suspended while it is busy" 0 "1"
 
+for change in ".metadata.updateTime = \"$(ago 5)\"" '.metadata.uid = "uid-new"' '.status.state = "ACTOR_STATE_SUSPENDED"'; do
+  reset; add 1 ".metadata.updateTime = \"$(ago 7201)\""; busy 1; echo "$change" >"$STATE/changed"
+  expect "an actor over the limit stays when it changed since the list: ${change%% =*}" 0 ""
+done
+reset; add 1 ".metadata.updateTime = \"$(ago 7201)\""; add 2 . empty; busy 1 2; touch "$STATE/fail.get"
+expect "an actor over the limit that cannot be read again stays, and fails the run" 1 "2"
+
 reset; add 1 ".metadata.updateTime = \"$(ago 1200)\""; add 2 ".metadata.updateTime = \"$(ago 1200)\""; busy 2
 expect "an actor with a valid record is suspended when it is idle, and stays when a turn runs" 0 "1"
 
@@ -142,7 +151,7 @@ expect "a probe that fails does not stop the check of the others, and fails the 
 
 reset; add 1 . empty; touch "$STATE/fail.records"
 expect "a read error of the records is not a missing record" 1 ""
-for answer in '{"kind":"Status","status":"Failure"}' '{"kind":"AgentTaskList"}' '{"items":[]}' '' '[]'; do
+for answer in '{"kind":"Status","status":"Failure"}' '{"kind":"AgentTaskList"}' '{"kind":"AgentTaskList","metadata":{"continue":"next"},"items":[]}' '{"items":[]}' '' '[]'; do
   reset; add 1 . empty; printf '%s' "$answer" >"$STATE/records"
   expect "the answer '$answer' is not a list of records" 1 ""
 done
