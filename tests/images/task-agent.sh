@@ -128,54 +128,75 @@ requests=$(records 'select(.model_request.tools != null) | .model_request | {mod
 context=$(api /api/model | jq -c '[(.data // .)[] | {provider: .providerID, id, context: .limit.context}]')
 [ "$context" = '[{"provider":"gateway","id":"mock","context":32000}]' ] || fail "OpenCode has other models: $context"
 
-echo "== the bundle follows the branch"
+echo "== the bundle holds the files of the branch, and the publisher accepts it"
+docker cp -q "$directory/../../images/task-tools" "$run:/tmp/task-tools"
+docker cp -q "$directory/accept_bundle.py" "$run:/tmp/accept_bundle.py"
+in_repo sh -euc 'echo "$1" | git pack-objects --quiet --revs --stdout >/tmp/base.pack' sh "$base"
 check_bundle() {
-  local expected
-  expected=$(in_repo git rev-parse refs/heads/task)
+  local tree
   api /api/fs/read/.task/bundle >"$work/bundle" || fail "$1: there is no bundle"
   docker cp -q "$work/bundle" "$run:/tmp/bundle"
-  [ "$(in_repo git bundle list-heads /tmp/bundle)" = "$expected refs/heads/task" ] || fail "$1: the bundle does not hold only the branch task"
-  # The header of a bundle ends with an empty line. A line with "-" is a prerequisite.
-  [ "$(grep -aom1 '^-[0-9a-f]\{40\}' "$work/bundle")" = "-$base" ] || fail "$1: the prerequisite is not the base commit"
+  tree=$(in_repo env PYTHONPATH=/tmp/task-tools python3 /tmp/accept_bundle.py /tmp/base.pack "$base" /tmp/bundle 2>"$work/refused") ||
+    fail "$1: the publisher refuses the bundle: $(tail -1 "$work/refused")"
+  [ "$tree" = "$(in_repo git rev-parse 'refs/heads/task^{tree}')" ] || fail "$1: the bundle has other files than the branch"
+}
+# Runs a script in the repo. In it, "change" commits a change of a file.
+work_in_repo() {
+  in_repo sh -euc 'change() { echo "# $1" >>shop/__init__.py; git commit --quiet -am "$1"; }
+'"$1"
 }
 check_bundle "a commit in a session"
-in_repo git commit --quiet --amend -m 'feat: another text'
+work_in_repo 'echo "# amend" >>shop/__init__.py; git commit --quiet -a --amend -m "feat: another text"'
 check_bundle "an amend"
-in_repo git commit --quiet --allow-empty -m 'second' && in_repo git reset --quiet --hard HEAD~1
+work_in_repo 'change second; git reset --quiet --hard HEAD~1'
 check_bundle "a reset"
 [ -z "$(in_repo git status --porcelain)" ] || fail "the bundle shows up in git status"
-in_repo sh -euc 'git checkout --quiet -b fix; git commit --quiet --allow-empty -m renamed; git branch -M task'
+work_in_repo 'git checkout --quiet -b fix; change renamed; git branch -M task'
 check_bundle "a rename to task"
-in_repo sh -euc 'git checkout --quiet -b fix; git commit --quiet --allow-empty -m pushed; git push --quiet . +HEAD:refs/heads/task; git checkout --quiet task; git branch -D fix'
+work_in_repo 'git checkout --quiet -b fix; change pushed; git push --quiet . +HEAD:refs/heads/task; git checkout --quiet task; git branch -D fix'
 check_bundle "a push to task"
+work_in_repo 'head -c 2000000 /dev/urandom >large; git add large; git commit --quiet -m large; git rm --quiet large; git commit --quiet -m "no large file"'
+check_bundle "a large file that a later commit removes"
+in_repo cp .task/bundle /tmp/before
+in_repo git commit --quiet --allow-empty -m 'no change'
+in_repo cmp -s .task/bundle /tmp/before || fail "the same files gave another bundle"
+head=$(in_repo git rev-parse HEAD)
+# The work in these three does not start at the base commit.
+work_in_repo 'git checkout --quiet --orphan start; change start; git branch -M task'
+check_bundle "a branch without the base commit"
+work_in_repo 'other=$(git commit-tree "$(git config task.base)^{tree}" -m fork); git merge --quiet --allow-unrelated-histories -s ours -m merge "$other"; change merged'
+check_bundle "a merge of a fork from before the base commit"
+work_in_repo 'git reset --quiet --hard "$(git config task.base)"; git checkout --quiet -B task "$(git commit-tree "HEAD^{tree}" -m earlier)"; change earlier'
+check_bundle "a reset behind the base commit and a new commit"
 
-echo "== there is no bundle when the hook cannot make a right one"
+echo "== there is no bundle when there is nothing to publish or the hook fails"
 no_bundle() {
   [ -z "$(in_repo sh -c 'ls -A .task 2>/dev/null')" ] || fail "$1: there is still a file: $(in_repo ls -A .task)"
 }
-head=$(in_repo git rev-parse HEAD)
+work_in_repo 'git reset --quiet --hard "$(git config task.base)"'
+no_bundle "the branch changes no file"
+in_repo git reset --quiet --hard "$head"
+check_bundle "the work is back"
 in_repo git branch -m other
 no_bundle "the branch has another name"
 in_repo git branch -m task
 check_bundle "the branch has its name again"
-in_repo sh -euc 'git checkout --quiet --detach; git branch -D task'
+work_in_repo 'git checkout --quiet --detach; git branch -D task'
 no_bundle "the branch is gone"
 in_repo git checkout --quiet -B task "$head"
 check_bundle "the branch is back"
-# A history that does not hold the base commit.
-in_repo sh -euc 'git checkout --quiet --orphan start; git commit --quiet -m start; git branch -M task'
-no_bundle "the base commit is not in the branch"
-in_repo git reset --quiet --hard "$head"
-check_bundle "the base commit is in the branch again"
-# A full disk or another fault of git bundle.
-in_repo sh -euc 'mkdir /tmp/broken; printf "#!/bin/sh\n[ \"\$2\" != create ] || { echo half >\"\$4\"; exit 1; }\nexec /usr/bin/git \"\$@\"\n" >/tmp/broken/git
-  chmod +x /tmp/broken/git; sed -i "2i PATH=/tmp/broken:\$PATH" .git/hooks/reference-transaction
-  git commit --quiet --allow-empty -m full; sed -i 2d .git/hooks/reference-transaction'
-no_bundle "git bundle fails"
-in_repo git commit --quiet --amend --allow-empty -m 'after the fault'
-check_bundle "the fault is gone"
+# A full disk or another fault of Git, first for the pack and then for the commit.
+for broken in pack-objects commit-tree; do
+  in_repo sh -euc 'mkdir -p /tmp/broken; printf "#!/bin/sh\n[ \"\$1\" != %s ] || { echo half; exit 1; }\nexec /usr/bin/git \"\$@\"\n" "$1" >/tmp/broken/git
+    chmod +x /tmp/broken/git; sed -i "2i PATH=/tmp/broken:\$PATH" .git/hooks/reference-transaction' sh "$broken"
+  work_in_repo 'change full'
+  in_repo sed -i 2d .git/hooks/reference-transaction
+  no_bundle "git $broken fails"
+  in_repo git commit --quiet --allow-empty -m 'after the fault'
+  check_bundle "the fault is gone"
+done
 # The hook cannot remove the old bundle here, so the start does.
-in_repo sh -euc 'chmod a-w .task; git commit --quiet --allow-empty -m "not in the bundle"'
+work_in_repo 'chmod a-w .task; change "not in the bundle"'
 
 echo "== a restart keeps the work and the sessions"
 head=$(in_repo git rev-parse HEAD)
