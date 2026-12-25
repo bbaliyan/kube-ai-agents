@@ -59,14 +59,13 @@ async function openTask(id, context = ann) {
 }
 // The UI draws on a canvas. Its accessibility tree holds the controls, which no mouse can hit until it is over them.
 const press = (page, role, name) => page.getByRole(role, { name }).first().evaluate((e) => e.click(), null, { timeout: 30000 })
-// A click of the mouse, as a person makes it. A link of an answer takes the mouse only when the mouse is over it, so
-// wait for that. A control takes no mouse: the canvas below gets the click and needs a moment after the move.
+// A click of the mouse, as a person makes it. A link of an answer takes the mouse only when the UI has seen the mouse
+// over it, so wait for that. A control shows no such sign, so its caller waits for what the click does.
 async function click(page, locator, { button = 'left', key } = {}) {
   const box = await locator.boundingBox()
   const point = [box.x + box.width / 2, box.y + box.height / 2]
   await page.mouse.move(...point)
   if (await locator.evaluate((e) => e.localName === 'a')) await until('the mouse can hit the link', () => locator.evaluate((e, [x, y]) => e.contains(document.elementFromPoint(x, y)), point))
-  else await sleep(200)
   if (key) await page.keyboard.down(key)
   await page.mouse.click(...point, { button })
   if (key) await page.keyboard.up(key)
@@ -152,10 +151,18 @@ const tests = {
     const download = page.waitForEvent('download')
     await press(page, 'button', 'More options')
     await press(page, 'menuitem', 'Export…')
-    assert.match((await download).suggestedFilename(), /\.json$/)
+    const file = await download
+    assert.match(file.suggestedFilename(), /\.json$/)
+    // path() waits for the end of the download.
+    const exported = JSON.stringify(JSON.parse(fs.readFileSync(await file.path(), 'utf8')))
+    assert.ok(exported.includes('the image arrived'), `the export holds no answer of the session: ${exported.slice(0, 300)}`)
     await ann.grantPermissions(['clipboard-read'], { origin: at(A, '') })
-    await click(page, page.getByRole('button', { name: /^Copy response/ }).last())
-    await until('the answer is on the clipboard', async () => (await page.evaluate(() => navigator.clipboard.readText())).includes('the image arrived'))
+    // The button of the third answer. It says "Copied" for a moment after a click.
+    const copy = page.getByRole('button', { name: /^(Copy response|Copied) \(3\)/ }).first()
+    await until('the answer is on the clipboard', async () => {
+      await click(page, copy)
+      return (await page.evaluate(() => navigator.clipboard.readText())).includes('the image arrived')
+    })
     await page.screenshot({ path: '/out/session.png' })
     assert.deepEqual([...page.hosts].filter(Boolean), [`${A}.${lab.BASE}`])
     assert.deepEqual(page.errors, [])
