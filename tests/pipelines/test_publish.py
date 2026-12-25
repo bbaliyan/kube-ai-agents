@@ -42,7 +42,12 @@ class Publish(PublishCase):
         for step in ("base", "fetch", "rebuild", "push"):
             self.ok(step, self.token(iss=external), **settings)
         self.assertIsNotNone(self.branch())
-        self.assertEqual(len(self.gitlab.notes), 4)
+        [request] = self.gitlab.merge_requests
+        self.assertIn("for #7", request["description"])
+        notes = [note["body"] for note in self.gitlab.notes.values()]
+        self.assertEqual(len(notes), 4)
+        for note in notes[2:]:
+            self.assertIn(f"!{request['iid']}", note)
         self.assertNotIn(".svc", repr((self.gitlab.notes, self.gitlab.merge_requests)))
 
     def test_git_follows_no_redirect(self):
