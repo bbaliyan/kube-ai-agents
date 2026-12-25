@@ -132,13 +132,20 @@ control.addService(definition.substrate.ateapi.v1.Control.service, {
   },
 })
 
+// A WebSocket is an upgrade, which is no request for the server.
+function attackerServer() {
+  const note = (q) => attacker.push(`${q.headers.host}${q.url}`)
+  const server = https.createServer(tls, (q, r) => { note(q); r.setHeader('access-control-allow-origin', '*'); r.end('x') })
+  return server.on('upgrade', (q, socket) => { note(q); socket.destroy() })
+}
+
 export async function start() {
   const listen = (server, port) => new Promise((ok) => server.listen(port, ok))
   await Promise.all([
     listen(https.createServer(tls, ingress), 443),
     listen(https.createServer(tls, router), 8443),
     listen(https.createServer(tls, kubeAPI), 6443),
-    listen(https.createServer(tls, (q, r) => { attacker.push(`${q.headers.host}${q.url}`); r.setHeader('access-control-allow-origin', '*'); r.end('x') }), 9443),
+    listen(attackerServer(), 9443),
     listen(http.createServer(modelServer), 4000),
     new Promise((ok, no) => control.bindAsync('0.0.0.0:7443', grpc.ServerCredentials.createSsl(null, [{ private_key: tls.key, cert_chain: tls.cert }]), (e) => (e ? no(e) : ok()))),
   ])

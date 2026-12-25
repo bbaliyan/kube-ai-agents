@@ -464,6 +464,8 @@ The chart runs one pod, and a rollout stops the old pod first. The gate keeps in
 
 A body can have 32 MiB, attachments included. The gate refuses every WebSocket. These parts of the UI do not work: the terminal, the artifact preview, the UI of plugins, goals, and undo, fork and revert.
 
+A link in an answer does not open. The menu of the browser and a copied address can still send what the address holds, so look at the address first.
+
 On a slow connection, a first message that is sent before the page has loaded fully can hang at "Starting session": reload the page and send it again (a fault of the OpenCode UI, also in 2.6.7).
 
 An agent of type `task` does steps 1, 3, 4 and 6 for you. To install it by hand:
