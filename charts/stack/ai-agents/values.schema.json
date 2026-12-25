@@ -362,6 +362,13 @@
       },
       "unevaluatedProperties": false
     },
+    "taskRegistration": {
+      "type": "object",
+      "properties": {
+        "unregister": {"const": true, "description": "The pipelines make the actors, so nothing else deletes them."}
+      },
+      "unevaluatedProperties": false
+    },
     "taskIdleSuspend": {
       "type": "object",
       "properties": {
@@ -430,7 +437,7 @@
         "cpuMillicores": {"type": "integer", "minimum": 100},
         "memoryBytes": {"type": "integer", "minimum": 1},
         "modelGateway": {"$ref": "#/$defs/modelGateway"},
-        "registration": {"$ref": "#/$defs/registration"},
+        "registration": {"$ref": "#/$defs/taskRegistration"},
         "model": {"type": "string", "pattern": "^openai/.+"},
         "idleSuspend": {"$ref": "#/$defs/taskIdleSuspend"},
         "task": {"$ref": "#/$defs/task"}

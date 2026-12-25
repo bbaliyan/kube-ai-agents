@@ -79,7 +79,15 @@ Argo CD does not assess the health of a child Application unless the platform ha
 
 The control plane has one owner: the service account `substrate-operator` in `ate-system`. The Application `substrate-atespaces` runs its Job. The Job makes one atespace for each agent, and gives the registration account of that agent the role `owner` in it. It is the only owner: the Job removes every other one. The Job deletes the empty atespace of a removed agent. It fails, and names the account, if an account outside the namespace of an agent can reach its atespace. An agent account has no right in the atespace of another agent, and it cannot create an atespace. The registration of a new agent waits for its role, so the order of the syncs does not matter.
 
-The router allow-list holds the shim of each agent that has a webhook. The chart builds both lists from `agents`, so you do not write them.
+The router allow-list holds the shim of each agent that has a webhook, and the session gate or the task gate of each agent that has one. The chart builds both lists from `agents`, so you do not write them.
+
+> **Warning:** the instances of one stack are not isolated from each other at the router. If two instances must not trust each other, put them in separate clusters.
+
+The router of Agent Substrate v1.1.0 only verifies that a caller is on the allow-list. A caller on the list can reach every actor of every atespace, and wake it. Upstream has no list for each atespace. The password of OpenCode does not help: it is a constant, not a secret.
+
+- The Pods with the account of a shim or a gate can reach the actors of the other instances.
+- The deployment account of such an instance can too, because it can start a Pod with that account.
+- An actor cannot. It has no certificate of an account on the list.
 
 ## Install
 
@@ -983,7 +991,7 @@ Change `agents.<key>.namespace`, and make the new namespace with its labels and 
 
 ## Remove an instance
 
-> **Warning:** with `registration.unregister: true`, this deletes the actors and their state. You cannot undo this. It is the default for the type `task`, where it deletes every open task. Publish or close the open tasks first.
+> **Warning:** with `registration.unregister: true`, this deletes the actors and their state. You cannot undo this. It is always so for the type `task`, where it deletes every open task. Publish or close the open tasks first.
 
 1. If the actors must go too, set `registration.unregister: true`, and let Argo CD sync.
 2. Delete the entry from the file that defines it. An empty map or `null` in a later file removes nothing.
@@ -1075,4 +1083,3 @@ To remove the control plane too, do these steps.
 ## Limits
 
 - The project `ai-agents-stack` allows a ClusterRoleBinding, because the install binds a cluster role. Any source that the project allows can therefore escalate. Allow only repositories that you trust.
-- The credential policy is read once, when the credential provider starts. If you add an agent after the first install, restart the credential provider so that it reads the new entry.

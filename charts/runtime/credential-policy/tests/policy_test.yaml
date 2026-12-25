@@ -2,11 +2,13 @@ suite: credential policy
 templates:
   - templates/credential-policy.yaml
 tests:
-  - it: renders no policy without agents
+  - it: grants nothing without agents
     template: templates/credential-policy.yaml
     asserts:
-      - hasDocuments:
-          count: 0
+      - equal:
+          path: data["namespace-policy.yaml"]
+          value: |
+            policies: []
 
   - it: allows the namespace of each agent in its atespace
     template: templates/credential-policy.yaml

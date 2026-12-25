@@ -21,18 +21,21 @@ other. A chart that makes another shape needs a change here, or its sync fails.
 {{- end -}}
 {{- $task := eq .Values.agent.type "task" -}}
 {{- $taskAuth := dict -}}
+{{- $service := "" -}}
 {{- if $task -}}
 {{- $routes := include "agent.taskRoutes" . | fromJson -}}
 {{- $entryPoints = $routes.entryPoints -}}
 {{- $userRoutes = $routes.userRoutes -}}
 {{- $taskAuth = $routes.auth -}}
+{{- /* The other ports of the gate trust their callers more, and only a network policy guards them. */ -}}
+{{- $service = printf " && s.name == '%s' && has(s.port) && s.port == %d" $routes.service.name (int $routes.service.port) -}}
 {{- end -}}
 {{- $matches := list -}}
 {{- if $host }}{{ $matches = append $matches (printf "(r.match == 'Host(`%s`)' && !has(r.middlewares))" $host) }}{{ end -}}
 {{- if $userRoutes }}{{ $matches = append $matches (printf "(r.match in %s && has(r.middlewares) && r.middlewares.map(m, (has(m.namespace) ? m.namespace : object.metadata.namespace) + '/' + m.name) == %s[r.match])" (toRawJson $userRoutes) (toRawJson $userRoutes)) }}{{ end -}}
 {{- $route := "false" -}}
 {{- if $matches -}}
-{{- $route = printf "object.spec.routes.all(r, (%s) && !has(r.priority) && !has(r.syntax) && !has(r.observability) && has(r.services) && r.services.all(s, (!has(s.kind) || s.kind == 'Service') && (!has(s.namespace) || s.namespace == object.metadata.namespace) && !s.name.contains('@') && !has(s.middlewares) && !has(s.serversTransport)))" (join " || " $matches) -}}
+{{- $route = printf "object.spec.routes.all(r, (%s) && !has(r.priority) && !has(r.syntax) && !has(r.observability) && has(r.services) && r.services.all(s, (!has(s.kind) || s.kind == 'Service') && (!has(s.namespace) || s.namespace == object.metadata.namespace) && !s.name.contains('@') && !has(s.middlewares) && !has(s.serversTransport)%s))" (join " || " $matches) $service -}}
 {{- end -}}
 {{- /* A Middleware of an opencode agent is the ForwardAuth of one user, or sets the actor of one user and the password. */ -}}
 {{- $middleware := "false" -}}
@@ -80,6 +83,7 @@ other. A chart that makes another shape needs a change here, or its sync fails.
     (dict "expression" (printf "object.metadata.name in %s" $recordRoles) "message" "the deployment account of a task agent writes only the two Roles that read the task records")
     (dict "expression" "!has(object.rules) || object.rules.all(r, !has(r.nonResourceURLs) && has(r.apiGroups) && r.apiGroups == ['bbaliyan.github.io'] && has(r.resources) && r.resources == ['agenttasks'] && r.verbs.all(v, v in ['get', 'list', 'watch']))" "message" "a Role of a task agent only reads the task records")))
   (dict "name" "bindings" "group" "rbac.authorization.k8s.io" "resource" "rolebindings" "validations" (list
+    (dict "expression" (printf "object.metadata.name in %s" $recordRoles) "message" "the deployment account of a task agent writes only the bindings of the two Roles that read the task records")
     (dict "expression" (printf "object.roleRef.kind == 'Role' && object.roleRef.name in %s" $recordRoles) "message" "the deployment account of a task agent binds only the two Roles that read the task records")
     (dict "expression" (printf "has(object.subjects) && object.subjects.all(s, s.kind == 'ServiceAccount' && has(s.namespace) && s.namespace == '%s')" $namespace) "message" "the deployment account of a task agent binds only to service accounts of the namespace of the agent")))) -}}
 {{- end -}}

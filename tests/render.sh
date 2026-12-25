@@ -1181,6 +1181,10 @@ PY
 is "a task agent gives each account its rights and no more, its actors reach only the access proxy, and its gateway only its model server" "$?" "$out"
 [ "$(install_value "$work/stack-task/stack.yaml" config.ingressAllowedSPIFFEIDs)" = 'spiffe://cluster.local/ns/shop/sa/shop-task-gate' ]
 is "the router admits the task gate" "$?"
+grep -q '^    policies: \[\]$' "$work/stack-task/policy.yaml"
+is "the actors of a stack with only a task agent get no Secret" "$?" "$(cat "$work/stack-task/policy.yaml")"
+grep -q 'atespace: "coder"$' "$work/deploy/policy.yaml" && ! grep -q 'shop' "$work/deploy/policy.yaml"
+is "beside a task agent, only the other agents get their Secrets" "$?" "$(cat "$work/deploy/policy.yaml")"
 ! grep -qx substrate-agent-task <<<"$(app_names "$work/stack-opencode/stack.yaml")"
 is "a stack without a task agent does not install the kind of the task records" "$?"
 two="$work/two-tasks.yaml"

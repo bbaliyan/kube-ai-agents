@@ -187,6 +187,7 @@ class Parent(SchemaCase):
             ("agents.shop.task.baseHost", "tasks", None, "does not match pattern"),
             ("agents.shop.task.access.userHeader", "Authorization", "/agents/shop/task/access/userHeader", "does not match pattern"),
             ("agents.shop.task.maxActiveMinutes", 0, None, "minimum"),
+            ("agents.shop.registration", {"unregister": False}, "/agents/shop/registration/unregister", "must be true"),
             ("agents.shop.idleSuspend", {"enabled": False}, "/agents/shop/idleSuspend/enabled", "must be true"),
             ("agents.shop.task.publishFrom", [{"namespaceSelector": {}}], "/agents/shop/task/publishFrom/0/namespaceSelector", "minProperties"),
             ("agents.shop.task.modelTo", [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "/agents/shop/task/modelTo/0/ipBlock/cidr", "'not' failed"),
