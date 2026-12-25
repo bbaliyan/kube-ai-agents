@@ -43,7 +43,7 @@ GitLab 17.11 or later is necessary, on any tier. These are the features and the 
 
 Use one runner for each step, with its own tag. Make each one protected, locked to the control project and not privileged.
 
-**`task-push` publishes only over a merge request that its own bot user opened.** A person can open and close a merge request for the same branch, and that does not count. So keep the same bot user when you replace its token. A project access token makes a new user each time. Use a service account or rotate the token.
+**Only a merge request that the bot user opened counts, for the publish and for the clean-up.** A person can open and close a merge request for the same branch, and that has no effect. So `task-push` and `task-clean-up` must use tokens of the same user. If they do not, a merged or closed request does not close its task. Keep this user when you replace a token. A project access token makes a new user each time. Use a service account or rotate the token.
 
 | Runner tag | Kubernetes account | GitLab token | Network |
 |---|---|---|---|
@@ -52,7 +52,7 @@ Use one runner for each step, with its own tag. Make each one protected, locked 
 | `task-fetch` | none | No | GitLab, port 8081 of the gate |
 | `task-rebuild` | none | No | GitLab |
 | `task-push` | publish | Yes: `api`, `write_repository`, role Developer | GitLab, the Kubernetes API |
-| `task-clean-up` | clean-up | Yes: `api`, role Reporter | GitLab, the Kubernetes API |
+| `task-clean-up` | clean-up | Yes: `api`, a token of the same bot user as `task-push` | GitLab, the Kubernetes API |
 
 - Mount the GitLab token as the file `/var/run/task/gitlab/token`. Use the token of a bot. Do not use a CI/CD variable: every job of the project gets it.
 - `task-start` and `task-clean-up` need a token for Agent Substrate, with the audience `api.ate-system.svc`, as the file `/var/run/ate/token`. Use a projected service account token. See [The way to Agent Substrate](#the-way-to-agent-substrate).
@@ -138,12 +138,14 @@ The pipelines need the right to force a push to `agent/*`. GitLab allows it for 
 
 `task-tools clean-up` closes a task when one of these is true:
 
-- The merge request is merged or closed, and no other one for the branch is open.
+- The merge request of the bot is merged or closed, and no other one of the bot for the branch is open. GitLab locks a merge request while it merges. This does not count.
 - The task is past `expiresAt` of its record. `max-days` sets this at the start. The gate refuses it from that moment, also when no clean-up runs.
 - Nobody used it for `max-idle-days` (14), and the ticket got a notice at least `notice-days` (3) before.
 - Its actor is gone.
 
-To close a task, the clean-up deletes the record first, then the actor. Agent Substrate deletes the snapshots with the actor. It also removes an actor with the name of a task that has no record and is older than 1 hour. It touches no other actor.
+To close a task, the clean-up deletes the record first, then the actor. Agent Substrate deletes the snapshots with the actor. It also removes an actor with the name of a task that has no record and is older than 1 hour. It touches no other actor. If a record does not name an actor of a task, the clean-up deletes nothing and reports a failure.
+
+When the ticket is deleted, the notices go to the audit issue.
 
 **The last use** is `metadata.updateTime` of the actor. Agent Substrate sets it on each resume and each suspend. An actor that is not suspended is in use. So the count starts when the idle suspend stops the actor. An open tab does not count as use, because it does not wake an actor.
 

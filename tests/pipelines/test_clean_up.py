@@ -1,7 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
 from support import TASK
-from world import BRANCH, WorldCase
+from world import WorldCase, foreign_request
 
 UID = "0b0e6c1a-8f3e-4a57-9d0c-3b6a1f2e4d5c"
 
@@ -26,8 +26,7 @@ class CleanUp(WorldCase):
         self.cluster.change(actors=actors)
 
     def merge_request(self, state):
-        self.gitlab.merge_requests.append(
-            {"iid": 1, "source_branch": BRANCH, "state": state, "source_project_id": 1, "target_project_id": 1})
+        self.gitlab.merge_requests.append(foreign_request(state, author={"id": 900}))
 
     def add_notice(self, days, author=900):
         """Makes the notice of an earlier run `days` old."""
@@ -69,6 +68,18 @@ class CleanUp(WorldCase):
     def test_a_closed_request_beside_an_open_one_changes_nothing(self):
         self.merge_request("closed")
         self.merge_request("opened")
+        self.ok("clean-up")
+        self.assert_open()
+
+    def test_a_request_that_merges_now_changes_nothing(self):
+        for other in ("locked", "closed"):
+            self.merge_request("locked")
+            self.merge_request(other)
+            self.ok("clean-up")
+            self.assert_open()
+
+    def test_a_request_of_another_person_does_not_close_the_task(self):
+        self.gitlab.merge_requests.append(foreign_request("closed"))
         self.ok("clean-up")
         self.assert_open()
 
@@ -176,6 +187,46 @@ class CleanUp(WorldCase):
         self.refused("clean-up", "1 tasks or actors")
         state = self.cluster.read()
         self.assertEqual((list(state["tasks"]), state["lease"]), ([TASK], None))
+
+    def test_a_failed_lookup_of_an_actor_does_not_stop_the_others(self):
+        """The actor of the first task is not in the list, so it is read alone."""
+        first, orphan = "t" + "0" * 12, f"t{'1' * 12}-{'a' * 40}"
+        self.add_record(first)
+        self.merge_request("merged")
+        self.add_actor(orphan)
+        self.cluster.change(tasks=dict(sorted(self.cluster.read()["tasks"].items())), fail={
+            "kubectl-ate get actor t000": "rpc error: code = Unavailable desc = x"})
+        self.assertIn(f"{first}: the actor: Unavailable", self.refused("clean-up", "1 tasks or actors").stdout)
+        state = self.cluster.read()
+        self.assertEqual((list(state["tasks"]), state["actors"], state["lease"]), ([first], {}, None))
+
+    def test_a_deleted_ticket(self):
+        del self.gitlab.tickets[7]
+        self.add_actor(self.actor, used=ago(days=60))
+        for _ in range(2):
+            self.ok("clean-up")
+        self.assert_open()
+        self.assertEqual(len(self.bodies(1)), 1)
+        self.assertIn("was last used", self.bodies(1)[0])
+        self.assertIsNotNone(self.cluster.read()["lease"])
+        self.add_notice(days=4)
+        self.ok("clean-up")
+        self.assertEqual((self.cluster.read()["tasks"], self.cluster.read()["actors"]), ({}, {}))
+        self.assertIn("nobody used it", self.bodies(1)[-1])
+        self.assertEqual((len(self.bodies(1)), self.bodies(7)), (2, []))
+
+    def test_a_ticket_that_cannot_be_read_is_not_a_deleted_one(self):
+        self.add_actor(self.actor, used=ago(days=60))
+        self.gitlab.fail = {("GET", "issues/7"): 500}
+        self.refused("clean-up", "could not be handled")
+        self.assertEqual(self.gitlab.notes, {})
+
+    def test_a_record_that_names_another_actor_deletes_nothing(self):
+        self.add_actor("golden-main")
+        self.add_record("golden", baseCommit="main", expiresAt=ago(days=1))
+        self.refused("clean-up", "1 tasks or actors")
+        state = self.cluster.read()
+        self.assertEqual((set(state["tasks"]), set(state["actors"])), ({TASK, "golden"}, {self.actor, "golden-main"}))
 
     def test_a_list_that_fails_removes_nothing(self):
         for command in ("kubectl get", "kubectl-ate get actors"):

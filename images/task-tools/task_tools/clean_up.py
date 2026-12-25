@@ -20,6 +20,8 @@ from .identity import person_of_this_job
 
 # An actor without a record can belong to a start that still runs.
 START_GRACE = timedelta(hours=1)
+# GitLab locks a merge request while it merges, and opens it again when the merge fails.
+FINAL_STATES = {"merged", "closed"}
 
 
 class CleanUp:
@@ -35,7 +37,7 @@ class CleanUp:
         actors = {actor["metadata"]["name"]: actor for actor in self.cluster.actors()}
         records = {actor_name(record): record for record in self.cluster.tasks()}
         for name, record in records.items():
-            self.attempt(record["metadata"]["name"], self.check, record, actors.get(name) or self.cluster.actor(name))
+            self.attempt(record["metadata"]["name"], self.check, record, name, actors.get(name))
         for name, actor in actors.items():
             is_task = settings.ACTOR_NAME.fullmatch(name)
             if is_task and name not in records and parse_time(actor["metadata"]["createTime"]) < self.now - START_GRACE:
@@ -53,14 +55,17 @@ class CleanUp:
         self.cluster.delete_actor(name)
         print(f"Removed {name}: an actor with no record.")
 
-    def check(self, record, actor):
+    def check(self, record, name, actor):
         task, spec = record["metadata"]["name"], record["spec"]
+        if not settings.ACTOR_NAME.fullmatch(name):
+            raise Refused("the record names no actor of a task, so nothing is deleted")
+        actor = actor or self.cluster.actor(name)
         if is_expired(record):
             return self.close(record, "it expired")
         if not actor or actor["metadata"]["uid"] != spec["actorUID"]:
             return self.close(record, "its actor is gone")
-        states = {item["state"] for item in self.gitlab.merge_requests(f"agent/{task}")}
-        if states and "opened" not in states:
+        states = {item["state"] for item in self.gitlab.my_merge_requests(f"agent/{task}")}
+        if states and states <= FINAL_STATES:
             return self.close(record, "its merge request is merged or closed")
         last_use = self.last_use(actor)
         idle_end, expiry = last_use + self.max_idle, parse_time(spec["expiresAt"])
@@ -80,12 +85,16 @@ class CleanUp:
         in_use = actor["status"]["state"] not in ("ACTOR_STATE_SUSPENDED", "ACTOR_STATE_CRASHED")
         return self.now if in_use else parse_time(actor["metadata"]["updateTime"])
 
+    def ticket_exists(self, ticket):
+        return self.gitlab.find("the ticket", "issues", ticket) is not None
+
     def notify(self, ticket, text):
         """Writes the notice once, and returns when it was written."""
-        for note in self.gitlab.my_notes(ticket):
+        issue = ticket if self.ticket_exists(ticket) else self.audit_issue
+        for note in self.gitlab.my_notes(issue):
             if note["body"] == text:
                 return parse_time(note["created_at"])
-        self.gitlab.add_note(ticket, text)
+        self.gitlab.add_note(issue, text)
         return self.now
 
     def close(self, record, reason):
@@ -93,8 +102,10 @@ class CleanUp:
         self.cluster.delete_task(task)
         self.cluster.delete_actor(actor_name(record))
         print(f"Closed {task}: {reason}.")
-        for issue in (self.audit_issue, ticket):
-            self.gitlab.add_note(issue, f"The task `{task}` is closed: {reason}. Its actor and its snapshots are deleted.")
+        text = f"The task `{task}` is closed: {reason}. Its actor and its snapshots are deleted."
+        self.gitlab.add_note(self.audit_issue, text)
+        if self.ticket_exists(ticket):
+            self.gitlab.add_note(ticket, text)
 
 
 def actor_name(record):
