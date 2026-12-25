@@ -374,9 +374,10 @@ Each task of the agent type `task` has one `AgentTask` (`bbaliyan.github.io/v1al
 
 - The name is the task ID: `t` and 12 hex digits.
 - The record says who may open the task (`webUser`), which actor it has (`actorUID`, `baseCommit`), when it ends (`expiresAt`), and facts for the audit.
-- All fields are required, and the API server refuses each change. To close a task, delete its record.
+- All fields of `spec` are required, and the API server refuses each change of `spec`. Labels and annotations can change. To close a task, delete its record.
+- `expiresAt` is in UTC and has the form `YYYY-MM-DDTHH:MM:SSZ`.
 
-If you uninstall the chart, Kubernetes deletes all records. That closes all tasks.
+When you remove the last task instance, the chart goes too. Kubernetes then deletes the CRD and all records.
 
 `make test-integration-agent-task` verifies on kind that the API server refuses a bad record, a missing field and an update.
 

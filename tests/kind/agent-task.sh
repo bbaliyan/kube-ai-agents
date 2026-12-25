@@ -45,18 +45,34 @@ refused "a short base commit is refused" '.spec.baseCommit = "0123456"' 'spec.ba
 refused "a base commit with a path is refused" '.spec.baseCommit = "0123456789abcdef0123456789abcdef0123456/"' 'spec.baseCommit'
 refused "an expiry without a time zone is refused" '.spec.expiresAt = "2099-01-01T00:00:00"' 'spec.expiresAt'
 refused "an expiry that is no date is refused" '.spec.expiresAt = "2099-13-41T00:00:00Z"' 'spec.expiresAt'
+# These are valid RFC 3339 for the API server, so only the pattern refuses them.
+form="spec.expiresAt in body should match '^[0-9]{4}"
+refused "an expiry with another offset is refused" '.spec.expiresAt = "2099-01-01T01:00:00+01:00"' "$form"
+refused "an expiry with an offset that no reader knows is refused" '.spec.expiresAt = "2099-01-01T00:00:00+99:99"' "$form"
+refused "an expiry with a fraction is refused" '.spec.expiresAt = "2099-01-01T00:00:00.5Z"' "$form"
 refused "a ticket that is not a number is refused" '.spec.ticket = "7"' 'spec.ticket'
 refused "ticket 0 is refused" '.spec.ticket = 0' 'spec.ticket'
 refused "a ticket hash of another kind is refused" '.spec.ticketHash = "md5:0"' 'spec.ticketHash'
 refused "a model with a line break is refused" '.spec.model = "a\nb"' 'spec.model'
 refused "an image without a digest is refused" '.spec.image = "registry.example.test/task-agent:latest"' 'spec.image'
 
+accepted() { # name, jq change of the good record
+  jq "$2" "$work/good.json" | kubectl create --dry-run=server -f - >/dev/null || fail "$1: the API server refused it"
+  echo "ok: $1"
+}
+accepted "a model name of 300 characters, which the stack takes, is accepted" '.spec.model = "openai/" + "m" * 293'
+accepted "an image with a path of 300 characters, which the stack takes, is accepted" \
+  '.spec.image = "registry.example.test:5000/" + "p" * 273 + ":v1@sha256:" + "0" * 64'
+
 kubectl create -f "$work/good.json" >/dev/null || fail "the API server refused a good record"
 echo "ok: a good record is accepted"
 for change in '.spec.webUser = "bob@example.test"' '.spec.expiresAt = "2100-01-01T00:00:00Z"' '.spec.actorUID = "1b0e6c1a-8f3e-4a57-9d0c-3b6a1f2e4d5c"'; do
   jq "$change" "$work/good.json" >"$work/changed.json"
   if out="$(kubectl replace -f "$work/changed.json" 2>&1)"; then fail "an update of a record passed: $change"; fi
-  grep -qF 'a task record is immutable' <<<"$out" || fail "an update was refused for another reason: $out"
+  grep -qF 'the spec of a task record is immutable' <<<"$out" || fail "an update was refused for another reason: $out"
 done
 echo "ok: an update of a record is refused"
+jq '.spec.expiresAt = "2099-01-01T01:00:00+01:00"' "$work/good.json" >"$work/changed.json"
+if kubectl replace -f "$work/changed.json" >/dev/null 2>&1; then fail "the same moment with another offset replaced the expiry"; fi
+echo "ok: the same moment with another offset is refused as an update"
 echo "agent-task: ok"
