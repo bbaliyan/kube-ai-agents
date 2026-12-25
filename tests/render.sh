@@ -109,7 +109,7 @@ grep -q 'kind: CustomResourceDefinition' <<<"$(grep -A12 '^  clusterResourceWhit
 is "the project allows the cluster-scoped kinds that the children make" "$?"
 [ "$(wave_of "$parent" Application substrate)" = 0 ] && [ "$(wave_of "$parent" Application pr-agent)" = 1 ] && [ "$(wave_of "$parent" AppProject ai-agents-stack)" = -1 ]
 is "the project syncs first, then the control plane, then the agents" "$?"
-[ "$(wave_of "$parent" AppProject ai-agent-pr-agent)" -lt "$(wave_of "$parent" Application pr-agent)" ]
+[ "$(wave_of "$parent" AppProject ai-agent-pr-agent) $(wave_of "$parent" Application substrate) $(wave_of "$parent" Application pr-agent)" = '-1 0 1' ]
 is "the project of an agent has a lower wave than its Application, so removal prunes the Application first" "$?"
 
 stack="$work/incluster/stack.yaml"

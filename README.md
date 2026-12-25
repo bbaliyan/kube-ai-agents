@@ -81,7 +81,7 @@ The router allow-list holds the shim of each agent that has a webhook. The chart
 
 ## Install
 
-This is a clean install. Start on a cluster that has no earlier release of these charts. The cluster needs Argo CD, Traefik, External Secrets and, for metrics and idle suspend, Prometheus.
+This is a clean install. Start on a cluster that has no earlier release of these charts. The cluster needs Argo CD 3.3 or later, Traefik, External Secrets and, for metrics and idle suspend, Prometheus. Older versions of Argo CD do not know the hook that removes an instance. Nothing then removes its finalizers, so an Application with `registration.unregister: true` never goes.
 
 Argo CD orders the waves only if it assesses the health of a child Application. Verify that your platform has a health rule for the Application kind.
 
@@ -876,7 +876,10 @@ Change `agents.<key>.namespace`, and make the new namespace with its labels and 
 1. If the actors must go too, set `registration.unregister: true`, and let Argo CD sync.
 2. Delete the entry from the file that defines it. An empty map or `null` in a later file removes nothing.
 3. Let Argo CD sync, and wait until the Application `<name>` is gone.
-4. Sync `substrate-atespaces` again. Its Job deletes the atespace if it is empty.
+4. Verify that `substrate-atespaces` is healthy. Its Job deletes the atespace if it is empty.
+5. Delete the Role and the RoleBinding of the deployment account, which stay: `kubectl delete role,rolebinding <name>-deployer -n <namespace>`. Nothing uses them now, but a new instance with the same key would get their rights.
+
+Argo CD changes the list of the operator only when the Applications of the instance are gone. So the account keeps its role until the hook ends.
 
 Argo CD deletes the Applications of the instance before its project. It does not delete the namespace or your Secrets.
 
@@ -896,6 +899,8 @@ The sync of the whole stack waits for the hook. Argo CD deletes a failed hook Jo
 1. Read the log of the hook: `kubectl logs -n <namespace> -l app.kubernetes.io/instance=<name>-registration --tail=-1`. The log goes with the Job. If there is none, wait for the next try.
 2. Correct the cause. For example, stop a client that still creates actors.
 
+If there is no Job at all, look at the conditions of the Application `<name>-registration`. If it does not render, for example because its revision is gone, Argo CD cannot load the hook. After about 3 minutes without a render, Argo CD also removes the finalizers of the hook, and the parent puts them back. Correct the values or the revision before you remove the instance. If you cannot, delete the actors, templates and tags as the operator with `kubectl ate delete`, and remove the finalizers as below.
+
 If the log says `PermissionDenied`, the account has no role in the atespace. Verify it as the operator with `kubectl ate get atespace <key>`:
 
 - If the answer is `NotFound`, nothing is left in Agent Substrate. The operator deleted the empty atespace before the hook could report. Remove the finalizer as below.
@@ -904,7 +909,7 @@ If the log says `PermissionDenied`, the account has no role in the atespace. Ver
 > **Warning:** without its finalizer, the Application goes at once and the hook does not run again. Argo CD then leaves its objects behind.
 
 1. Remove the finalizers: `kubectl patch application <name>-registration -n argocd --type merge -p '{"metadata":{"finalizers":null}}'`.
-2. Delete what stays in the namespace of the instance: the Jobs, the ConfigMap and the service account. Run `kubectl delete jobs,configmaps,serviceaccounts -n <namespace> -l app.kubernetes.io/instance=<name>-registration`.
+2. Delete what stays in the namespace of the instance: the Jobs, the ConfigMap and the service account. Run `kubectl delete jobs,configmaps,serviceaccounts --wait=false -n <namespace> -l app.kubernetes.io/instance=<name>-registration`.
 3. If a Job does not go, remove its finalizer: `kubectl patch job <job> -n <namespace> --type merge -p '{"metadata":{"finalizers":null}}'`.
 4. Sync `substrate-atespaces`. Its Job deletes the empty atespace.
 
