@@ -838,7 +838,7 @@ The Job of `substrate-atespaces` fails when an account has a role that it must n
 
 1. Act as the operator (see [Use kubectl ate](#use-kubectl-ate)).
 2. Export the policy: `kubectl ate get access-policy -a <atespace> -o yaml >policy.yaml`.
-3. Remove the members that must go from `bindings` in the file. Keep `metadata` as it is.
+3. Remove the members that must go from `bindings` in the file. If a binding has no member left, remove the whole binding. Keep `metadata` as it is.
 4. Apply the file: `kubectl ate update access-policy -a <atespace> -f policy.yaml`.
 5. If the answer is `Aborted`, the policy changed after the export. Start again at step 2.
 6. Sync `substrate-atespaces` again.
