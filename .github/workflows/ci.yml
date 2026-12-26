@@ -45,6 +45,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: make ${{ matrix.target }}
 
+  # Restores, builds and tests a sample project of each stack of the task agents, through the access proxy.
+  task-stacks:
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: make test-integration-task-stacks
+
   # The OpenTofu module against a real GitLab, which needs some minutes to start.
   gitlab:
     runs-on: ubuntu-latest
@@ -61,7 +71,7 @@ jobs:
   # It tags main-<short sha>, never a release tag.
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [commit, image, integration, gitlab]
+    needs: [commit, image, integration, task-stacks, gitlab]
     runs-on: ubuntu-latest
     permissions:
       contents: read
