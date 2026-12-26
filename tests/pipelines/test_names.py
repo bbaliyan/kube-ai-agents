@@ -9,8 +9,8 @@ from task_tools import package_files
 from task_tools.errors import Refused
 from task_tools.git import Repo
 
-# The names that `task-deps` in the images of the stacks gives too. Its test has the same file.
-EXAMPLES = json.loads(Path(__file__).with_name("archive-names.json").read_text())
+# The test of `task-deps`, which is in the images of the stacks, reads this file too.
+EXAMPLES = json.loads(Path("/archive-names.json").read_text())
 
 
 class Names(TestCase):

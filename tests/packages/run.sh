@@ -12,12 +12,10 @@ stacks=("$@")
 run="packages-$$-$RANDOM"
 logs="$(mktemp -d)"
 cleanup() {
-  status=$?
   docker ps --all --quiet --filter "label=$run" | xargs -r docker rm --force >/dev/null 2>&1 || true
   docker volume ls --quiet --filter "label=$run" | xargs -r docker volume rm >/dev/null 2>&1 || true
   docker network rm "$run" >/dev/null 2>&1 || true
   rm -rf "$logs"
-  exit "$status"
 }
 trap cleanup EXIT
 

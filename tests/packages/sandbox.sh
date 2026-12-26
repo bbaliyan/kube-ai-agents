@@ -3,7 +3,7 @@
 # environment and a copy of the directory, and no more isolation than that.
 set -euo pipefail
 base="$(mktemp -d)"
-cp -r "$1" "$base/src"
+cp -R "$1" "$base/src"
 shift
 mkdir "$base/home" "$base/tmp"
 chown -R 64000:64000 "$base"

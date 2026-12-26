@@ -226,7 +226,7 @@ The name of a set of files is a SHA-256. `task-deps` in the images of the stacks
 | dotnet | `*.csproj`, `*.fsproj`, `*.vbproj`, `Directory.Build.props`, `Directory.Packages.props` in each directory | `packages.lock.json` in each directory |
 | java | `pom.xml` in each directory | `.mvn/checksums/checksums.sha256` in the root |
 
-`tests/pipelines/archive-names.json` has an example for each stack.
+`tests/task-stacks/archive-names.json` has an example for each stack.
 
 ### Settings
 
