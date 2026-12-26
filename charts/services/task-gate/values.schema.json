@@ -43,6 +43,7 @@
       "properties": {
         "web": {"$ref": "#/definitions/peers"},
         "publish": {"$ref": "#/definitions/peers"},
+        "review": {"$ref": "#/definitions/peers"},
         "probe": {"$ref": "#/definitions/peers"}
       }
     },

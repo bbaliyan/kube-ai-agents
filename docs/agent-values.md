@@ -135,6 +135,8 @@ A credential has `secretName` and `key`, and optionally `header` (`Authorization
 | `contextLength`, `outputLength` | required | The limits of the model in tokens. |
 | `maxActiveMinutes` | `120` | Suspend an actor that is awake for this long, busy or not. |
 | `accounts.start`, `accounts.publish`, `accounts.cleanUp` | required | `namespace` and `name` of three different ServiceAccounts of your runners. They cannot be in the namespace of an agent, of Argo CD or of the control plane. No other task agent can use them. |
+| `accounts.review` | none | The ServiceAccount of a trusted runner in its own namespace. Required with `review`. |
+| `review` | none | The project ID, policy revision and allowed model routes for [read-only reviews](review.md). |
 | `publishFrom` | `[]` | The NetworkPolicy senders that can read a bundle. With no entry, nobody can. |
 | `modelTo` | `[]` | The NetworkPolicy receivers of the model server. Required with a route. |
 

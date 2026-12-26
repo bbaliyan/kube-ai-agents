@@ -20,6 +20,10 @@ They call kubectl-ate with --endpoint, from a namespace with the label ate.dev/a
   (dict "name" "start" "namespace" $a.namespace "accounts" (list $accounts.start) "rules" (list (merge (dict "verbs" (list "create" "list")) $records) $settings))
   (dict "name" "publish" "namespace" $a.namespace "accounts" (list $accounts.publish) "rules" (list (merge (dict "verbs" (list "get")) $records)))
   (dict "name" "clean-up" "namespace" $a.namespace "accounts" (list $accounts.cleanUp) "rules" (list (merge (dict "verbs" (list "list" "delete")) $records))) }}
+{{- with $accounts.review }}
+{{- $review := merge (dict "resourceNames" (list (printf "%s-review" $a.name))) $settings }}
+{{- $roles = append $roles (dict "name" "review" "namespace" $a.namespace "accounts" (list .) "rules" (list $review)) }}
+{{- end }}
 {{- range $roles }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1

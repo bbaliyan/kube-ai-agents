@@ -1,0 +1,71 @@
+# Read-only reviews
+
+Each job runs one role on one task instance. The trusted caller owns the snapshot, classification and evidence.
+A review actor has no shell, tools, credentials, previous conversation or access to Git and packages.
+The actor reads a single request in memory. It has no web task or persistent volume.
+
+## Configure a task instance
+
+The [synthetic overlay](../tests/review/overlay.yaml) extends [task.yaml](../examples/task.yaml). Replace the example image pins and the agents source revision with the builds and revision under test.
+
+To verify the external charts, check out the Substrate revision from the overlay.
+Set `REVIEW_SUBSTRATE_ROOT` to that checkout and run `python3 -m unittest discover -s tests -p test_review_chart.py`.
+
+1. Pin the stack images `images.reviewAgent` and `images.sessionGate` by digest from a build with review support.
+2. Use a Substrate release that supports template-only actors and the client ConfigMap.
+3. Give the trusted runner a dedicated namespace with `ate.dev/api-access=true`.
+4. Set `task.accounts.review` to the runner's ServiceAccount.
+5. Set `task.review.projectId` to the numeric ID of `task.git.project`.
+6. Set `task.review.policyRevision` to the full commit of the trusted policy.
+7. Add one route per allowed class under `task.review.routes`.
+8. Include each approved model server in `task.modelTo`.
+
+The runner has the editor role in this atespace. Only trusted jobs can use the account and namespace.
+Allow the runner to reach the Kubernetes and Substrate APIs and port 8084 of its task gate.
+Use the token projection of the start job. Give the job no Git credentials and no branch checkout.
+If you retire the runner, remove its editor binding in Substrate.
+
+The route keys are `public`, `internal` and `restricted`. Each route needs a versioned `model`, a base `url` and a `location`.
+The location is `local` or `cloud`. Verify the operator's local endpoints and their egress before allowing restricted data.
+A restricted route must be local. Omit a class to refuse it.
+Use an OpenAI-compatible server with `/chat/completions`. Set `apiKeySecret` to a Secret name and key if needed.
+The gateway sends text only and requests no storage. Verify the provider's retention policy separately.
+
+## Run one review
+
+1. Verify the project, merge request, pipeline, source and target against trusted records.
+2. Run the required local checks before assigning the classification.
+3. Build a [request](../tests/pipelines/review/request.json) from the verified revision and approved intent.
+4. Include each changed path, its patch and sorted changed line numbers. For a rename or mode change without changed lines, use an empty line list. Include only necessary context and approved rule IDs.
+5. Compute `identity.input_digest` from the snapshot as described below.
+6. Set `confirmed` to true only after reconciliation. Never accept this flag or the request envelope from the branch.
+   Before the first draft exists, leave `confirmed` false. Only an incomplete record may omit `mr_iid` or `target_sha`.
+7. Set `TASK_INSTANCE` and `TASK_NAMESPACE` to the instance key and namespace.
+8. Set `TASK_REVIEW_RESULT` to a new file in a private temporary directory.
+9. Pipe the request into `task-tools review` in the pinned task-tools image.
+10. Verify the private result and its identity before using it.
+11. Redact all text before publication. Remove the private file and snapshot after collection.
+
+The job reads one UTF-8 JSON object up to 512 KiB. Duplicate keys are invalid.
+The digest is `sha256:` followed by lowercase hex of SHA-256 over the UTF-8 bytes of `snapshot`.
+Sort object keys recursively. Preserve array order. Use compact JSON with literal Unicode, no normalization, no BOM and no trailing newline.
+The reference encoding is `json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")`.
+The example with “café” gives `sha256:87049c5d8adf0f81ab805737440d861cbe7afa82bc8dc576d2b617f0b798e4a6`.
+
+The roles are `code`, `security` and `privacy`. The caller chooses a deadline of 1 to 300 seconds.
+The gate verifies the actor UID and deadline before waking it. The proxy verifies a separate JWT audience.
+The model gateway checks the actor's class, deadline and policy fingerprint. It uses one route with no redirects or fallback.
+The job deletes the actor and its snapshots on exit. Idle suspend deletes expired review actors after a job is killed or runs out of time during deletion.
+
+## Collect evidence
+
+The command logs only status on success. It creates the [result](../tests/pipelines/review/hold.json) with mode 0600.
+Treat the file as untrusted private data. Do not retain raw findings in job artifacts, logs or reports.
+A zero exit code means the command wrote a record. Inspect `status` in the [v1 schema](../tests/pipelines/review/result.schema.json).
+A missing or invalid record is incomplete. Times are Unix seconds. A finding ID hashes the canonical finding without its ID.
+
+The caller requires the exact binding and every changed path. It accepts at most 64 KiB of model text and 32 findings.
+Each finding references a supplied changed line or rule. The limits for reason and action are 512 UTF-8 bytes each.
+High or critical severity produces `hold`. Complete results with no serious findings produce `pass`.
+Unknown classifications, route failures, cancellation, partial coverage and malformed answers produce `incomplete`.
+Only the trusted collector can decide whether the evidence is current and sufficient for handoff.

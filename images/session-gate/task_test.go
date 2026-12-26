@@ -156,8 +156,9 @@ func newLab(t *testing.T) *lab {
 		t.Fatal(err)
 	}
 	l.gate = &taskGate{bundleTimeout: time.Minute, probeTimeout: time.Minute, records: newTaskRecords(client.Resource(agentTasks).Namespace("ns")), ate: l.actors,
-		router: limited(router.Client().Transport.(*http.Transport)), routerAddr: router.Listener.Addr().String(), atespace: "a",
+		reviews: true, routerAddr: router.Listener.Addr().String(), atespace: "a",
 		baseHost: "tasks.example.test", userHeader: "X-Auth-Request-User", password: "pw", ui: ui, woke: map[string]time.Time{}}
+	l.gate.setRouter(router.Client().Transport.(*http.Transport))
 	ctx, stop := context.WithCancel(context.Background())
 	go l.gate.records.run(ctx)
 	t.Cleanup(func() {
@@ -914,4 +915,37 @@ func TestTheProbeIsTwoRequestsAndRefusesASuspendedActor(t *testing.T) {
 	l.sleepActor()
 	l.gate.wake(taskA) // a request of the user has just woken it
 	l.refused("a suspended actor", probe(probeRequests[0], "ate-target-actor", "a/"+actorA), 503)
+}
+
+func TestReviewUsesItsOwnDeadline(t *testing.T) {
+	g := &taskGate{reviews: true}
+	g.setRouter(&http.Transport{})
+	if g.router.(*http.Transport).ResponseHeaderTimeout != 2*time.Minute {
+		t.Fatal("web requests must keep their header deadline")
+	}
+	if g.reviewRouter.(*http.Transport).ResponseHeaderTimeout != 0 {
+		t.Fatal("the wake timeout must not truncate a buffered review")
+	}
+}
+
+func TestOnlyFreshReviewWithExpectedUIDCanWake(t *testing.T) {
+	l := newLab(t)
+	name := fmt.Sprintf("r-%d-internal-%s-%s", time.Now().Unix()+60, strings.Repeat("1", 16), strings.Repeat("a", 20))
+	l.actors.uid[name] = uidA
+	l.actors.state[name] = ateapi.ActorState_ACTOR_STATE_SUSPENDED
+	send := func(id, uid string) int {
+		req := httptest.NewRequest("POST", "/"+id, strings.NewReader("{}"))
+		req.Header.Set("X-Review-UID", uid)
+		req.Header.Set("Authorization", "client")
+		req.Header.Set("Ate-Target-Actor", "b/other")
+		w := httptest.NewRecorder()
+		l.gate.review(w, req)
+		return w.Code
+	}
+	if send(actorA, uidA) != 403 || send(name, uidB) != 403 || send(name+"?x", uidA) != 403 || l.seen.Load() != 0 {
+		t.Fatal("unexpected wake")
+	}
+	if send(name, uidA) != 200 || l.last.Load().Header.Get("Ate-Target-Actor") != "a/"+name || l.last.Load().Header.Get("Authorization") != "" {
+		t.Fatal("incorrect review route")
+	}
 }

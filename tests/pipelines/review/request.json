@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "identity": {
+    "project_id": 101,
+    "mr_iid": 7,
+    "head_sha": "1111111111111111111111111111111111111111",
+    "target_sha": "2222222222222222222222222222222222222222",
+    "pipeline_id": 301,
+    "attempt": 1,
+    "input_digest": "sha256:87049c5d8adf0f81ab805737440d861cbe7afa82bc8dc576d2b617f0b798e4a6",
+    "policy_revision": "4444444444444444444444444444444444444444"
+  },
+  "role": "code",
+  "classification": "restricted",
+  "job_id": 501,
+  "confirmed": true,
+  "timeout_seconds": 90,
+  "snapshot": {
+    "project_id": 101,
+    "head_sha": "1111111111111111111111111111111111111111",
+    "target_sha": "2222222222222222222222222222222222222222",
+    "intent": "Accept café orders.",
+    "changes": [
+      {
+        "path": "src/order.py",
+        "text": "@@ -1 +1 @@\n-return 1\n+return 2\n",
+        "lines": [
+          1
+        ]
+      }
+    ],
+    "context": [
+      {
+        "path": "tests/order.py",
+        "text": "assert order() == 1"
+      }
+    ],
+    "rules": [
+      "ORDER-1"
+    ]
+  }
+}

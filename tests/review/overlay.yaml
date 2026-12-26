@@ -1,0 +1,27 @@
+sources:
+  substrate:
+    revision: "a6218449d10a55af170f2d2d1dd9840ace32c45c"
+images:
+  reviewAgent: registry.example.test/review-agent@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  sessionGate: registry.example.test/session-gate@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+agents:
+  shop:
+    task:
+      accounts:
+        review: {namespace: runner-review, name: runner}
+      review:
+        projectId: 101
+        policyRevision: "4444444444444444444444444444444444444444"
+        routes:
+          public:
+            location: cloud
+            model: example-public-v1
+            url: https://llm.example.test/v1
+            apiKeySecret: {name: review-key, key: token}
+          restricted:
+            location: local
+            model: example-local-v1
+            url: http://model.example.svc:8000/v1
+      modelTo:
+        - ipBlock: {cidr: 192.0.2.10/32}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: example}}

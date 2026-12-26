@@ -19,6 +19,7 @@ kind: Application
           "packages" $t.packages
           "trustedCaPem" $t.trustedCaPem
           "model" (dict "url" "http://model-gateway:4000" "secret" (dict "name" "model-gateway" "key" "key")) -}}
+        {{- if $t.review }}{{ $_ := set $given "reviews" true }}{{ end -}}
         {{- toYaml $given | nindent 8 }}
   destination:
     {{- include "agent.destination" $a | nindent 4 }}
