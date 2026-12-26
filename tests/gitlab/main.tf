@@ -1,5 +1,6 @@
 # A consumer whose first repo exists. It is an administrator, and the module makes the bots, or it is an Owner of the
-# group who supplies them. run.sh applies it, and asserts what `tofu test` cannot: an empty second plan, a bot in the wrong place, a repo that leaves, and what is left after the destroy.
+# group who supplies them. run.sh applies it, and asserts what `tofu test` cannot: an empty second plan, a bot in the
+# wrong place, a repo that leaves, and what is left after the destroy.
 terraform {
   required_providers {
     gitlab = {

@@ -391,13 +391,13 @@ run "repair" {
     error_message = "The output does not name the other rule: ${jsonencode(output.other_rules)}"
   }
   assert {
-    condition = join(", ", sort([for problem in output.other_runners : replace(problem, "/[0-9]+/", "N")])) == join(", ", [
+    condition = join(", ", sort([for problem in output.other_runners : replace(problem, "/[0-9]+/", "N")])) == join(", ", sort([
       "demo: runner N is not of this module",
       "task-control-shop: runner N is in several projects",
       "task-control-shop: runner N is not of this module",
       "task-control-demo: runner N is in several projects",
       "task-control-demo: runner N is not locked",
-    ])
+    ]))
     error_message = "The output does not name the right runners: ${jsonencode(output.other_runners)}"
   }
 }
@@ -412,7 +412,7 @@ run "the_manual_steps" {
       member     = { method = "DELETE", path = "projects/team%2Fdemo/members/${run.users.ids["team-stranger"]}" }
       other_rule = { method = "DELETE", path = "projects/team%2Ftask-control-demo/protected_branches/m%2A" }
       enabled    = { method = "DELETE", path = "projects/team%2Ftask-control-shop/runners/${nonsensitive(run.before.value.runners[2])}" }
-      new_runner = { method = "DELETE", path = "runners/${regex("demo: runner ([0-9]+)", join(", ", run.repair.other_runners))[0]}" }
+      new_runner = { method = "DELETE", path = "runners/${one([for problem in run.repair.other_runners : regex("runner ([0-9]+)", problem)[0] if startswith(problem, "demo: ")])}" }
       raised     = { method = "DELETE", path = "projects/team%2Fdemo/members/${run.users.ids["team-accepted"]}" }
     }
   }
