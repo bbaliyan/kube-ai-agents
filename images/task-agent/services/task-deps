@@ -1,90 +1,175 @@
-#!/usr/bin/env bash
-# The packages of the repo in the current directory. They come as one archive, because no registry is in reach.
-#
-#   task-deps use   Gets the archive for the lock files and unpacks it to /opt/deps. The tools of the stack read it there.
-#   task-deps pull  Gets the lock files that the pipeline made for the manifests, adds them to the Git index and does "use".
-#
-# TASK_DEPS_URL is the directory of the archives, with a / at the end. It can hold a login. The image sets TASK_STACK.
-#
-# Why a script: the name of an archive is the hash of files of the commit, and no package manager can ask for that name.
-# The names must match the ones that the pipeline gives. The rule is in the README, section Images.
-set -euo pipefail
+#!/usr/bin/python3 -I
+"""The packages of the repo in the current directory. They come as one archive, because no registry is in reach.
 
-fail() { echo "task-deps: $*" >&2; exit 1; }
-case "${TASK_STACK:-}" in
-  dotnet)
-    folder=nuget
-    locks='(^|/)packages\.lock\.json$'
-    manifests='(^|/)([^/]*\.(cs|fs|vb)proj|Directory\.(Build|Packages)\.props)$' ;;
-  node)
-    folder=npm
-    locks='(^|/)package-lock\.json$'
-    manifests='(^|/)package\.json$' ;;
-  java)
-    folder=m2
-    locks='^\.mvn/checksums/checksums\.sha256$'
-    manifests='(^|/)pom\.xml$' ;;
-  *) fail "the stack '${TASK_STACK:-}' has no archive" ;;
-esac
-deps=/opt/deps
+  task-deps use   Gets the archive for the lock files and unpacks it to /opt/deps. The tools of the stack read it there.
+  task-deps pull  Gets the lock files that the pipeline made for the manifests of the last commit, and their archive.
+                  Then it adds the lock files to the Git index.
 
-# The name of the files of the index that match a pattern: the SHA-256 of what sha256sum prints for them, in the order of
-# their paths in the C locale, which is the order of the index.
-name() {
-  local entry path sums=""
-  while IFS= read -r -d '' entry; do
-    path=${entry#*$'\t'}
-    [[ $path =~ $1 ]] || continue
-    [[ $entry =~ ^100(644|755)\ ([0-9a-f]+)\ 0 ]] || fail "$path is a link or has a merge conflict"
-    # sha256sum writes such a path in another form.
-    [[ $path != *[$'\\\n\r']* ]] || fail "a path has a character that no name can hold: $path"
-    sums+="$(git cat-file blob "${BASH_REMATCH[2]}" | sha256sum | cut -c1-64)  $path"$'\n'
-  done < <(git ls-files --stage -z)
-  [ -n "$sums" ] || fail "Git has no file $1"
-  printf %s "$sums" | sha256sum | cut -c1-64
+TASK_DEPS_URL is the directory of the archives, with a / at the end. It can hold a login. The image sets TASK_STACK.
+
+Why a script: the name of an archive is the hash of files of the commit, and no package manager can ask for that name.
+The pipeline must give the same names. The rule is in the README, section "Package archives".
+"""
+import hashlib
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+
+DEPS = Path("/opt/deps")
+# The directory in the archive, the lock files and the manifests.
+STACKS = {
+    "dotnet": ("nuget", rb"(.*/)?packages\.lock\.json", rb"(.*/)?([^/]*\.(cs|fs|vb)proj|Directory\.(Build|Packages)\.props)"),
+    "node": ("npm", rb"(.*/)?package-lock\.json", rb"(.*/)?package\.json"),
+    "java": ("m2", rb"\.mvn/checksums/checksums\.sha256", rb"(.*/)?pom\.xml"),
 }
 
-# Downloads <name>.tar. The second argument says what a missing one means.
-download() {
-  local status
-  status=$(curl --silent --show-error --connect-timeout 5 --retry 3 --output "$work/archive.tar" --write-out '%{http_code}' \
-    "$TASK_DEPS_URL$1.tar") || fail "the download of $1.tar failed"
-  [ "$status" != 404 ] || fail "$2"
-  [ "$status" = 200 ] || fail "the store answered $status for $1.tar"
-}
 
-use() {
-  local changed archive
-  changed=$(git diff --name-only | grep -E "$locks") && fail "run 'git add' or 'git restore' first, because these files changed: ${changed//$'\n'/ }"
-  archive=$(name "$locks")
-  download "$archive" "there is no archive $archive.tar for these lock files. A developer must approve the packages in the pipeline"
-  mkdir "$work/new"
-  tar -xf "$work/archive.tar" -C "$work/new" --no-same-owner
-  [ -d "$work/new/$folder" ] || fail "$archive.tar has no directory $folder"
-  chmod -R u+w,a+rX "$work/new"
-  rm -rf "${deps:?}/$folder"
-  mv "$work/new/$folder" "$deps/"
-  echo "task-deps: the packages are in $deps/$folder"
-}
+def say(text):
+    """Every message goes through here. It can hold a path of the branch, and a CI runner can take a line with a JSON
+    object for a command. So a message has no brace that opens one, and it is one line."""
+    print("task-deps:", "".join(c if c.isprintable() and c != "{" else "?" for c in text), file=sys.stderr, flush=True)
 
-pull() {
-  local changed request files
-  changed=$({ git diff --name-only HEAD; git ls-files --others --exclude-standard; } | grep -E "$manifests") &&
-    fail "commit these files first: ${changed//$'\n'/ }"
-  request=$(name "$manifests")
-  download "requests/$request" "there are no lock files for these manifests. A developer must approve the packages in the pipeline"
-  files=$(tar -tf "$work/archive.tar" | grep -v '/$')
-  ! grep -Ev "$locks" <<<"$files" >&2 || fail "requests/$request.tar has files that are no lock files"
-  tar -xf "$work/archive.tar" --no-same-owner
-  git add --pathspec-from-file=- <<<"$files"
-  use
-  printf 'task-deps: commit these files:\n%s\n' "$files"
-}
 
-[ $# = 1 ] && [[ $1 = use || $1 = pull ]] || fail "usage: task-deps use|pull"
-: "${TASK_DEPS_URL:?must be set}"
-cd "$(git rev-parse --show-toplevel)"
-# On the disk of the packages, so the last step is a rename.
-work=$(mktemp -d "$deps/.new.XXXXXX")
-trap 'rm -rf "$work"' EXIT
-"$1"
+def fail(text):
+    say(text)
+    sys.exit(1)
+
+
+def names(paths):
+    return ", ".join(sorted(map(os.fsdecode, paths)))
+
+
+def git(*arguments, **options):
+    result = subprocess.run(["git", *arguments], capture_output=True, **options)
+    if result.returncode:
+        fail(f"git {arguments[0]} failed: {os.fsdecode(result.stderr)}")
+    return result.stdout
+
+
+def select(pattern, listing):
+    """The files of "git ls-files --stage -z" or "git ls-tree -r -z" that match: the ID of the content for each path."""
+    files = {}
+    for entry in listing.split(b"\0")[:-1]:
+        kind, path = entry.split(b"\t", 1)
+        if not re.fullmatch(pattern, path, re.DOTALL):
+            continue
+        plain = re.fullmatch(rb"100(?:644|755) (?:blob )?([0-9a-f]+)(?: 0)?", kind)
+        if not plain:
+            fail(f"this file is a link or has a merge conflict: {names([path])}")
+        # sha256sum writes such a path in another form.
+        if re.search(rb"[\\\n\r]", path):
+            fail(f"this path has a character that no name can hold: {names([path])}")
+        files[path] = plain[1].decode()
+    return files
+
+
+def name_of(files):
+    """The SHA-256 of what sha256sum prints for the files, in the order of their paths in the C locale."""
+    sums = b"".join(
+        b"%s  %s\n" % (hashlib.sha256(git("cat-file", "blob", files[path])).hexdigest().encode(), path) for path in sorted(files)
+    )
+    return hashlib.sha256(sums).hexdigest()
+
+
+def changes(pattern, staged):
+    """The files that match and have changes, or that Git does not know. With staged, a change in the index counts too."""
+    entries = git("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all").split(b"\0")[:-1]
+    return [e[3:] for e in entries if (staged or e[1:2] != b" ") and re.fullmatch(pattern, e[3:], re.DOTALL)]
+
+
+def plain_member(member, path):
+    if not (member.isfile() or member.isdir()):
+        fail("the archive has something else than files and directories")
+    mode = 0o755 if member.isdir() or member.mode & 0o100 else 0o644
+    return tarfile.data_filter(member, path).replace(mode=mode, deep=False)
+
+
+def get(name, work, missing):
+    """Downloads <name>.tar and unpacks it to a new directory."""
+    archive, target = work / "archive.tar", Path(tempfile.mkdtemp(dir=work))
+    curl = ["curl", "--silent", "--connect-timeout", "5", "--retry", "3", "--output", archive, "--write-out", "%{http_code}"]
+    result = subprocess.run([*curl, f"{os.environ['TASK_DEPS_URL']}{name}.tar"], capture_output=True, text=True)
+    if result.returncode:
+        fail(f"the download of {name}.tar failed: curl ended with {result.returncode}")
+    if result.stdout == "404":
+        fail(f"{missing}. A developer must approve the packages in the pipeline")
+    if result.stdout != "200":
+        fail(f"the store answered {result.stdout} for {name}.tar")
+    with tarfile.open(archive) as tar:
+        tar.extractall(target, filter=plain_member)
+    return target
+
+
+def install(files, folder, work):
+    name, target = name_of(files), DEPS / folder
+    # The file .name is part of the directory, so the two always belong together.
+    if (target / ".name").is_file() and (target / ".name").read_text() == name:
+        return say(f"the packages of these lock files are in {target} already")
+    new = get(name, work, f"there is no archive {name}.tar for these lock files") / folder
+    if not new.is_dir():
+        fail(f"{name}.tar has no directory {folder}")
+    (new / ".name").write_text(name)
+    if target.exists():
+        shutil.rmtree(target)
+    new.rename(target)
+    say(f"the packages of {name}.tar are in {target}")
+
+
+def use(folder, locks, _, work):
+    if changed := changes(locks, staged=False):
+        fail(f"run 'git add' or 'git restore' first, because these files changed: {names(changed)}")
+    files = select(locks, git("ls-files", "--stage", "-z"))
+    if not files:
+        fail("Git has no lock file")
+    install(files, folder, work)
+
+
+def pull(folder, locks, manifests, work):
+    if changed := changes(manifests, staged=True):
+        fail(f"commit these files first: {names(changed)}")
+    # The entrypoint sets task.base.
+    base = git("config", "task.base").decode().strip()
+    request = [name_of(select(pattern, git("ls-tree", "-r", "-z", commit))) for pattern, commit in ((manifests, "HEAD"), (locks, base))]
+    new = get(f"requests/{'-'.join(request)}", work, "there are no lock files for these manifests")
+    paths = [os.fsencode(file.relative_to(new)) for file in new.rglob("*") if file.is_file()]
+    if not paths or not all(re.fullmatch(locks, path, re.DOTALL) for path in paths):
+        fail("the archive has no lock file, or a file that is none")
+
+    known = select(locks, git("ls-files", "--stage", "-z"))
+    if lost := [*changes(locks, staged=True), *(path for path in paths if os.path.lexists(path) and path not in known)]:
+        fail(f"commit or remove these lock files first: {names(set(lost))}")
+    if old := set(known) - set(paths):
+        fail(f"remove these lock files and commit, because they have no manifest: {names(old)}")
+    ids = {path: git("hash-object", "-w", "--path", path, new / os.fsdecode(path)).decode().strip() for path in paths}
+    install(ids, folder, work)
+
+    for path in paths:
+        target = Path(os.fsdecode(path))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(new / target, target)
+    git("update-index", "--add", "-z", "--index-info", input=b"".join(b"100644 %s\t%s\0" % (ids[p].encode(), p) for p in paths))
+    say(f"commit these files: {names(paths)}")
+
+
+def main():
+    command = {"use": use, "pull": pull}.get(" ".join(sys.argv[1:])) or fail("usage: task-deps use|pull")
+    stack = STACKS.get(os.environ.get("TASK_STACK")) or fail("this image has no archive")
+    if not os.environ.get("TASK_DEPS_URL"):
+        fail("TASK_DEPS_URL must be set")
+    os.umask(0o022)
+    os.chdir(git("rev-parse", "--show-toplevel")[:-1])
+    # On the disk of the packages, so the last step is a rename.
+    with tempfile.TemporaryDirectory(dir=DEPS, prefix=".new.") as work:
+        command(*stack, Path(work))
+
+
+# An error can hold a path too.
+sys.excepthook = lambda kind, error, _: say(f"{kind.__name__}: {error}")
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+main()

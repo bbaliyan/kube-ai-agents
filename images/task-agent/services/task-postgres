@@ -8,17 +8,32 @@
 # namespace of the build sandbox.
 set -euo pipefail
 
-[ $# -gt 0 ] || { echo "usage: task-postgres <command>..." >&2; exit 2; }
+fail() { echo "task-postgres: $*" >&2; exit 1; }
+[ $# -gt 0 ] || fail "usage: task-postgres <command>..."
 export PGHOST=127.0.0.1 PGPORT="${PGPORT:-5432}" PGUSER=postgres
 export DATABASE_URL="postgresql://$PGUSER@$PGHOST:$PGPORT/postgres"
 bin=$(echo /usr/lib/postgresql/*/bin)
+# A server of an earlier run stays when that run was killed.
+! "$bin/pg_isready" --quiet || fail "a server runs on port $PGPORT already. Run 'pkill postgres' to stop it, or set PGPORT"
+
+command=""
 work=$(mktemp -d)
-# shellcheck disable=SC2329 # The trap calls it.
+# shellcheck disable=SC2329 # The traps call it.
 finish() {
+  trap '' HUP INT TERM
+  # The command has a process group of its own, so its children stop too. What ignores TERM gets KILL after 2 seconds.
+  if [ -n "$command" ] && kill -TERM -- "-$command" 2>/dev/null; then
+    for _ in {1..10}; do
+      kill -0 -- "-$command" 2>/dev/null || break
+      sleep 0.2
+    done
+    kill -KILL -- "-$command" 2>/dev/null || true
+  fi
   [ ! -e "$work/data/postmaster.pid" ] || "$bin/pg_ctl" stop --pgdata "$work/data" --mode immediate --silent || true
   rm -rf "$work"
 }
 trap finish EXIT
+trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -26,10 +41,14 @@ trap 'exit 143' TERM
   "$bin/pg_ctl" start --wait --pgdata "$work/data" --log "$work/server.log" \
     --options "-p $PGPORT -c listen_addresses=$PGHOST -c unix_socket_directories= -c fsync=off"
 } >"$work/start.log" 2>&1 || {
-  echo "task-postgres: PostgreSQL did not start" >&2
   cat "$work"/*.log >&2
-  exit 1
+  fail "PostgreSQL did not start"
 }
+# In the background, because bash runs a trap only between commands or in wait.
+set -m
+"$@" <&0 &
+command=$!
+set +m
 status=0
-"$@" || status=$?
+wait "$command" || status=$?
 exit "$status"

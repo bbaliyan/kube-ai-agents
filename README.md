@@ -928,17 +928,34 @@ The stacks `dotnet`, `node` and `java` use no package registry. One archive hold
 | `node` | each `package-lock.json` | each `package.json` | `npm/_cacache/content-v2/`, the content store of npm |
 | `java` | `.mvn/checksums/checksums.sha256` | each `pom.xml` | `m2/`, the layout of a Maven repository |
 
-- **Name:** run `sha256sum` on the files, with paths from the root of the repo, in the order of the paths in the C locale. The name is the SHA-256 of that output. The files are the ones that Git tracks. A link, or a path with a backslash or a line break, has no name.
-- **`task-deps use`** gets `<name of the lock files>.tar` and unpacks it to `/opt/deps`. The entrypoint runs it. If it fails or takes more than 20 seconds, the actor starts without the packages.
-- **`task-deps pull`** gets `requests/<name of the manifests>.tar`, which holds new lock files. It adds them to the Git index and then does the same as `use`. The manifests must be committed.
+- **Name of a set of files:** run `sha256sum` on the files, with paths from the root of the repo, in the order of the paths in the C locale. The name is the SHA-256 of that output. The files are the ones that Git tracks. A link, or a path with a backslash or a line break, has no name. `tests/task-stacks/archive-names.json` is a fixed example.
+- **`task-deps use`** gets `<name of the lock files>.tar` and unpacks it to `/opt/deps`. It does nothing if these packages are there already. The entrypoint runs it. If it fails or takes more than 20 seconds, the actor starts without the packages of the commit, and its log says so.
+- **`task-deps pull`** gets `requests/<name of the manifests>-<name of the lock files of the base commit>.tar` and the archive for the lock files in it. Then it adds these lock files to the Git index. The manifests must be committed. The archive of a request holds each lock file of the repo and nothing else. For a base commit without a lock file, the second name is the SHA-256 of an empty input.
 - **`TASK_DEPS_URL`** is the directory of the archives, with a `/` at the end. The entrypoint makes it from `TASK_PACKAGE_URLS`. Another user of the image, such as a build job, sets it.
-- **A build job** reads `/usr/local/share/task-agent/stack.sh` first. This file sets the tools to offline and to `/opt/deps`, which can be read-only.
-- **.NET:** if the build cannot write to `/tmp`, run `dotnet` with `-m:1`. MSBuild puts the sockets of its other processes there.
-- **Maven:** the checksums work only with the settings in `tests/task-stacks/java/.mvn/maven.config`. Pin the version of each plugin.
+- **Messages:** `task-deps` prints no `{` and no line break of a path. A CI runner can take a JSON object in a log for a command.
+
+To build with the archive in a job, set `HOME` and `TMPDIR` first. Then read `/usr/local/share/task-agent/stack.sh` and run the command of the stack. `/opt/deps` can be read-only.
+
+| Stack | Command |
+|---|---|
+| `dotnet` | `dotnet test -m:1 -p:RestoreLockedMode=true -p:RestorePackagesWithLockFile=true -p:RestoreSources=/opt/deps/nuget` |
+| `node` | `npm ci`, and then the scripts of the repo |
+| `java` | `mvn -B -ntp verify` |
+
+These settings win over the ones of the repo:
+
+- **.NET:** a project can turn the locked mode off, and only an argument wins over a project. `-m:1` is for a job that cannot write to `/tmp`, because MSBuild puts the sockets of its other processes there. If a project has no lock file, the restore makes one and does not fail.
+- **npm:** `stack.sh` sets the cache and the offline mode. They win over `.npmrc`.
+- **Maven:** `stack.sh` sets the offline mode and the checksums in `MAVEN_ARGS`. They win over `.mvn/maven.config`, so the repo needs only the file with the checksums.
+
+A repo must have this:
+
+- **.NET:** set `RestorePackagesWithLockFile` in the projects. Remove `packageSourceMapping` from `nuget.config`, because the restore then fails with NU1100.
+- **Maven:** pin the version of each plugin.
 
 ### Database and browser
 
-- **PostgreSQL:** `task-postgres <command>` starts an empty server on loopback, runs the command and stops the server. The command finds it in `PGHOST`, `PGPORT`, `PGUSER` and `DATABASE_URL`. It does not run as root. For a second server at the same time, set `PGPORT`.
+- **PostgreSQL:** `task-postgres <command>` starts an empty server on loopback, runs the command and stops the server. The command finds it in `PGHOST`, `PGPORT`, `PGUSER` and `DATABASE_URL`. It does not run as root. A signal stops the command and the server. After a KILL the server stays, and the next run says how to stop it. For a second server at the same time, set `PGPORT`.
 - **Chromium:** `CHROME_BIN` is its path. Start it headless with `--no-sandbox`, because the sandbox of Chromium needs rights that an actor does not have.
 - **SQL Server:** the image does not hold it, and `task-sqlserver` always fails with the reason.
 - **Containers:** none can start. `TASK_SANDBOX` is set, so a test can skip itself.

@@ -98,6 +98,10 @@ if [ -n "${TASK_STACK:-}" ] && [ -n "${TASK_PACKAGE_URLS:-}" ]; then
   url="${TASK_PACKAGE_URLS%% *}"
   export TASK_DEPS_URL="${url%%://*}://placeholder:placeholder@${url#*://}"
   # The clone and this download must end before the wakeup probe does. The agent can work without the packages.
-  timeout 20 task-deps use || echo "task-agent: there are no packages in /opt/deps" >&2
+  if ! timeout 20 task-deps use; then
+    # A restart can find the packages of its last run.
+    if cat /opt/deps/*/.name >/dev/null 2>&1; then state="are of other lock files"; else state="are absent"; fi
+    echo "task-agent: the packages in /opt/deps $state" >&2
+  fi
 fi
 exec opencode serve --hostname 0.0.0.0 --port "${OPENCODE_PORT:-4096}"
