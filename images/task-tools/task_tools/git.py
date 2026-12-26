@@ -5,6 +5,7 @@ import os
 import subprocess
 
 from .errors import Refused
+from .settings import COMMIT
 
 TIMEOUT_SECONDS = 300
 
@@ -62,6 +63,15 @@ class Repo:
         if self.describe([commit])[commit][0] != "commit":
             raise Refused("the pack of the base does not hold the base commit")
         return objects
+
+    def remote_head(self, remote):
+        """The head of the default branch. The token of the step base reads Git only, and not the API of GitLab."""
+        lines = self.run("ls-remote", remote.url, "HEAD", env=remote.env(), failure="the default branch cannot be read from GitLab")
+        # The pattern also finds a branch with this name.
+        commits = [commit for commit, name in (line.split("\t") for line in lines.decode().splitlines()) if name == "HEAD"]
+        if not commits or not COMMIT.fullmatch(commits[0]):
+            raise Refused("the default branch has no valid commit")
+        return commits[0]
 
     def fetch_commit(self, remote, commit):
         self.run(

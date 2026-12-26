@@ -19,9 +19,9 @@ from .log import say
 
 def main():
     gitlab = GitLab.from_environment()
+    found = {}
     if settings.text("TASK_ACTION", "publish") == "packages" and not settings.text("TASK_ID", ""):
         require_developer()
-        found = {"baseCommit": gitlab.default_commit()}
     else:
         spec = Cluster.from_environment().open_task(settings.task_id())
         require_requester(spec["requesterId"])
@@ -29,6 +29,8 @@ def main():
     os.makedirs("base", exist_ok=True)
     with tempfile.TemporaryDirectory() as work:
         repo = Repo(os.path.join(work, "repo"))
+        if not found:
+            found["baseCommit"] = repo.remote_head(gitlab.remote)
         repo.fetch_commit(gitlab.remote, found["baseCommit"])
         with open("base/pack", "wb") as pack:
             repo.export_base(found["baseCommit"], pack)
