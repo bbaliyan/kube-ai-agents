@@ -57,17 +57,15 @@ locals {
     if !contains(["main", "mai*"], rule.name) && can(regex("^${replace(replace(rule.name, ".", "\\."), "*", ".*")}$", "main"))
   ]])
 
-  runners = { for key, answer in data.http.runners : key => try([
-    for runner in jsondecode(answer.response_body).data.project.runners.nodes : {
-      id = element(split("/", runner.id), -1), locked = runner.locked, projects = runner.projectCount
-    }
-  ], null) }
-  other_runners = flatten([for key, list in local.runners : list == null ? ["${local.projects[key].name}: GitLab did not list the runners"] : [
-    for runner in list : [for problem, found in {
-      "is not of this module"  = !contains(local.projects[key].runners, runner.id)
-      "is not locked"          = runner.locked != true
-      "is in several projects" = runner.projects != 1
-    } : "${local.projects[key].name}: runner ${runner.id} ${problem}" if found]
+  # When GitLab does not answer with a list, the report is not empty.
+  other_runners = flatten([for key, answer in data.http.runners : [
+    for problem in try(flatten([for runner in jsondecode(answer.response_body).data.project.runners.nodes : [
+      for problem, found in {
+        "is not of this module"  = !contains(local.projects[key].runners, element(split("/", runner.id), -1))
+        "is not locked"          = runner.locked != true
+        "is in several projects" = runner.projectCount != 1
+      } : "runner ${element(split("/", runner.id), -1)} ${problem}" if found
+    ]]), ["GitLab did not list the runners"]) : "${local.projects[key].name}: ${problem}"
   ]])
 }
 
