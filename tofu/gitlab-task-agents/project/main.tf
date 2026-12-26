@@ -23,10 +23,14 @@ resource "gitlab_project" "this" {
 
   archive_on_destroy = var.archive_on_destroy
 
+  # GitLab protects main in a job of its own, which can come late or never. The rules below do not need it: when one of
+  # them exists, the job adds nothing, and the rule of main replaces the one of an early job.
+  skip_wait_for_default_branch_protection = true
+
   lifecycle {
     ignore_changes = [
-      # It has a meaning only when GitLab makes the project.
-      initialize_with_readme,
+      # These have a meaning only when GitLab makes the project.
+      initialize_with_readme, skip_wait_for_default_branch_protection,
       # The provider clears these in a repo that exists, because the module does not set them.
       description, issues_template, merge_requests_template, merge_commit_template, squash_commit_template,
       suggestion_commit_message, issue_branch_template, mr_default_title_template, resolve_outdated_diff_discussions,
@@ -69,6 +73,9 @@ resource "gitlab_branch_protection" "cover" {
   push_access_level  = "no one"
   merge_access_level = "no one"
   allow_force_push   = false
+
+  # It also refuses the first files.
+  depends_on = [gitlab_repository_files.first]
 }
 
 resource "gitlab_branch_protection" "main" {
@@ -78,9 +85,11 @@ resource "gitlab_branch_protection" "main" {
   merge_access_level = var.main.merge
   allow_force_push   = false
 
-  depends_on = [gitlab_branch_protection.cover, gitlab_repository_files.first]
+  depends_on = [gitlab_branch_protection.cover]
 }
 
 output "id" {
   value = gitlab_project.this.id
+  # So no person, bot or token gets into the project before main is closed.
+  depends_on = [gitlab_branch_protection.main]
 }

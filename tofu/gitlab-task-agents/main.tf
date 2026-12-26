@@ -15,9 +15,10 @@ data "gitlab_group" "this" {
       condition     = length(distinct(values(local.bot_names))) == length(var.repos) && length(distinct(local.bot_ids)) == length(local.bot_ids)
       error_message = "Each repo needs a bot of its own, because the tokens of a bot reach all of its repos."
     }
+    # The ID of a bot that the module makes is not here. The module repo compares it.
     precondition {
-      condition     = length(setintersection(local.people, [for id in local.bot_ids : tostring(id)])) == 0
-      error_message = "A bot cannot be a maintainer or a developer. It has its own role, and its tokens are in job pods."
+      condition     = length(setintersection(local.accepted_ids, [for id in local.bot_ids : tostring(id)])) == 0
+      error_message = "A bot cannot be a maintainer, a developer or a group member. It has its own role, and its tokens are in job pods."
     }
   }
 }
@@ -45,6 +46,8 @@ module "repo" {
   developers           = each.value.developers
   bot                  = { username = local.bot_names[each.key], user_id = each.value.bot.user_id }
   token_rotation       = var.token_rotation
+  # A bot that the module makes is none of these, in any repo.
+  other_user_ids = setunion(local.accepted_ids, [for id in local.bot_ids : tostring(id)])
 }
 
 locals {
@@ -56,6 +59,7 @@ locals {
   people = toset(flatten([for repo in values(var.repos) : [
     for id in concat(values(repo.maintainers), values(repo.developers)) : tostring(id)
   ]]))
+  accepted_ids = setunion(local.people, [for member in values(var.group_members) : tostring(member.id)])
 }
 
 # To make a pipeline, a person must read the project of the CI file, also for a pipeline of the repo.

@@ -1,6 +1,6 @@
-# A consumer without administrator rights: an Owner of the group, whose first repo and whose bots exist. run.sh applies
-# it, and asserts what `tofu test` cannot: the move from the version for one repo, an empty second plan, a repo that
-# leaves, and what is left after the destroy.
+# A consumer whose first repo exists. It is an administrator, and the module makes the bots, or it is an Owner of the
+# group who supplies them. run.sh applies it, and asserts what `tofu test` cannot: the move from the version for one repo,
+# an empty second plan, a bot in the wrong place, a repo that leaves, and what is left after the destroy.
 terraform {
   required_providers {
     gitlab = {
@@ -28,15 +28,29 @@ variable "repos" {
   default     = ["demo", "shop"]
 }
 
-# The address of GitLab comes from the environment, see run.sh.
+variable "administrator" {
+  description = "Whether the consumer is an administrator."
+  type        = bool
+  default     = false
+}
+
+variable "shop_developers" {
+  type    = map(number)
+  default = {}
+}
+
+# The address of GitLab and the token of the administrator come from the environment, see run.sh.
 provider "gitlab" {
-  token = var.tokens["existing-owner"]
+  token = var.administrator ? null : var.tokens["existing-owner"]
 }
 
 provider "gitlab" {
   alias    = "bot"
   for_each = toset(["demo", "shop"])
-  token    = var.tokens["existing-bot-${each.key}"]
+  token    = var.administrator ? null : var.tokens["supplied-bot-${each.key}"]
+  headers  = var.administrator ? { Sudo = "${var.group}-bot-${each.key}" } : null
+  # The bot does not exist before the first apply.
+  early_auth_check = !var.administrator
 }
 
 import {
@@ -77,13 +91,15 @@ module "tasks" {
       control_project = "task-control"
       maintainers     = { existing-maintainer = var.user_ids["existing-maintainer"] }
       developers      = { existing-developer = var.user_ids["existing-developer"] }
-      bot             = { user_id = var.user_ids["existing-bot-demo"] }
+      bot             = var.administrator ? { username = "${var.group}-bot-demo" } : { user_id = var.user_ids["supplied-bot-demo"] }
+      first_files     = { "FIRST.md" = "first\n" }
     }
     shop = {
       repository = "shop"
       # The same person as in the first repo, so both need this person in task-pipelines.
       maintainers = { existing-maintainer = var.user_ids["existing-maintainer"] }
-      bot         = { user_id = var.user_ids["existing-bot-shop"] }
+      developers  = var.shop_developers
+      bot         = var.administrator ? { username = "${var.group}-bot-shop" } : { user_id = var.user_ids["supplied-bot-shop"] }
     }
   } : key => repo if contains(var.repos, key) }
   ci_files = { for key in var.repos : key => {

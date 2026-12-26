@@ -38,6 +38,10 @@ variable "repos" {
     }), {})
   }))
   validation {
+    condition     = length(var.repos) > 0
+    error_message = "The map is empty, which would take every repo away. To do that on purpose, remove the module, see the README."
+  }
+  validation {
     # task-clean-up-<key> is a namespace, and a namespace has at most 63 characters.
     condition     = alltrue([for key in keys(var.repos) : can(regex("^[a-z0-9]([a-z0-9-]{0,47}[a-z0-9])?$", key))])
     error_message = "A key has at most 49 lowercase letters, digits and -, and starts and ends with a letter or a digit."

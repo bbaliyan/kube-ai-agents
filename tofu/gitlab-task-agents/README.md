@@ -87,14 +87,14 @@ module "clean_up" {
 
 | Output | What it holds |
 |---|---|
-| `repos[<key>]` | `control_project_id`, `audit_issue`, `bot_user_id` |
+| `repos[<key>]` | `repository_project_id`, `control_project_id`, `audit_issue`, `bot_user_id` |
 | `runner_tokens[<key>][<step>]` | The token of each of the nine runners |
 | `step_tokens[<key>][<step>]` | The GitLab token of `start` and `base`, and of `push` and `clean-up` when the module makes the bot |
 | `deploy_tokens[<key>]` | `username` and `token` |
 | `other_members`, `other_rules`, `other_runners` | What a person added, see [What the provider cannot do](#what-the-provider-cannot-do) |
 
-> **Warning:** do not change a key, `repository`, `control_project` or `group` later. A new key makes a new repo and archives the
-> old one. A new name renames the real project, and a new `group` moves all projects.
+> **Warning:** do not change a key, `repository`, `control_project`, `bot.username` or `group` later. A new key makes a new
+> repo and archives the old one. A new `bot.username` renames the bot, and the provider `gitlab.bot` then acts as a user that is gone. A new name renames the real project, and a new `group` moves all projects.
 
 ### A repo that exists
 
@@ -128,12 +128,19 @@ The default branch of the repo must be `main`. The module does not cover another
 2. Apply. This archives the repo, and deletes its control project, its bot, its tokens and its runners.
 3. Take the entry out of `bots`.
 
+The module refuses an empty `repos`, because that is mostly a mistake. To take the last repo out on purpose, see
+[Remove the module](#remove-the-module).
+
 ### From one repo to several
 
-The first version of this module took one repo. To keep all its objects:
+The first version of this module took one repo. To keep all its objects, do the steps below.
+
+> **Warning:** put the new revision, the new inputs and all `moved` blocks in one commit. An apply of the new revision without
+> the blocks archives the repo and replaces every token. If your pipeline applies by itself, turn that off until step 7.
 
 1. Write the inputs in the new form. Keep the old names in the entry of the repo: `control_project = "task-control"` and
    `bot = { username = "task-bot" }`, or your `user_id`. Use the old name of the bot in `bots` too.
+   `repository_files` is now `first_files`. `clean_up_cron` is now the input `cron` of the module `clean-up`.
 2. Add these blocks, with the key of your repo:
 
    ```hcl
@@ -156,10 +163,13 @@ The first version of this module took one repo. To keep all its objects:
    }
    ```
 4. Change the addresses of your import blocks to the ones above.
-5. Read the plan. **It must destroy nothing.** It updates three objects of the old repo: the CI file path of the repo and of
+5. Run `tofu init`, and commit the changed `.terraform.lock.hcl`. The module needs the provider `hashicorp/http` now, so
+   `tofu init -lockfile=readonly` stops until you do this. If your pipeline runs on another platform, run
+   `tofu providers lock` with a `-platform` for each one.
+6. Read the plan. **It must destroy nothing.** It updates three objects of the old repo: the CI file path of the repo and of
    `task-control`, and the files in `task-pipelines`. It adds two runners and two tokens.
-6. Apply when no pipeline starts. A pipeline that starts in the seconds between the new path and the new file fails. Start it again.
-7. Remove the moved blocks.
+7. Apply when no pipeline starts. A pipeline that starts in the seconds between the new path and the new file fails. Start it again.
+8. Remove the moved blocks.
 
 ## The state holds secrets
 
@@ -214,6 +224,7 @@ The provider sees only what it made. The module reports the rest as a warning of
 - `other_runners`: a runner that is not locked, that is in several projects, or that is not of this module. A Maintainer can
   unlock a runner of their project and enable it for another one. Remove the runner from the project that it does not
   belong to, in Settings > CI/CD > Runners. The apply locks a runner again, and the next run does not name it any more.
+  A run that replaces a runner names the old one once.
 
 **A warning does not stop an apply**, because a stop would lose the new tokens of a rotation. So let your pipeline do this:
 

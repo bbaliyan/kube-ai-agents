@@ -1,4 +1,4 @@
-# The consumer of main.tf with the last version of the module for one repo. run.sh applies it, and then plans main.tf on
+# The administrator of main.tf with the last version of the module for one repo. run.sh applies it, and then plans main.tf on
 # the same state. Remove this directory with the moved blocks of the module.
 terraform {
   required_providers {
@@ -13,20 +13,13 @@ variable "group" { type = string }
 
 variable "user_ids" { type = map(number) }
 
-variable "tokens" {
-  description = "The tokens of the Owner and of the bot."
-  type        = map(string)
-  sensitive   = true
-}
-
-# The address of GitLab comes from the environment, see run.sh.
-provider "gitlab" {
-  token = var.tokens["existing-owner"]
-}
+# The address of GitLab and the token of the administrator come from the environment, see run.sh.
+provider "gitlab" {}
 
 provider "gitlab" {
-  alias = "bot"
-  token = var.tokens["existing-bot-demo"]
+  alias            = "bot"
+  headers          = { Sudo = "${var.group}-bot-demo" }
+  early_auth_check = false
 }
 
 import {
@@ -55,5 +48,6 @@ module "tasks" {
   maintainers         = { existing-maintainer = var.user_ids["existing-maintainer"] }
   developers          = { existing-developer = var.user_ids["existing-developer"] }
   group_members       = { root = { id = 1, role = "owner" }, existing-owner = { id = var.user_ids["existing-owner"], role = "owner" } }
-  bot                 = { user_id = var.user_ids["existing-bot-demo"] }
+  bot                 = { username = "${var.group}-bot-demo" }
+  repository_files    = { "FIRST.md" = "first\n" }
 }

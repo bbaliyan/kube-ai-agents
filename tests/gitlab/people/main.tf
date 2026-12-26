@@ -10,8 +10,8 @@ terraform {
 }
 
 resource "gitlab_group" "this" {
-  # `tofu test` uses the group team, and main.tf the other two.
-  for_each = toset(["team", "existing", "kept"])
+  # `tofu test` uses the group team, main.tf the next two, and late/main.tf the last one.
+  for_each = toset(["team", "existing", "kept", "late"])
 
   name             = each.key
   path             = each.key
@@ -19,7 +19,7 @@ resource "gitlab_group" "this" {
 }
 
 resource "gitlab_user" "this" {
-  for_each = toset(["team-maintainer", "team-developer", "team-leaver", "team-stranger", "team-manager", "team-accepted", "existing-maintainer", "existing-developer", "existing-bot-demo", "existing-bot-shop", "existing-owner"])
+  for_each = toset(["team-maintainer", "team-developer", "team-leaver", "team-stranger", "team-manager", "team-accepted", "existing-maintainer", "existing-developer", "supplied-bot-demo", "supplied-bot-shop", "existing-owner"])
 
   name                  = each.key
   username              = each.key
@@ -66,7 +66,7 @@ resource "gitlab_group_membership" "owner" {
 }
 
 resource "gitlab_personal_access_token" "this" {
-  for_each = toset(["existing-owner", "existing-bot-demo", "existing-bot-shop"])
+  for_each = toset(["existing-owner", "supplied-bot-demo", "supplied-bot-shop"])
 
   user_id    = gitlab_user.this[each.key].id
   name       = "test"

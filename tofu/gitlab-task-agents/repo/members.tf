@@ -2,6 +2,14 @@ resource "gitlab_instance_service_account" "bot" {
   count    = var.bot.user_id == null ? 1 : 0
   name     = var.bot.username
   username = var.bot.username
+
+  lifecycle {
+    # After the first apply the ID is known, so this stops the plan, before any repo gets a member.
+    postcondition {
+      condition     = !contains(var.other_user_ids, tostring(self.service_account_id))
+      error_message = "The bot ${self.username} cannot be a maintainer, a developer, a group member or the bot of another repo. Take the ID ${self.service_account_id} out of the inputs."
+    }
+  }
 }
 
 locals {

@@ -17,4 +17,6 @@ variable "developers" { type = map(number) }
 
 variable "bot" { type = object({ username = string, user_id = optional(number) }) }
 
+variable "other_user_ids" { type = set(string) }
+
 variable "token_rotation" { type = object({ expiration_days = number, rotate_before_days = number }) }

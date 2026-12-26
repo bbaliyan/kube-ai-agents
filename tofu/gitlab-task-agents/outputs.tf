@@ -1,9 +1,10 @@
 output "repos" {
-  description = "For each repo: control_project_id and audit_issue, the inputs of the pipeline, and bot_user_id."
+  description = "For each repo: repository_project_id, control_project_id, audit_issue and bot_user_id."
   value = { for key, repo in module.repo : key => {
-    control_project_id = repo.control_project_id
-    audit_issue        = repo.audit_issue
-    bot_user_id        = repo.bot_user_id
+    repository_project_id = repo.repository_project_id
+    control_project_id    = repo.control_project_id
+    audit_issue           = repo.audit_issue
+    bot_user_id           = repo.bot_user_id
   } }
 }
 

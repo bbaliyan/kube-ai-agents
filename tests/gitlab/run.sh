@@ -33,6 +33,7 @@ url="http://$(docker port "$container" 80/tcp | head -n 1)"
 # GitLab needs some minutes, so the downloads happen now.
 tofu -chdir="$here/people" init -no-color -input=false >/dev/null
 tofu -chdir="$here" init -no-color -input=false >/dev/null
+tofu -chdir="$here/late" init -no-color -input=false >/dev/null
 # The consumer that moves gets a copy, because its moved blocks hold the IDs of the people.
 mkdir -p "$work/copy/tests"
 cp -R "$here/../../tofu" "$here/../../pipelines" "$work/copy/"
@@ -69,6 +70,35 @@ work_is_there() { # group, SHA of the commit, ID of the issue
     want "a text is gone" "projects/$1%2Fdemo" '.description == "The work of the team" and .merge_commit_template == "merge %{title}"
       and .squash_commit_template == "squash %{title}" and .suggestion_commit_message == "suggestion"'
 }
+# GitLab protects main in a background job. On a slow GitLab the job comes after the rules of the module, or never. The
+# result must be the same, and a Developer must not be able to push at any time.
+main_is_closed() {
+  local status
+  want "the rules of the repo" "projects/late%2Frepository/protected_branches" \
+    'map([.name, .push_access_levels[].access_level, .merge_access_levels[].access_level]) | sort == [["mai*", 0, 0], ["main", 0, 40]]' &&
+    want "the rules of the shared project" "projects/late%2Fpipelines/protected_branches" \
+      'map([.name, .push_access_levels[].access_level, .merge_access_levels[].access_level]) | sort == [["mai*", 0, 0], ["main", 40, 40]]' &&
+    want "the first file is missing" "projects/late%2Frepository/repository/files/FIRST.md?ref=main" '.file_path == "FIRST.md"' || return 1
+  status="$(curl --silent --max-time 60 --output /dev/null --write-out '%{http_code}' --header "PRIVATE-TOKEN: $token" --header "Sudo: team-developer" \
+    --json '{"branch": "main", "commit_message": "x", "actions": [{"action": "create", "file_path": "x", "content": "x"}]}' \
+    "$url/api/v4/projects/late%2Frepository/repository/commits")"
+  [ "$status" = 403 ] || { echo "A Developer pushed to main: $status" >&2; return 1; }
+}
+jobs_of_gitlab() { docker exec "$container" pkill "-$1" -f '^sidekiq [0-9]'; } # STOP or CONT
+late_protection() {
+  jobs_of_gitlab STOP
+  timeout 120 tofu -chdir="$here/late" apply -no-color -auto-approve -state="$work/late.tfstate" || { jobs_of_gitlab CONT; return 1; }
+  want "no job waits, so this proves nothing" sidekiq/job_stats '.jobs.enqueued > 0' && main_is_closed || { jobs_of_gitlab CONT; return 1; }
+  jobs_of_gitlab CONT
+  local start=$SECONDS
+  # The job that protects main also makes the event of the push.
+  until want "a job still waits" sidekiq/job_stats '.jobs.enqueued == 0' 2>/dev/null &&
+    want "the push has no event" "projects/late%2Frepository/events?action=pushed" 'length > 0' 2>/dev/null; do
+    [ $((SECONDS - start)) -lt 120 ] || { echo "The jobs of GitLab did not end" >&2; return 1; }
+    sleep 1
+  done
+  main_is_closed
+}
 # From the version for one repo. Every object of the old state must move and stay. New are the runners and the tokens that
 # the old version did not have. An update is allowed only for the place of the CI files.
 move() { # state
@@ -94,17 +124,32 @@ move() { # state
         "module.tasks.module.repo[\"demo\"].gitlab_user_runner.step[\"resolve\"]"])' "$work/move.json" ||
     { echo "The move from one repo changes more than it should" >&2; return 1; }
 }
+# The module knows the ID of a bot that it made only after the first apply. `tofu test` cannot expect an error of a module
+# inside the module.
+bot_in_the_wrong_place() { # state
+  local id output
+  id="$(jq -er '[.resources[] | select(.type == "gitlab_instance_service_account") | .instances[] | select(.attributes.username | endswith("-demo"))][0].attributes.service_account_id' "$1")" || return 1
+  if output="$(TF_VAR_shop_developers="{\"wrong\": $id}" tofu -chdir="$moving" plan -no-color -state="$1" 2>&1)"; then
+    echo "The bot of one repo can be a developer of another repo" >&2
+    return 1
+  fi
+  grep -q "cannot be a maintainer, a developer" <<<"$output" || { echo "$output" >&2; return 1; }
+}
 # The parts use different groups, so they run at the same time.
 consumer() { # directory, group, archived or kept
   export TF_VAR_group="$2"
   local state="$work/$2.tfstate" commit issue
   commit="$(gitlab "projects/$2%2Fdemo/repository/commits/main" | jq -er .id)" || return 1
   issue="$(gitlab "projects/$2%2Fdemo/issues" | jq -er '.[] | select(.title == "Work").id')" || return 1
-  if [ "$1" = "$moving" ]; then move "$state" || return 1; fi
+  if [ "$1" = "$moving" ]; then
+    export TF_VAR_administrator=true
+    move "$state" || return 1
+  fi
   tofu -chdir="$1" apply -no-color -auto-approve -state="$state" || return 1
   # The exit code is 2 when the plan has a change.
   tofu -chdir="$1" plan -no-color -detailed-exitcode -state="$state" || { echo "The second plan is not empty" >&2; return 1; }
   tofu -chdir="$1" output -json -state="$state" reports | jq -e '. == []' || { echo "The reports are not empty" >&2; return 1; }
+  if [ "$1" = "$moving" ]; then bot_in_the_wrong_place "$state" || return 1; fi
   if [ "$3" = kept ]; then
     TF_VAR_repos='["demo"]' tofu -chdir="$1" apply -no-color -auto-approve -state="$state" || return 1
     want "the repo that left is not archived" "projects/$2%2Fshop" .archived &&
@@ -119,6 +164,8 @@ consumer() { # directory, group, archived or kept
     want "the repo is not archived" "projects/$2%2Fdemo" '.archived and .marked_for_deletion_on == null'
   fi
 }
+# It stops the jobs of the whole GitLab, so it runs alone.
+if late_protection >"$work/late.log" 2>&1; then echo "late protection: pass"; else cat "$work/late.log" >&2; exit 1; fi
 consumer "$moving" existing archived >"$work/existing.log" 2>&1 &
 existing_pid=$!
 consumer "$here" kept kept >"$work/kept.log" 2>&1 &

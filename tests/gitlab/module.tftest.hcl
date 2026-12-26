@@ -42,6 +42,43 @@ run "a_bot_cannot_be_a_developer_of_another_repo" {
   expect_failures = [data.gitlab_group.this]
 }
 
+run "two_repos_cannot_name_the_same_bot" {
+  command = plan
+  module { source = "../../tofu/gitlab-task-agents" }
+  variables {
+    repos = merge(run.users.repos, { shop = merge(run.users.repos.shop, { bot = { username = "task-bot" } }) })
+  }
+  expect_failures = [data.gitlab_group.this]
+}
+
+run "a_supplied_bot_cannot_be_a_group_member" {
+  command = plan
+  module { source = "../../tofu/gitlab-task-agents" }
+  variables {
+    repos         = merge(run.users.repos, { api = merge(run.users.repos.api, { bot = { user_id = run.users.ids["team-stranger"] } }) })
+    group_members = { team-stranger = { id = run.users.ids["team-stranger"], role = "developer" } }
+  }
+  expect_failures = [data.gitlab_group.this]
+}
+
+run "a_key_must_be_a_name_in_the_cluster" {
+  command = plan
+  module { source = "../../tofu/gitlab-task-agents" }
+  variables {
+    repos = { Demo_1 = run.users.repos.demo }
+  }
+  expect_failures = [var.repos]
+}
+
+run "an_empty_map_is_refused" {
+  command = plan
+  module { source = "../../tofu/gitlab-task-agents" }
+  variables {
+    repos = {}
+  }
+  expect_failures = [var.repos]
+}
+
 run "apply" {
   module { source = "../../tofu/gitlab-task-agents" }
   variables {
@@ -202,7 +239,7 @@ run "the_bot_has_no_other_right" {
       unprotect = { method = "DELETE", path = "projects/team%2Fdemo/protected_branches/main" }
       member    = { method = "POST", path = "projects/team%2Fdemo/members", body = jsonencode({ user_id = run.users.ids["team-stranger"], access_level = 30 }) }
       ci_file = {
-        method = "PUT", path = "projects/team%2Ftask-pipelines/repository/files/control.gitlab-ci.yml"
+        method = "PUT", path = "projects/team%2Ftask-pipelines/repository/files/demo%2Fcontrol.gitlab-ci.yml"
         body   = jsonencode({ branch = "main", content = "x", commit_message = "feat: change" })
       }
     }

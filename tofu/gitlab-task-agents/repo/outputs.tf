@@ -4,6 +4,10 @@ output "control_project_id" {
   depends_on = [gitlab_project_membership.bot, module.project]
 }
 
+output "repository_project_id" {
+  value = module.project["repository"].id
+}
+
 output "audit_issue" {
   value = gitlab_project_issue.audit.iid
 }
