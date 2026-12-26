@@ -35,7 +35,7 @@ probes / and a client must retry an answer 503 with Retry-After, which OpenCode 
   "OPENCODE_OUTPUT_LENGTH" ($t.outputLength | int64 | toString)
   "OPENCODE_SERVER_PASSWORD" (include "agent.serverPassword" .) -}}
 {{- $credential := dict "header" "Authorization" "prefix" "Bearer " "actorJwt" (dict "audiences" (list $url) "expirationSeconds" 300) -}}
-{{- toJson (list (dict
+{{- $actors := list (dict
   "name" "task"
   "atespace" $p.atespace
   "templateOnly" true
@@ -46,5 +46,21 @@ probes / and a client must retry an answer 503 with Retry-After, which OpenCode 
   "resources" (dict "cpuMillicores" $p.cpuMillicores "memoryBytes" $p.memoryBytes)
   "wakeupProbe" (dict "path" "/" "port" 80 "timeoutSeconds" 120)
   "egress" (list (dict "protocol" "http" "hostnames" (list $host) "ports" (list 80) "credential" $credential))
-  "client" (dict "configMap" (printf "%s-task" $p.name) "data" (dict "model" $model)))) -}}
+  "client" (dict "configMap" (printf "%s-task" $p.name) "data" (dict "model" $model))) -}}
+{{- with $t.review -}}
+{{- $jwt := dict "audiences" (list (printf "%s/review" $url)) "expirationSeconds" 300 -}}
+{{- $headers := dict "header" "Authorization" "prefix" "Bearer " "actorJwt" $jwt -}}
+{{- $actors = append $actors (dict
+  "name" "review"
+  "atespace" $p.atespace
+  "templateOnly" true
+  "goldenSnapshot" false
+  "image" $.Values.images.reviewAgent
+  "env" (dict "ACCESS_PROXY" $url)
+  "resources" (dict "cpuMillicores" $p.cpuMillicores "memoryBytes" $p.memoryBytes)
+  "wakeupProbe" (dict "path" "/" "port" 80 "timeoutSeconds" 30)
+  "egress" (list (dict "protocol" "http" "hostnames" (list $host) "ports" (list 80) "credential" $headers))
+  "client" (dict "configMap" (printf "%s-review" $p.name) "data" (dict "policy" (toJson .)))) -}}
+{{- end -}}
+{{- toJson $actors -}}
 {{- end -}}

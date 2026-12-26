@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Private review result v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "identity", "job_id", "started_at", "finished_at", "role", "status", "coverage", "findings"],
+  "properties": {
+    "version": {"const": 1},
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["project_id", "mr_iid", "head_sha", "target_sha", "pipeline_id", "attempt", "input_digest", "policy_revision"],
+      "properties": {
+        "project_id": {"$ref": "#/$defs/positive"},
+        "mr_iid": {"$ref": "#/$defs/positive"},
+        "head_sha": {"$ref": "#/$defs/commit"},
+        "target_sha": {"$ref": "#/$defs/commit"},
+        "pipeline_id": {"$ref": "#/$defs/positive"},
+        "attempt": {"$ref": "#/$defs/positive"},
+        "input_digest": {"$ref": "#/$defs/digest"},
+        "policy_revision": {"$ref": "#/$defs/commit"}
+      }
+    },
+    "job_id": {"$ref": "#/$defs/positive"},
+    "started_at": {"$ref": "#/$defs/positive"},
+    "finished_at": {"$ref": "#/$defs/positive"},
+    "role": {"enum": ["code", "security", "privacy"]},
+    "status": {"enum": ["pass", "hold", "incomplete"]},
+    "model": {"type": "string", "minLength": 1, "maxLength": 128},
+    "classification": {"enum": ["public", "internal", "restricted"]},
+    "coverage": {"type": "array", "uniqueItems": true, "maxItems": 128, "items": {"$ref": "#/$defs/text"}},
+    "findings": {"type": "array", "uniqueItems": true, "maxItems": 32, "items": {"$ref": "#/$defs/finding"}}
+  },
+  "if": {"properties": {"status": {"const": "incomplete"}}},
+  "then": {"properties": {"coverage": {"maxItems": 0}, "findings": {"maxItems": 0}}},
+  "else": {
+    "required": ["model", "classification"],
+    "properties": {"coverage": {"minItems": 1}},
+    "if": {"properties": {"status": {"const": "hold"}}},
+    "then": {"properties": {"findings": {"contains": {"$ref": "#/$defs/serious"}}}},
+    "else": {"properties": {"findings": {"not": {"contains": {"$ref": "#/$defs/serious"}}}}}
+  },
+  "$defs": {
+    "positive": {"type": "integer", "minimum": 1},
+    "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "text": {"type": "string", "minLength": 1, "maxLength": 512, "pattern": "\\S"},
+    "serious": {"properties": {"severity": {"enum": ["high", "critical"]}}},
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "severity", "reason", "action"],
+      "oneOf": [
+        {"required": ["path", "line"], "not": {"required": ["rule"]}},
+        {"required": ["rule"], "not": {"anyOf": [{"required": ["path"]}, {"required": ["line"]}]}}
+      ],
+      "properties": {
+        "id": {"$ref": "#/$defs/digest"},
+        "severity": {"enum": ["low", "medium", "high", "critical"]},
+        "reason": {"$ref": "#/$defs/text"},
+        "action": {"$ref": "#/$defs/text"},
+        "path": {"$ref": "#/$defs/text"},
+        "line": {"$ref": "#/$defs/positive"},
+        "rule": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,80}$"}
+      }
+    }
+  }
+}

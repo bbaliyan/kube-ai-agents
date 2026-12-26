@@ -31,6 +31,7 @@ const (
 
 // taskGate is the only way to the actors of the type task. Every actor and all of its answers are hostile.
 type taskGate struct {
+	reviews                     bool
 	bundleTimeout, probeTimeout time.Duration
 
 	records              *taskRecords
@@ -47,6 +48,7 @@ type taskGate struct {
 
 func taskMain(args []string) {
 	flags := flag.NewFlagSet("session-gate task", flag.ExitOnError)
+	reviews := flags.Bool("reviews", false, "serve the internal review port")
 	router := flags.String("router", "atenet-router.ate-system.svc:443", "address of atenet-router")
 	routerCert := flags.String("router-cert", "/var/run/router/credential-bundle.pem", "pod certificate and key for the router")
 	routerCA := flags.String("router-ca", "/var/run/router/ca.pem", "CA of the router")
@@ -88,6 +90,7 @@ func taskMain(args []string) {
 			return err
 		}
 		g := &taskGate{
+			reviews:       *reviews,
 			bundleTimeout: 5 * time.Minute, probeTimeout: 30 * time.Second,
 			records: newTaskRecords(client.Resource(agentTasks).Namespace(*namespace)),
 			ate:     ate, router: limited(routerTransport(*router, *routerCert, *routerCA)), routerAddr: *router, atespace: *atespace, baseHost: *baseHost,
@@ -106,6 +109,9 @@ func taskMain(args []string) {
 }
 
 func (g *taskGate) servers() (list []*http.Server) {
+	if g.reviews {
+		list = append(list, &http.Server{Addr: ":8084", Handler: http.HandlerFunc(g.review), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 310 * time.Second, IdleTimeout: 5 * time.Second})
+	}
 	for _, s := range []struct {
 		addr    string
 		handler http.HandlerFunc

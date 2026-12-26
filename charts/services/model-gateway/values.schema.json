@@ -10,6 +10,15 @@
   },
   "properties": {
     "image": {"type": "string", "pattern": "^([a-z0-9.-]+(:[0-9]+)?/)?[a-z0-9._-]+(/[a-z0-9._-]+)*(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$"},
+    "review": {
+      "type": "object",
+      "required": ["image", "policy"],
+      "additionalProperties": false,
+      "properties": {
+        "image": {"type": "string", "pattern": "@sha256:[0-9a-f]{64}$"},
+        "policy": {"type": "object", "required": ["projectId", "policyRevision", "routes"]}
+      }
+    },
     "routes": {
       "type": "array",
       "items": {

@@ -378,10 +378,43 @@
       },
       "unevaluatedProperties": false
     },
+    "reviewRoute": {
+      "type": "object",
+      "required": ["location", "url", "model"],
+      "additionalProperties": false,
+      "properties": {
+        "location": {"enum": ["local", "cloud"]},
+        "url": {"$ref": "#/$defs/proxyUrl"},
+        "model": {"type": "string", "pattern": "^[a-zA-Z0-9._:/-]{1,128}$"},
+        "apiKeySecret": {"$ref": "#/$defs/secretRef"}
+      },
+      "if": {"properties": {"location": {"const": "cloud"}}},
+      "then": {"properties": {"url": {"pattern": "^https://"}}}
+    },
+    "review": {
+      "type": "object",
+      "required": ["projectId", "policyRevision", "routes"],
+      "additionalProperties": false,
+      "properties": {
+        "projectId": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "policyRevision": {"$ref": "#/$defs/revision"},
+        "routes": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": false,
+          "properties": {
+            "public": {"$ref": "#/$defs/reviewRoute"},
+            "internal": {"$ref": "#/$defs/reviewRoute"},
+            "restricted": {"allOf": [{"$ref": "#/$defs/reviewRoute"}, {"properties": {"location": {"const": "local"}}}]}
+          }
+        }
+      }
+    },
     "task": {
       "type": "object",
       "required": ["git", "baseHost", "access", "contextLength", "outputLength", "accounts"],
       "properties": {
+        "review": {"$ref": "#/$defs/review"},
         "stack": {"enum": ["python", "dotnet", "node", "java"], "description": "The tools of the workspace. It selects the image pin."},
         "git": {
           "type": "object",
@@ -420,6 +453,7 @@
           "properties": {
             "start": {"$ref": "#/$defs/account"},
             "publish": {"$ref": "#/$defs/account"},
+            "review": {"$ref": "#/$defs/account"},
             "cleanUp": {"$ref": "#/$defs/account"}
           },
           "unevaluatedProperties": false
@@ -541,6 +575,7 @@
         "prAgent": {"$ref": "#/$defs/image"},
         "opencodeAgent": {"$ref": "#/$defs/image"},
         "sessionGate": {"$ref": "#/$defs/image"},
+        "reviewAgent": {"$ref": "#/$defs/image"},
         "taskAgent": {"$ref": "#/$defs/image"},
         "taskAgentDotnet": {"$ref": "#/$defs/image"},
         "taskAgentNode": {"$ref": "#/$defs/image"},

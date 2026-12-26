@@ -389,6 +389,13 @@ The pipeline reads what it needs to make an actor from the ConfigMap `<key>-task
 
 Only the person of `webUser` reaches the web address of a task. See [Task gate](#task-gate).
 
+### Read-only reviews
+
+A task instance can also register a separate template for [read-only reviews](docs/review.md).
+A trusted job supplies one snapshot and starts one actor per role and attempt.
+The review actor can reach only the review endpoint of the model gateway through the access proxy.
+The feature is off unless you supply a review policy and a separate runner account.
+
 ## Session gate
 
 The router of Agent Substrate wakes a suspended actor on every request. An open OpenCode tab polls `GET /api/info` every 10 seconds, polls `GET /api/experimental/automation` every 30 seconds and reconnects its event stream 1 second after it breaks, so it wakes the actor again within seconds of a suspend. `charts/services/session-gate` fixes this until upstream can tell keepalives from real traffic (agent-substrate/substrate#465).
