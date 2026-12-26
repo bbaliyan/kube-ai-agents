@@ -17,6 +17,7 @@ from .cluster import Cluster, is_expired, parse_time
 from .errors import Refused
 from .gitlab import GitLab
 from .identity import person_of_this_job
+from .log import say
 
 # An actor without a record can belong to a start that still runs.
 START_GRACE = timedelta(hours=1)
@@ -50,11 +51,11 @@ class CleanUp:
             action(*args)
         except Refused as refusal:
             self.failures += 1
-            print(f"FAILED: {name}: {refusal}")
+            say(f"FAILED: {name}: {refusal}")
 
     def remove_orphan(self, name):
         self.cluster.delete_actor(name)
-        print(f"Removed {name}: an actor with no record.")
+        say(f"Removed {name}: an actor with no record.")
 
     def check(self, record, name, actor):
         task, spec = record["metadata"]["name"], record["spec"]
@@ -119,7 +120,7 @@ class CleanUp:
         task, ticket = record["metadata"]["name"], record["spec"]["ticket"]
         self.cluster.delete_task(task)
         self.cluster.delete_actor(actor_name(record))
-        print(f"Closed {task}: {reason}.")
+        say(f"Closed {task}: {reason}.")
         text = f"The task `{task}` is closed: {reason}. Its actor and its snapshots are deleted."
         self.gitlab.add_note(self.audit_issue, text)
         if self.issue_exists(ticket):
@@ -143,4 +144,4 @@ def main():
     if clean_up.failures:
         raise Refused(f"{clean_up.failures} tasks or actors could not be handled")
     cluster.renew_lease()
-    print("The clean-up is complete.")
+    say("The clean-up is complete.")

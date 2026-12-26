@@ -17,7 +17,8 @@ for file in "$root"/tests/pipelines/test_*.py; do
     extra=(--security-opt seccomp=unconfined -v "$root/tests/pipelines/git-probe:/usr/local/bin/git:ro")
   docker run --rm --add-host gitlab.demo.svc:127.0.0.1 --cap-drop ALL --security-opt no-new-privileges \
     --tmpfs /full:size=1m,mode=1777 ${extra[@]+"${extra[@]}"} \
-    -v "$root/tests/pipelines:/tests:ro" -w /tmp -e PYTHONPATH=/tests "$IMAGE" python3 -B -m unittest "$name" >"$logs/$name" 2>&1 &
+    -v "$root/tests/pipelines:/tests:ro" \
+    -v "$root/tests/task-stacks/archive-names.json:/archive-names.json:ro" -v "$root/tests/packages:/packages:ro" -w /tmp -e PYTHONPATH=/tests "$IMAGE" python3 -B -m unittest "$name" >"$logs/$name" 2>&1 &
   pids+=("$!") names+=("$name")
 done
 

@@ -10,6 +10,7 @@ import time
 from . import settings
 from .access import require_requester
 from .errors import Refused
+from .log import say
 from .web import request
 
 
@@ -37,4 +38,4 @@ def main():
     os.makedirs("fetch", exist_ok=True)
     with open("fetch/bundle", "wb") as file:
         file.write(body)
-    print("The bundle is here.")
+    say("The bundle is here.")

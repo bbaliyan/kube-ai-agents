@@ -8,7 +8,7 @@
 #   TAG       tag of publish-<name>
 #
 # <name> is a directory of images/, or task-agent-<stack> for another stack than Python. The targets image-<name>, test-image-<name>,
-# test-images, test-shim, test-access-proxy, test-task-gate and publish-<name> need Docker. Run them on the host, or with the
+# test-images, test-shim, test-access-proxy, test-task-gate, test-packages and publish-<name> need Docker. Run them on the host, or with the
 # Docker of the Dev box.
 
 SHELL := bash
@@ -27,7 +27,7 @@ IMAGES   := $(notdir $(wildcard images/*)) $(STACK_IMAGES)
 build_of = $(if $(filter $(STACK_IMAGES),$(1)),--target $(1:task-agent-%=%) images/task-agent,images/$(1))
 export REQUIRE_SIGNOFF := 0
 
-.PHONY: test-commit test-fast hooks lint-yaml lint-pipelines lint-tofu lint-renovate lint-images secrets commit-messages charts test-charts test-scripts test-images test-shim test-access-proxy test-task-gate test-integration test-integration-agent-task test-integration-task-gate test-integration-gitlab publish
+.PHONY: test-commit test-fast hooks lint-yaml lint-pipelines lint-tofu lint-renovate lint-images secrets commit-messages charts test-charts test-scripts test-images test-shim test-access-proxy test-task-gate test-integration test-integration-agent-task test-integration-task-gate test-integration-gitlab test-packages publish
 
 test-commit: test-fast lint-yaml lint-pipelines lint-tofu lint-renovate lint-images charts test-charts test-scripts commit-messages
 
@@ -97,7 +97,7 @@ lint-renovate:
 lint-images:
 	sh -n images/opencode-agent/entrypoint.sh
 	sh -n images/task-agent/entrypoint.sh
-	shellcheck images/opencode-agent/entrypoint.sh images/task-agent/*.sh images/task-agent/*/*.sh images/task-agent/services/task-postgres images/task-agent/services/task-sqlserver images/task-tools/task-tools tests/images/*.sh tests/shim.sh tests/access-proxy/run.sh tests/gitlab/run.sh tests/task-gate/run.sh tests/kind/*.sh
+	shellcheck images/opencode-agent/entrypoint.sh images/task-agent/*.sh images/task-agent/*/*.sh images/task-agent/services/task-postgres images/task-agent/services/task-sqlserver images/task-tools/task-tools tests/images/*.sh tests/shim.sh tests/access-proxy/run.sh tests/gitlab/run.sh tests/task-gate/run.sh tests/kind/*.sh tests/packages/*.sh
 
 # Builds one image for the platform of this host, or for PLATFORM. Nothing is pushed.
 image-%:
@@ -138,6 +138,10 @@ test-integration: test-integration-agent-task test-integration-task-gate
 # The OpenTofu module against a real GitLab. Needs Docker, tofu and curl, and about 4 GB of memory.
 test-integration-gitlab:
 	tests/gitlab/run.sh
+
+# The packages of a sample project for each stack, with the real package managers. Needs Docker and the public registries.
+test-packages: image-task-tools $(addprefix image-,$(STACK_IMAGES))
+	tests/packages/run.sh
 
 publish: $(addprefix publish-,$(IMAGES))
 

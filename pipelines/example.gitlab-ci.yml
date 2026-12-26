@@ -4,15 +4,19 @@
 spec:
   inputs:
     action:
-      options: [start, publish]
+      options: [start, publish, packages]
       default: start
     ticket:
       description: The number of the ticket, for start.
       regex: ^([1-9][0-9]{0,8})?$
       default: ""
     task:
-      description: The ID of the task, for publish.
+      description: The ID of the task, for publish and packages. Empty with packages means the default branch.
       regex: ^(t[0-9a-f]{12})?$
+      default: ""
+    approve:
+      description: The digest of a request, to approve its packages. Leave it empty to see the request first.
+      regex: ^([0-9a-f]{64})?$
       default: ""
 ---
 include:
@@ -23,6 +27,7 @@ include:
       action: $[[ inputs.action ]]
       ticket: "$[[ inputs.ticket ]]"
       task: "$[[ inputs.task ]]"
+      approve: "$[[ inputs.approve ]]"
       image: registry.example.test/task-tools@sha256:0000000000000000000000000000000000000000000000000000000000000000
       instance: demo
       namespace: ai-agents-demo
@@ -33,3 +38,10 @@ include:
       project: team/repo
       control-project-id: "20"
       audit-issue: "1"
+      # For the action packages. Leave them out when the stack is Python.
+      developers: "42 43"
+      stack: node
+      stack-image: registry.example.test/task-agent-node@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      registry-url: http://packages.packages.svc:8080/npm/npm-cache
+      store-read-url: http://packages.packages.svc:8080/api/v1/repositories/task-deps-demo/download/archives/v1/
+      store-upload-url: http://packages.packages.svc:8080/api/v1/repositories/task-deps-demo/artifacts/archives/v1/

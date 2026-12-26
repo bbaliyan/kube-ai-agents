@@ -23,6 +23,7 @@ from .cluster import Cluster, ClusterError
 from .errors import Refused
 from .gitlab import GitLab
 from .identity import person_of_this_job
+from .log import say
 
 DEVELOPER = 30
 # GitLab takes 1,000,000 characters in a note.
@@ -42,10 +43,7 @@ def check_limit(cluster, person, limit):
 
 
 def base_commit(gitlab, opt_in):
-    branch = gitlab.call("the repo")["default_branch"]
-    commit = gitlab.call("the default branch", "repository", "branches", branch)["commit"]["id"]
-    if not settings.COMMIT.fullmatch(commit):
-        raise Refused("the default branch has no valid commit")
+    commit = gitlab.default_commit()
     if gitlab.find("the opt-in file", "repository", "files", opt_in, ref=commit) is None:
         raise Refused("the repo has no opt-in file on its default branch")
     return commit
@@ -58,23 +56,23 @@ def ticket_text(gitlab, number):
     return f"{ticket['title']}\n{ticket.get('description') or ''}"
 
 
-def as_data(text):
+def as_data(value):
     """One line of JSON with only ASCII and no character that ends a code block, names a person or starts HTML.
 
-    GitLab reads a quick action only at the start of a line, and this line starts with a quote.
+    GitLab reads a quick action only at the start of a line, and this line starts with a quote or a brace.
     """
-    line = json.dumps(text)
+    line = json.dumps(value)
     for character in "`@<>&":
         line = line.replace(character, f"\\u{ord(character):04x}")
     # Its size in a call to the API, which encodes it again.
     if len(json.dumps(line)) > MAX_RECORDED_BYTES:
-        raise Refused("the text of the ticket is too long for the audit record")
+        raise Refused("the text is too long for the audit record")
     return line
 
 
 def check_audit_issue(gitlab, number):
     if gitlab.call("the audit issue", "issues", number).get("confidential") is not True:
-        raise Refused("the audit issue is not confidential, and it gets the text of the ticket")
+        raise Refused("the audit issue is not confidential, and it gets a private text")
 
 
 def web_user(person, claim):
@@ -149,4 +147,4 @@ def main():
                 remove_audit_note.close()
             raise
         undo.pop_all()
-    print(f"The task {task} is open. Its link is on the ticket.")
+    say(f"The task {task} is open. Its link is on the ticket.")

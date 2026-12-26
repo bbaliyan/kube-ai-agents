@@ -24,6 +24,7 @@ import seccomp
 
 from . import settings
 from .errors import Refused
+from .log import say
 
 # A socket, the other ways to get one, and the ways into another process.
 DENIED = (
@@ -59,7 +60,7 @@ def enter(step, read, write):
     version = landlock_version()
     if version < 1:
         raise Refused("this kernel has no Landlock, so this step cannot be isolated")
-    print(f"Landlock version {version}")
+    say(f"Landlock version {version}")
     rights = [right for since, names in RIGHTS if since <= version for right in names.split(",")]
     work = tempfile.mkdtemp()
     os.makedirs(write, exist_ok=True)

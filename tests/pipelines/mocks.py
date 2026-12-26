@@ -242,6 +242,45 @@ class GitLabMock:
         return request.answer(int(fields.get("Status", "200").split()[0]), body, fields["Content-Type"])
 
 
+class PackagesMock:
+    """A registry with fixed files, and a store that refuses a second upload under one name."""
+
+    def __init__(self, server_file):
+        self.files, self.stored, self.requests = {}, {}, []
+        self.fail = {}
+        self.login = "Bearer upload-token"
+        mock = self
+
+        class Requests(Handler):
+            def handle_any(self):
+                body = self.body()
+                mock.requests.append((self.command, self.path))
+                if self.path in mock.fail:
+                    return self.answer(mock.fail[self.path])
+                if self.command == "PUT":
+                    path = self.path.replace("/upload/", "/store/", 1)
+                    if self.headers.get("Authorization") != mock.login:
+                        return self.answer(401)
+                    if path == self.path or path in mock.stored:
+                        return self.answer(409)
+                    mock.stored[path] = body
+                    return self.answer(201)
+                # The token goes to no other address than that of an upload.
+                if self.headers.get("Authorization"):
+                    return self.answer(400)
+                found = (mock.stored | mock.files).get(self.path)
+                return self.answer(404) if found is None else self.answer(200, found)
+
+            do_GET = do_PUT = handle_any
+
+            def do_HEAD(self):
+                mock.requests.append((self.command, self.path))
+                self.answer(400 if self.headers.get("Authorization") else 200 if self.path in mock.stored else 404)
+
+        self.server = Server(Requests, server_file)
+        self.url = self.server.url
+
+
 class GateMock:
     """`answers` is a list of (status, body) that the gate gives one after the other. The last one stays."""
 

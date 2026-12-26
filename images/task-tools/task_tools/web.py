@@ -19,18 +19,22 @@ def tls_context(ca_file):
     return ssl.create_default_context(cafile=ca_file or None)
 
 
-def request(url, *, method="GET", headers=None, data=None, ca_file="", max_bytes, seconds):
-    """Returns the status and the body."""
+def request(url, *, method="GET", headers=None, data=None, ca_file="", max_bytes, seconds, into=None):
+    """Returns the status and the body. `data` can be a file. The body of a 200 goes to the file `into`, if there is one."""
     opener = urllib.request.build_opener(
         _NoRedirect, urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=tls_context(ca_file)))
     end = time.monotonic() + seconds
     message = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
     try:
         with _open(opener, message, seconds) as answer:
-            body = bytearray()
+            body, size = bytearray(), 0
             while part := answer.read1(1 << 16):
-                body += part
-                if len(body) > max_bytes:
+                if into and answer.status == 200:
+                    into.write(part)
+                else:
+                    body += part
+                size += len(part)
+                if size > max_bytes:
                     raise Refused("the answer of the server is too large")
                 if time.monotonic() > end:
                     raise Refused("the server took too long")

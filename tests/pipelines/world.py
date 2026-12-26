@@ -46,8 +46,9 @@ class WorldCase(TestCase):
             "TASK_PROJECT": "group/repo", "TASK_GITLAB_TOKEN_FILE": self.file("token"), "TASK_AUDIT_ISSUE": "1",
             "TASK_BASE_HOST": "tasks.example.test", "TASK_TICKET": "7", "TASK_ID": TASK, "TASK_GATE_URL": self.gate.url,
         } | variables
+        command = ["python3", "-I", "-B", "approve/task-tools.pyz", name] if name == "resolve" else ["task-tools", name]
         return subprocess.run(
-            ["task-tools", name], cwd=self.file("job"), env=env, text=True, capture_output=True, check=False, timeout=60)
+            command, cwd=self.file("job"), env=env, text=True, capture_output=True, check=False, timeout=60)
 
     def ok(self, name, *args, **variables):
         result = self.step(name, *args, **variables)

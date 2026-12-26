@@ -26,6 +26,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=kubectl /bin/kubectl /usr/local/bin/kubectl
 COPY --from=ate /kubectl-ate /usr/local/bin/kubectl-ate
+COPY __main__.py /usr/local/lib/task-tools/
 COPY task_tools /usr/local/lib/task-tools/task_tools
 COPY --chmod=0755 task-tools /usr/local/bin/task-tools
 

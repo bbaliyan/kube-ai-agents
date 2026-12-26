@@ -6,6 +6,7 @@ from collections import Counter
 
 from . import settings
 from .errors import Refused
+from .maven import CHECKSUMS, checksums
 from .trees import ABSENT, EXECUTABLE, FILE, TreeReader, same_mode
 
 DEFAULT_ALLOWED = "docs/** src/** tests/**"
@@ -59,7 +60,11 @@ class Rules:
                 return "a new entry is not a regular file without the executable bit"
         elif change.new_mode not in (FILE, EXECUTABLE) or not same_mode(change.old_mode, change.new_mode):
             return "the mode or the type of an entry changed"
-        if any(part.startswith(".") for part in parts):
+        # The one hidden path: the lock file of Maven. accepted_changes reads its lines.
+        if change.path == CHECKSUMS:
+            if change.new_mode != FILE:
+                return "the lock file of Maven is not a regular file"
+        elif any(part.startswith(".") for part in parts):
             return "a hidden file or directory changed"
         if not all(COMPONENT.fullmatch(part) and not DEVICE.fullmatch(part.lower()) for part in parts):
             return "a path has a name or a character that is not allowed"
@@ -101,4 +106,7 @@ def accepted_changes(repo, base, commit, rules):
         raise Refused("a changed file is too large")
     if sum(sizes) > rules.max_total_bytes:
         raise Refused("the changed files are too large together")
+    for change in changes:
+        if change.path == CHECKSUMS:
+            checksums(repo.run("cat-file", "blob", change.blob, failure="the lock file of Maven cannot be read"))
     return changes

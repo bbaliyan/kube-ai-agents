@@ -293,6 +293,40 @@ class RefusedChanges(RebuildCase):
         self.assertIn("1 of 2 changes", str(caught.exception))
 
 
+class LockFileOfMaven(RebuildCase):
+    """The one hidden path that an agent can change."""
+    path, good = ".mvn/checksums/checksums.sha256", f"{'a' * 64}  org/a/1/a-1.jar\n"
+
+    def setUp(self):
+        super().setUp()
+        self.rules = changes.Rules(allowed="** *", max_blob_bytes=100_000)
+
+    def test_accepted(self):
+        commit = self.publish(self.project.change({self.path: self.good, "pom.xml": "<project/>"}))
+        self.assertEqual(self.project.git("cat-file", "blob", f"{commit}:{self.path}") + "\n", self.good)
+
+    def test_it_must_be_a_plain_file_of_checksums(self):
+        for content in ("x", "", self.good + "-Dmaven.ext.class.path=evil.jar\n", self.good * 2, self.good.replace("org/", "../"), self.good.upper()):
+            with self.subTest(content=content[:80]):
+                self.refused_change({self.path: content}, "not a SHA-256 and a path")
+        self.refused_change({self.path: (self.good, "100755")}, "without the executable bit")
+        self.refused_change({self.path: ("../../x", "120000")}, "not a regular file")
+        base = Project(self.file("other"), {self.path: self.good, "pom.xml": "x"})
+        self.refused(base.change({self.path: None}), "lock file of Maven is not a regular file", base)
+
+    def test_no_other_hidden_path(self):
+        for path in (".mvn/maven.config", ".mvn/extensions.xml", ".mvn/jvm.config", ".mvn/checksums/other.sha256", "a/" + self.path,
+                     ".mvn/checksums/checksums.sha256/x", ".MVN/checksums/checksums.sha256", ".mvn/checksums/checksums.sha512"):
+            with self.subTest(path=path):
+                self.refused_change({path: self.good}, "a hidden file")
+
+    def test_the_lists_of_paths_hold(self):
+        self.rules = changes.Rules(protected=".mvn/**", allowed="** *")
+        self.refused_change({self.path: self.good}, "a protected file")
+        self.rules = changes.Rules()
+        self.refused_change({self.path: self.good}, "outside the allowed list")
+
+
 class RefusedBundles(RebuildCase):
     def test_a_second_ref(self):
         tip = self.project.change({"src/app.py": "new\n"})
