@@ -1,8 +1,9 @@
 # The workspace image of a task: OpenCode, Git and the tools of one stack. The
 # entrypoint clones the repo at the base commit of the task and starts OpenCode.
 #
-# The stage base holds what every stack needs. The last stage holds the tools of
-# the stack and nothing else, so another stack is one more stage on base.
+# The stage base holds what every stack needs. Each stack is one more stage on
+# base, with its tools and nothing else, and one image: task-agent-<stage>. Python
+# is the last stage, so it is the default, and its image is task-agent.
 #
 # The base is Debian, because some tools of a stack expect glibc. OpenCode is the
 # glibc build of the version in images/opencode-agent. A test compares the two.
@@ -12,6 +13,9 @@
 
 FROM python:3.14-slim-trixie@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0 AS python-upstream
 FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
+FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:20ea3ff66cb468380b277c332b64cf816a385e44179a11f43fbd9385de4b0f60 AS dotnet-upstream
+FROM node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS node-upstream
+FROM maven:3.10.3-eclipse-temurin-25-noble@sha256:e865923b6f843aadcfbb825fddd300663cbfac4cb689925f200ce20e061090a8 AS java-upstream
 
 FROM scratch AS opencode-amd64
 ADD --checksum=sha256:66c939505a2f03124afbe472501be419ab12c41458563ae09932c8bc6aa5072e \
@@ -41,7 +45,45 @@ WORKDIR /workspace
 EXPOSE 4096
 ENTRYPOINT ["task-agent"]
 
-# The stack: Python with pip and uv. The entrypoint reads stack.sh, which points the package managers at the registry.
+# The entrypoint reads stack.sh of the stack, which holds the settings of its tools.
+FROM base AS dotnet
+LABEL org.opencontainers.image.description="The workspace of a task: OpenCode, Git and the .NET SDK"
+USER root
+# The libraries that .NET loads at run time: ICU, Kerberos and OpenSSL.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libgssapi-krb5-2 libicu76 libssl3t64 libstdc++6 tzdata zlib1g \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=dotnet-upstream /usr/share/dotnet /usr/share/dotnet
+COPY dotnet/stack.sh /usr/local/share/task-agent/stack.sh
+RUN ln -s /usr/share/dotnet/dotnet /usr/share/dotnet/dnx /usr/local/bin/ && dotnet --list-sdks
+USER 10001:10001
+
+FROM base AS node
+LABEL org.opencontainers.image.description="The workspace of a task: OpenCode, Git and Node with npm"
+USER root
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libatomic1 libstdc++6 \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=node-upstream /usr/local/bin/ /usr/local/bin/
+COPY --from=node-upstream /usr/local/lib/node_modules/ /usr/local/lib/node_modules/
+COPY --from=node-upstream /usr/local/LICENSE /usr/local/share/doc/node/LICENSE
+COPY node/stack.sh /usr/local/share/task-agent/stack.sh
+RUN rm /usr/local/bin/docker-entrypoint.sh && node --version && npm --version
+USER 10001:10001
+
+FROM base AS java
+LABEL org.opencontainers.image.description="The workspace of a task: OpenCode, Git and a JDK with Maven"
+USER root
+# Java draws text with the fonts of the system, also without a screen.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends fontconfig \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=java-upstream /opt/java/openjdk /opt/java/openjdk
+COPY --from=java-upstream /usr/share/maven /usr/share/maven
+COPY java/stack.sh /usr/local/share/task-agent/stack.sh
+RUN ln -s /opt/java/openjdk/bin/* /usr/share/maven/bin/mvn /usr/local/bin/ && mvn --version
+USER 10001:10001
+
 FROM base AS python
 LABEL org.opencontainers.image.description="The workspace of a task: OpenCode, Git and Python with pip and uv"
 USER root

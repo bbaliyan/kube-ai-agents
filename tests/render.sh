@@ -1200,6 +1200,31 @@ PY
 render_chain two-tasks "$two"
 [ "$(app_names "$work/two-tasks/stack.yaml" | grep -cx substrate-agent-task)" = 1 ]
 is "two task agents share one kind of the task records" "$?"
+# The stack of an instance selects its image. An instance without the field, as in the values of before, has Python.
+stacks="$work/stacks.yaml"
+python3 - "$repo/tests/values/ai-agents/task.yaml" "$stacks" <<'PY'
+import copy, sys, yaml
+values = yaml.safe_load(open(sys.argv[1]))
+agents = values["agents"]
+values["images"] = {f"taskAgent{pin}": f"registry.example.test/{pin.lower() or 'python'}@sha256:{'0' * 64}" for pin in ("", "Dotnet", "Node", "Java")}
+for stack in ("dotnet", "node", "java"):
+    agents[stack] = copy.deepcopy(agents["shop"])
+    agents[stack]["task"].update(stack=stack, baseHost=f"{stack}.example.test")
+    for account in agents[stack]["task"]["accounts"].values():
+        account["name"] = f"{stack}-runner"
+yaml.safe_dump(values, open(sys.argv[2], "w"))
+PY
+render_chain stacks "$stacks"
+is "a stack with a task agent of each language renders the whole chain" "$?"
+py_check "$work" <<'PY'
+import sys, yaml
+for name, image in [("shop", "python"), ("dotnet", "dotnet"), ("node", "node"), ("java", "java")]:
+    docs = yaml.safe_load_all(open(f"{sys.argv[1]}/stacks/{name}.yaml"))
+    apps = {d["metadata"]["name"]: d["spec"]["source"]["helm"]["valuesObject"] for d in docs if d and d["kind"] == "Application"}
+    (actor,) = apps[f"{name}-actor"]["actors"]
+    assert actor["image"] == f"registry.example.test/{image}@sha256:{'0' * 64}", (name, actor["image"])
+PY
+is "the stack of a task agent selects its image, and values without a stack get Python" "$?" "$out"
 task_fails() { # name, expected text, Python that changes values["agents"]
   local file="$work/task-fails.yaml" out
   python3 -c '
@@ -1213,6 +1238,7 @@ yaml.safe_dump(values, open(sys.argv[2], "w"))' "$repo/tests/values/ai-agents/mi
   [ $? -ne 0 ] && grep -qE -- "$2" <<<"$out"
   is "$1" "$?" "$out"
 }
+task_fails "a stack without a pin of its image fails" 'agents.shop.task.stack "node" needs images.taskAgentNode' 'shop["task"]["stack"] = "node"'
 task_fails "a gateway with two models fails" 'must serve one model' 'shop["modelGateway"]["mock"] = {"enabled": True}'
 task_fails "a gateway with a route and no receiver fails" 'task.modelTo must name the model server' 'del shop["task"]["modelTo"]'
 task_fails "one account for two uses fails" 'are one account' 'shop["task"]["accounts"]["publish"] = shop["task"]["accounts"]["start"]'

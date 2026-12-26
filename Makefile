@@ -7,7 +7,7 @@
 #   REGISTRY  registry path of publish-<name>, such as ghcr.io/<owner>/kube-ai-agents
 #   TAG       tag of publish-<name>
 #
-# <name> is a directory of images/. The targets image-<name>, test-image-<name>,
+# <name> is a directory of images/, or task-agent-<stack> for another stack than Python. The targets image-<name>, test-image-<name>,
 # test-images, test-shim, test-access-proxy, test-task-gate and publish-<name> need Docker. Run them on the host, or with the
 # Docker of the Dev box.
 
@@ -19,7 +19,12 @@ BASE_REF ?= $(shell git rev-parse --verify --quiet origin/main)
 PLATFORM ?=
 REGISTRY ?=
 TAG      ?=
-IMAGES   := $(notdir $(wildcard images/*))
+# The stages of images/task-agent that are an image of their own. Python is the image task-agent.
+STACKS   := dotnet node java
+STACK_IMAGES := $(addprefix task-agent-,$(STACKS))
+IMAGES   := $(notdir $(wildcard images/*)) $(STACK_IMAGES)
+# The arguments of a build of the image $(1): its directory and, for a stack, its stage.
+build_of = $(if $(filter $(STACK_IMAGES),$(1)),--target $(1:task-agent-%=%) images/task-agent,images/$(1))
 export REQUIRE_SIGNOFF := 0
 
 .PHONY: test-commit test-fast hooks lint-yaml lint-pipelines lint-tofu lint-renovate lint-images secrets commit-messages charts test-charts test-scripts test-images test-shim test-access-proxy test-task-gate test-integration test-integration-agent-task test-integration-task-gate test-integration-gitlab publish
@@ -92,15 +97,18 @@ lint-renovate:
 lint-images:
 	sh -n images/opencode-agent/entrypoint.sh
 	sh -n images/task-agent/entrypoint.sh
-	shellcheck images/opencode-agent/entrypoint.sh images/task-agent/*.sh images/task-agent/python/*.sh images/task-tools/task-tools tests/images/*.sh tests/shim.sh tests/access-proxy/run.sh tests/gitlab/run.sh tests/task-gate/run.sh tests/kind/*.sh
+	shellcheck images/opencode-agent/entrypoint.sh images/task-agent/*.sh images/task-agent/*/*.sh images/task-tools/task-tools tests/images/*.sh tests/shim.sh tests/access-proxy/run.sh tests/gitlab/run.sh tests/task-gate/run.sh tests/kind/*.sh
 
 # Builds one image for the platform of this host, or for PLATFORM. Nothing is pushed.
 image-%:
-	docker build $(if $(PLATFORM),--platform $(PLATFORM)) --tag "$*:local" images/$*
+	docker build $(if $(PLATFORM),--platform $(PLATFORM)) --tag "$*:local" $(call build_of,$*)
 
 # Builds one image and runs its smoke test, tests/images/<name>.sh.
 test-image-%: image-%
 	IMAGE="$*:local" bash tests/images/$*.sh
+
+$(addprefix test-image-,$(STACK_IMAGES)): test-image-task-agent-%: image-task-agent-%
+	IMAGE="task-agent-$*:local" bash tests/images/task-agent-stack.sh $*
 
 test-images: $(addprefix test-image-,$(IMAGES)) test-shim test-access-proxy test-task-gate
 
@@ -137,7 +145,7 @@ publish: $(addprefix publish-,$(IMAGES))
 publish-%:
 	@test -n "$(REGISTRY)" || { echo "REGISTRY must be set" >&2; exit 1; }
 	@test -n "$(TAG)" || { echo "TAG must be set" >&2; exit 1; }
-	docker buildx build --platform linux/amd64,linux/arm64 --push --tag "$(REGISTRY)/$*:$(TAG)" --metadata-file "/tmp/publish-$*.json" images/$*
+	docker buildx build --platform linux/amd64,linux/arm64 --push --tag "$(REGISTRY)/$*:$(TAG)" --metadata-file "/tmp/publish-$*.json" $(call build_of,$*)
 	@echo "Published $(REGISTRY)/$*:$(TAG)"
 	@echo "Digest: $$(python3 -c "import json; print(json.load(open('/tmp/publish-$*.json'))['containerimage.digest'])")"
 

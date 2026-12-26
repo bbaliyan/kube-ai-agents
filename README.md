@@ -383,6 +383,8 @@ To add one:
 4. In `task.accounts`, name the ServiceAccounts of the runners. Label the namespaces of the start and the clean-up runner with `ate.dev/api-access=true`. Do not set this label on the namespace of the publish runner. In `task.publishFrom`, name the Pods of the publisher. If you change the start or the clean-up account later, the old one keeps the role `editor` in Agent Substrate until you remove it. See "Correct an access policy" in the README of kube-agent-substrate.
 5. Point the DNS name `*.<baseHost>` at your ingress, with a certificate for it.
 
+For a repo in C#, TypeScript or Java, set `task.stack` to `dotnet`, `node` or `java`, and set the pin of its image in `images`. These stacks do not set up their package manager from `task.packages` yet, so leave it out.
+
 The pipeline reads what it needs to make an actor from the ConfigMap `<key>-task`: `template`, `egress-policy.yaml`, `image` and `model`.
 
 Only the person of `webUser` reaches the web address of a task. See [Task gate](#task-gate).
@@ -669,7 +671,7 @@ An egress rule of Agent Substrate names a host and a port. It cannot limit an ac
 For each request, the proxy does these steps in this order:
 
 1. It verifies the token that Agent Substrate puts in `Authorization` (`actorJwt` of the `substrate-actor` chart): the signature, the issuer, the audience, the expiry and the atespace of the actor.
-2. It compares the method and the complete path, the query included, with the list below. Any other request gets a 403.
+2. It compares the method and the complete path, the query included, with the list below. Any other request gets a 403, and so does a `GET` or `HEAD` with a body.
 3. It removes every header that the clients do not need. A credential that someone planted in a header or a cookie goes no further.
 4. It adds the credential of the server.
 
@@ -875,12 +877,13 @@ The charts are not applied to a cluster by these checks. To test an agent on a c
 
 ## Images
 
-Each directory of `images/` is one image. CI builds each image on x86_64 and on arm64 and runs its smoke test. On `main`, it pushes the images to `ghcr.io/bbaliyan/kube-ai-agents/<name>:main-<short sha>` and writes their digests to the summary of the run. Pin an image by its digest.
+Each directory of `images/` is one image, and `images/task-agent` is one image for each stack. CI builds each image on x86_64 and on arm64 and runs its smoke test. On `main`, it pushes the images to `ghcr.io/bbaliyan/kube-ai-agents/<name>:main-<short sha>` and writes their digests to the summary of the run. Pin an image by its digest.
 
 | Image | What it is |
 |---|---|
 | `opencode-agent` | The workspace of an OpenCode session: OpenCode, `git`, `rg`, `jq`, `pdftotext`, `glab` and `kubectl`. It runs as user 10001 and serves the OpenCode web UI and API on port 4096, or on `OPENCODE_PORT`. |
 | `task-agent` | The workspace of a task: OpenCode, `git`, `rg`, `jq` and Python with `pip` and `uv`. It has glibc. It runs as user 10001, clones the repo of the task and serves the OpenCode API on port 4096, or on `OPENCODE_PORT`. |
+| `task-agent-dotnet`, `task-agent-node`, `task-agent-java` | The same workspace with another stack: the .NET SDK 10, Node 26 with `npm`, or the JDK 25 with Maven. Each is a stage of `images/task-agent`. |
 | `mock-mcp` | The MCP reference server `server-everything`, for tests. It serves Streamable HTTP on port 3001, at the path `/mcp`. |
 | `session-gate` | The session gate (see [Session gate](#session-gate)). It serves HTTP on port 8080. With the argument `task` it is the [task gate](#task-gate), and it holds the UI files of the same OpenCode release as `opencode-agent`. The build runs its unit tests, and it fails if it finds no UI files. |
 
@@ -904,7 +907,7 @@ The entrypoint of `task-agent` reads the name of the actor, `<task id>-<base com
 |---|---|
 | `TASK_REPOSITORY_URL` | Required. The http URL of the repo. |
 | `TASK_NAME_FILE` | Optional. The file with the name of the actor. The default is `/run/ate/actor/name`. |
-| `TASK_PACKAGE_URLS` | Optional. The URLs of the Python repositories of a registry, with a space between them. The first one is the default index. The image adds `simple/`. |
+| `TASK_PACKAGE_URLS` | Optional, for Python only. The URLs of the Python repositories of a registry, with a space between them. The first one is the default index. The image adds `simple/`. |
 | `OPENCODE_CONTEXT_LENGTH`, `OPENCODE_OUTPUT_LENGTH` | Required. The limits of the model, in tokens. |
 
 - **Logins:** the image holds no credential. Git, OpenCode, `pip` and `uv` send a placeholder with each request, the first one included. The egress gateway of the actor replaces it.
@@ -912,7 +915,8 @@ The entrypoint of `task-agent` reads the name of the actor, `<task id>-<base com
 - **Bundle:** a Git hook writes the files of the branch `task` to the Git bundle `/workspace/repo/.task/bundle`, as one commit on top of the base commit. The commits of the agent are not in it. A branch that changes no file has no bundle. When the hook fails, there is no bundle, and the next commit makes it again. The same is true after some renames of the branch. If `.task` is not writable, the old bundle stays until the container starts again. The agent can break the hook, so a reader of the bundle must trust nothing in it. A tool that sets `core.hooksPath` turns the hook off.
 - **Clone:** the actor stops when the clone does not end in 90 seconds.
 - **Python packages:** a `uv.lock` holds the URLs of its registry. A lock file that names another host does not install.
-- **Another stack:** the tools of Python are in the last build stage. For another stack, add a stage on `base` with its own `stack.sh`. There is no C compiler in the image.
+- **Limits of a stack:** there is no C compiler, no browser and no database in the images. The .NET image has only the runtime of its SDK.
+- **Another stack:** add a stage on `base` with its own `stack.sh`, before the stage of Python. Add its name to `STACKS` in the Makefile, and a sample project to `tests/task-stacks`.
 
 To build an image and run its smoke test, run `make test-image-<name>` on a host with Docker. `make test-images` does it for each image.
 

@@ -149,7 +149,7 @@ task:
 {{- end -}}
 
 {{- /*
-The stack with its defaults, as JSON: runtime, images and agents, a list in the order of the keys. Every derived list
+The stack with its defaults, as JSON: runtime, images, taskImages (the image of each task instance) and agents, a list in the order of the keys. Every derived list
 comes from it, so the order of a values file changes nothing. It fails on every rule that compares instances or that
 reads a resolved value. The chart of an instance checks the rules that read two fields of one instance.
 */ -}}
@@ -167,6 +167,7 @@ reads a resolved value. The chart of an instance checks the rules that read two 
 {{- $applications := dict -}}
 {{- $namespaces := dict -}}
 {{- $agents := list -}}
+{{- $taskImages := dict -}}
 {{- range $key := keys $given | sortAlpha -}}
 {{- $raw := get $given $key -}}
 {{- $a := deepCopy $raw -}}
@@ -215,11 +216,18 @@ reads a resolved value. The chart of an instance checks the rules that read two 
 {{- $_ := set $users $user.name $i -}}
 {{- end -}}
 {{- end -}}
+{{- if eq $a.type "task" -}}
+{{- /* The pin of the stack that the instance selects. python has the pin taskAgent. */ -}}
+{{- $language := $a.task.stack | default "python" -}}
+{{- $pin := printf "taskAgent%s" (ternary "" (title $language) (eq $language "python")) -}}
+{{- if not (hasKey $images $pin) }}{{ fail (printf "agents.%s.task.stack %q needs images.%s, because this release has no pin of it" $key $language $pin) }}{{ end -}}
+{{- $_ := set $taskImages $key (get $images $pin) -}}
+{{- end -}}
 {{- $agents = append $agents $a -}}
 {{- end -}}
 {{- include "ai-agent.hosts" $agents -}}
 {{- include "ai-agent.taskAccounts" (dict "agents" $agents "controlPlane" $runtime.namespace) -}}
-{{- toJson (dict "runtime" $runtime "images" $images "agents" $agents) -}}
+{{- toJson (dict "runtime" $runtime "images" (omit $images "taskAgent" "taskAgentDotnet" "taskAgentNode" "taskAgentJava") "taskImages" $taskImages "agents" $agents) -}}
 {{- end -}}
 
 {{- /*

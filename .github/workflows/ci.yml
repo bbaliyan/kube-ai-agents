@@ -76,4 +76,6 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - run: make publish REGISTRY=ghcr.io/${{ github.repository }} TAG=main-${GITHUB_SHA::7} | tee -a "$GITHUB_STEP_SUMMARY"
+      # bash has pipefail here, so a failed push fails the step.
+      - shell: bash
+        run: make publish REGISTRY=ghcr.io/${{ github.repository }} TAG=main-${GITHUB_SHA::7} | tee -a "$GITHUB_STEP_SUMMARY"

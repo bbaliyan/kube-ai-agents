@@ -153,6 +153,11 @@ static_resources:
                             git-protocol if-modified-since if-none-match range transfer-encoding user-agent
                           ]]):gmatch("%S+") do keep[name] = true end
                           function envoy_on_request(h)
+                            -- A read has no body. The routes cannot check this: Envoy hides a chunked body from them.
+                            local method = h:headers():get(":method")
+                            if (method == "GET" or method == "HEAD") and h:body() then
+                              h:respond({[":status"] = "403"}, "A read has no body.\n")
+                            end
                             local drop = {}
                             for name in pairs(h:headers()) do
                               if not keep[name] then drop[#drop + 1] = name end

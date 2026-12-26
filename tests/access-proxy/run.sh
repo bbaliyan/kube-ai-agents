@@ -176,6 +176,9 @@ PUT /repository/shop-npm/left-pad
 POST /repository/shop-npm/left-pad
 DELETE /repository/shop-npm/left-pad
 EOF
+package="$proxy/repository/shop-npm/left-pad"
+for url in "$package" "$proxy/v1/models"; do refused 403 "a GET of $url with a body" "${auth[@]}" -X GET -d data "$url"; done
+refused 403 "a GET of a package with a chunked body" "${auth[@]}" -X GET -H "Transfer-Encoding: chunked" -d data "$package"
 echo "ok: every request that is not listed gets 403 and reaches no server"
 
 raw() { # the request line and headers; prints the status

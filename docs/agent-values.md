@@ -42,12 +42,13 @@ With `s3-compatible`, make the Secret `snapshot-store-keys` in `runtime.namespac
 
 ## `images`
 
-Each pin has a default in the chart. Set one to use your own image.
+Most pins have a default in the chart. Set one to use your own image. The table names the pins that have no default.
 
 | Field | Value |
 |---|---|
 | `prAgent`, `opencodeAgent`, `sessionGate` | An image with a `sha256` digest. |
-| `taskAgent` | The same, for the type `task`. |
+| `taskAgent` | The same, for the type `task` with the stack `python`. |
+| `taskAgentDotnet`, `taskAgentNode`, `taskAgentJava` | The same, for the other stacks. They have no default yet, so set the one that you use. |
 | `registration` | The `sha256:` digest of the registration image. Idle suspend uses it too. |
 
 ## Every instance
@@ -123,6 +124,7 @@ A credential has `secretName` and `key`, and optionally `header` (`Authorization
 
 | Field | Default | Meaning |
 |---|---|---|
+| `stack` | `python` | The language of the repo: `python`, `dotnet`, `node` or `java`. It selects the image. |
 | `git.url`, `git.project` | required | The address of GitLab and the path of the one repo, such as `group/shop`. Use https. `http` is possible only for a name that ends with `.svc` or `.svc.cluster.local`. The same rule holds for `packages.url`. |
 | `git.secret` | required | `name` and `key` of a Secret with the base64 form of `<user>:<password>`. Use a deploy token with only `read_repository`. |
 | `packages.url`, `packages.paths`, `packages.secret` | none | The package server, the paths that an actor can read and the Secret, in the same form. Each path starts and ends with `/`. Set all three or none. |
