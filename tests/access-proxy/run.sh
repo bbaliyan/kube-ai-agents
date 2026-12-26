@@ -22,44 +22,12 @@ cleanup() {
 }
 trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
-image_of() { sed -n 's/^image: //p' "$charts/$1/values.yaml"; }
-
-# Writes each file of the ConfigMap on stdin to a directory. A file is a block of the YAML or one quoted string.
-config_files() {
-  mkdir -p "$1"
-  python3 -c '
-import json, re, sys
-out = None
-for line in sys.stdin:
-    start = re.match(r"  ([a-z_-]+\.[a-z]+): (\||\".*\")$", line)
-    if start:
-        out = open(f"{sys.argv[1]}/{start[1]}", "w")
-        if start[2] != "|":
-            out.write(json.loads(start[2]))
-            out = None
-    elif out and (line.startswith("    ") or not line.strip()):
-        out.write(line[4:] or "\n")
-    else:
-        out = None
-' "$1"
-}
+# shellcheck source=tests/access-proxy/lib.sh
+. "$here/lib.sh"
 
 # The keys and the certificate of the servers, and the tokens of the actors.
-mkdir -p "$work/data" "$work/keys-ca"
-openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=servers -addext "subjectAltName=DNS:idp.test,DNS:gitlab.test,DNS:nexus.test" \
-  -keyout "$work/data/tls.key" -out "$work/data/tls.pem" 2>/dev/null
-cp "$work/data/tls.pem" "$work/keys-ca/ca.pem"
-for key in issuer other; do openssl genrsa -out "$work/$key.key" 2048 2>/dev/null; done
-base64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
-modulus="$(openssl rsa -in "$work/issuer.key" -noout -modulus | sed 's/.*=//' | python3 -c 'import sys; sys.stdout.buffer.write(bytes.fromhex(sys.stdin.read()))' | base64url)"
-printf '{"keys":[{"kty":"RSA","kid":"k1","use":"sig","alg":"RS256","n":"%s","e":"AQAB"}]}' "$modulus" >"$work/data/jwks.json"
+make_keys "$work"
 audience=http://proxy.test
-# key, subject, audience, seconds until the expiry
-sign_token() {
-  local signed
-  signed="$(printf '{"alg":"RS256","typ":"JWT","kid":"k1"}' | base64url).$(printf '{"iss":"https://idp.test","sub":"%s","aud":["%s"],"exp":%d}' "$2" "$3" "$(($(date +%s) + $4))" | base64url)"
-  printf '%s.%s' "$signed" "$(printf '%s' "$signed" | openssl dgst -sha256 -sign "$work/$1.key" | base64url)"
-}
 actor=actor/shop/task-1
 token="$(sign_token issuer "$actor" "$audience" 600)"
 
@@ -206,6 +174,7 @@ echo "ok: a malformed request and a tunnel to an address are refused, and an abs
 
 models="$proxy/v1/models"
 refused 401 "no token" "$models"
+grep -qi '^www-authenticate: Basic realm="access-proxy"' <<<"$(curl -s -o /dev/null -D - "$models")" || fail "a request without a token is not asked for a login"
 refused 401 "text in place of a token" -H "Authorization: Bearer placeholder" "$models"
 refused 401 "the scheme Basic" -H "Authorization: Basic $token" "$models"
 refused 401 "a token in another header" -H "X-Token: Bearer $token" "$models"

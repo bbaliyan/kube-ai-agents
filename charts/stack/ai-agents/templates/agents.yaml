@@ -29,7 +29,7 @@ spec:
             "namespace" $stack.runtime.namespace
             "bucket" $stack.runtime.storage.bucket
             "nodeSelector" $stack.runtime.nodeSelector)
-          "images" (ternary $stack.images (omit $stack.images "taskAgent") (eq .type "task"))
+          "images" (ternary (merge (dict "taskAgent" (get $stack.taskImages .name)) $stack.images) $stack.images (eq .type "task"))
           "project" (printf "ai-agent-%s" .name)
           "agent" .) | nindent 8 }}
   destination:

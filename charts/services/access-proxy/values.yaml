@@ -3,7 +3,8 @@ atespace: ""
 
 # The token that Agent Substrate adds to a request (actorJwt of the substrate-actor chart).
 identity:
-  # The audience of the token. The egress rule of the actor asks for the same one.
+  # The audience of the token. The egress rule of the actor asks for the same one. With packages.format, it must be the
+  # URL of this proxy.
   audience: ""
   # The issuer that the install of Agent Substrate sets (actorJWT.issuer).
   issuer: https://idp.ate-system.svc
@@ -28,6 +29,8 @@ model:
 #   url     For example https://nexus.example.test
 #   paths   The path of each repository, with a slash at both ends: [/repository/my-repo-npm/]
 #   secret  A Secret in this namespace: the base64 form of <user>:<password>
+#   format  Optional: npm, nuget or maven. The proxy then permits only the paths that this client reads, and tells the
+#           server its own address in X-Forwarded-Host and X-Forwarded-Proto.
 packages: {}
 
 # Optional. The CAs in PEM that the proxy trusts for git and packages, in place of the public roots.

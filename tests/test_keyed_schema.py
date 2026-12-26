@@ -184,6 +184,9 @@ class Parent(SchemaCase):
             *((f"agents.shop.task.{part}.url", url, None, "does not match pattern") for part in ("git", "packages")
               for url in ("http://gitlab.example.test", "http://gitlab.svc.example.test", "http://svc")),
             ("agents.shop.task.packages.paths", ["repository/shop"], "/agents/shop/task/packages/paths/0", "does not match pattern"),
+            ("agents.shop.task.stack", "cobol", None, "must be one of"),
+            *(("agents.shop.task", {**SHOP["task"], "stack": stack, "packages": {**SHOP["task"]["packages"], "paths": ["/a/", "/b/"]}},
+               "/agents/shop/task/packages/paths", "maxItems") for stack in ("node", "java")),
             ("agents.shop.task.baseHost", "tasks", None, "does not match pattern"),
             ("agents.shop.task.access.userHeader", "Authorization", "/agents/shop/task/access/userHeader", "does not match pattern"),
             ("agents.shop.task.maxActiveMinutes", 0, None, "minimum"),

@@ -3,6 +3,8 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["atespace", "identity", "git", "model", "allowFrom"],
+  "if": {"required": ["packages"], "properties": {"packages": {"required": ["format"]}}},
+  "then": {"properties": {"identity": {"properties": {"audience": {"$ref": "#/definitions/url"}}}}},
   "definitions": {
     "url": {"type": "string", "pattern": "^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~-]+)*$"},
     "secret": {
@@ -43,7 +45,7 @@
     "packages": {
       "type": "object",
       "additionalProperties": false,
-      "dependencies": {"url": ["paths", "secret"], "paths": ["url"], "secret": ["url"]},
+      "dependencies": {"url": ["paths", "secret"], "paths": ["url"], "secret": ["url"], "format": ["url"]},
       "properties": {
         "url": {"$ref": "#/definitions/url"},
         "paths": {
@@ -51,7 +53,8 @@
           "minItems": 1,
           "items": {"type": "string", "pattern": "^/([A-Za-z0-9_][A-Za-z0-9._-]*/)+$"}
         },
-        "secret": {"$ref": "#/definitions/secret"}
+        "secret": {"$ref": "#/definitions/secret"},
+        "format": {"enum": ["npm", "nuget", "maven"]}
       }
     },
     "trustedCaPem": {"type": "string"},

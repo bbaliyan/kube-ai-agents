@@ -382,6 +382,7 @@
       "type": "object",
       "required": ["git", "baseHost", "access", "contextLength", "outputLength", "accounts"],
       "properties": {
+        "stack": {"enum": ["python", "dotnet", "node", "java"], "description": "The tools of the workspace. It selects the image pin."},
         "git": {
           "type": "object",
           "required": ["url", "project", "secret"],
@@ -426,6 +427,8 @@
         "publishFrom": {"type": "array", "items": {"$ref": "#/$defs/peer"}},
         "modelTo": {"type": "array", "items": {"$ref": "#/$defs/peer"}}
       },
+      "if": {"required": ["stack"], "properties": {"stack": {"enum": ["node", "java"]}}},
+      "then": {"properties": {"packages": {"properties": {"paths": {"maxItems": 1, "description": "npm and Maven read one repository."}}}}},
       "unevaluatedProperties": false
     },
     "taskAgent": {
@@ -541,6 +544,9 @@
         "opencodeAgent": {"$ref": "#/$defs/image"},
         "sessionGate": {"$ref": "#/$defs/image"},
         "taskAgent": {"$ref": "#/$defs/image"},
+        "taskAgentDotnet": {"$ref": "#/$defs/image"},
+        "taskAgentNode": {"$ref": "#/$defs/image"},
+        "taskAgentJava": {"$ref": "#/$defs/image"},
         "registration": {"$ref": "#/$defs/digest"}
       },
       "unevaluatedProperties": false
