@@ -63,12 +63,18 @@ def digest(obj):
     return "sha256:" + hashlib.sha256(encode(obj)).hexdigest()
 
 
-def identity(obj):
-    fields(obj, "project_id mr_iid head_sha target_sha pipeline_id attempt input_digest policy_revision")
+def identity(obj, *, confirmed):
+    keys = "project_id head_sha pipeline_id attempt input_digest policy_revision"
+    for key in ("mr_iid", "target_sha"):
+        if confirmed or key in obj:
+            keys += " " + key
+    fields(obj, keys)
     for key in ("project_id", "mr_iid", "pipeline_id", "attempt"):
-        number(obj[key])
+        if key in obj:
+            number(obj[key])
     for key in ("head_sha", "target_sha", "policy_revision"):
-        require(re.fullmatch("[a-f0-9]{40}", obj[key]))
+        if key in obj:
+            require(re.fullmatch("[a-f0-9]{40}", obj[key]))
     require(re.fullmatch("sha256:[a-f0-9]{64}", obj["input_digest"]))
 
 
@@ -93,7 +99,7 @@ def scope(snapshot, expected):
             require(isinstance(item["text"], str) and item["text"])
             if kind == "changes":
                 lines = item["lines"]
-                require(isinstance(lines, list) and lines)
+                require(isinstance(lines, list))
                 for line in lines:
                     number(line)
                 require(lines == sorted(set(lines)))
@@ -142,7 +148,7 @@ def dispatch(cluster, name, uid, payload, expiry):
 
 
 @contextmanager
-def fresh_actor(cluster, config, name):
+def fresh_actor(cluster, config, name, expiry):
     # A timed-out create may have succeeded. Never delete a name known to belong to another job.
     cleanup = True
     try:
@@ -154,8 +160,11 @@ def fresh_actor(cluster, config, name):
         cluster.create_egress_policy(name, config["egress-policy.yaml"])
         yield uid
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
         if cleanup:
+            # The expiry sweep owns deletion if the job has no time left.
+            remaining = expiry - time.time()
+            require(remaining > 0)
+            signal.setitimer(signal.ITIMER_REAL, min(5, remaining))
             cluster.delete_actor(name)
 
 
@@ -165,7 +174,7 @@ def interrupt(*_):
 
 def run(request, cluster):
     expected, role = request["identity"], request["role"]
-    identity(expected)
+    identity(expected, confirmed=request.get("confirmed") is True)
     require(role in ROLES and type(request["version"]) is int and request["version"] == 1)
     number(request["job_id"])
     record = dict(version=1, identity=expected, role=role, job_id=request["job_id"], status="incomplete",
@@ -196,7 +205,7 @@ def run(request, cluster):
         binding = digest([expected, role, name, request["job_id"]])
         payload = encode(dict(binding=binding, role=role, snapshot=snapshot))
         require(len(payload) <= MAX_INPUT and time.time() < expiry)
-        with fresh_actor(cluster, config, name) as uid:
+        with fresh_actor(cluster, config, name, expiry) as uid:
             answer = dispatch(cluster, name, uid, payload, expiry)
             items = findings(answer, binding, changed, snapshot["rules"])
         require(time.time() < expiry)

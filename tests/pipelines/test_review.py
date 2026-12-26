@@ -46,8 +46,43 @@ class Review(unittest.TestCase):
         expected = fixture("hold")
         self.assertEqual(review.digest(self.request["snapshot"]), expected["identity"]["input_digest"])
         self.answer["findings"] = [{k: v for k, v in expected["findings"][0].items() if k != "id"}]
-        with patch.object(review.time, "time", side_effect=[1800000000] * 3 + [1800000001]):
+        with patch.object(review.time, "time", side_effect=[1800000000] * 4 + [1800000001]):
             self.assertEqual(self.run_review(), expected)
+
+    def test_unconfirmed_push_has_no_merge_request_yet(self):
+        partial = self.request["identity"].copy()
+        del partial["mr_iid"], partial["target_sha"]
+        result = self.run_review(identity=partial, confirmed=False)
+        self.assertEqual(result["status"], "incomplete")
+        self.assertEqual(result["identity"], partial)
+        self.cluster.create_actor.assert_not_called()
+        with self.assertRaises(ValueError):
+            self.run_review(identity=partial, confirmed=True)
+
+    def test_metadata_only_changes_have_no_changed_lines(self):
+        snapshot = self.request["snapshot"]
+        change = snapshot["changes"][0]
+        change.update(lines=[], text="old mode 100644\nnew mode 100755")
+        self.request["identity"]["input_digest"] = review.digest(snapshot)
+        self.assertEqual(self.run_review()["status"], "pass")
+        self.answer["findings"] = [dict(path=change["path"], line=1, severity="low", reason="why", action="fix")]
+        self.assertEqual(self.run_review()["status"], "incomplete")
+
+    def test_delete_keeps_a_deadline_even_after_interruption(self):
+        deadlines = []
+        self.cluster.delete_actor.side_effect = lambda name: deadlines.append(signal.getitimer(signal.ITIMER_REAL)[0])
+        self.assertEqual(self.run_review()["status"], "pass")
+        with patch.object(review, "dispatch", side_effect=TimeoutError):
+            self.assertEqual(review.run(self.request, self.cluster)["status"], "incomplete")
+        self.assertEqual(len(deadlines), 2)
+        self.assertTrue(all(0 < d <= 5 for d in deadlines))
+        self.assertEqual(signal.getitimer(signal.ITIMER_REAL)[0], 0)
+
+    def test_expired_job_leaves_deletion_to_the_sweep(self):
+        with patch.object(review.time, "time", side_effect=[1800000000, 1800000000, 1800000091, 1800000091]):
+            self.assertEqual(self.run_review()["status"], "incomplete")
+        self.cluster.create_actor.assert_called_once()
+        self.cluster.delete_actor.assert_not_called()
 
     def test_no_shared_state(self):
         for project in (101, 102):

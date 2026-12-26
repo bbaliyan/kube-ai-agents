@@ -1,3 +1,6 @@
+sources:
+  substrate:
+    revision: "a6218449d10a55af170f2d2d1dd9840ace32c45c"
 images:
   reviewAgent: registry.example.test/review-agent@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   sessionGate: registry.example.test/session-gate@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb

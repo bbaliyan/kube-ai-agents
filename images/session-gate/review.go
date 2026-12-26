@@ -47,7 +47,7 @@ func (g *taskGate) review(w http.ResponseWriter, r *http.Request) {
 	}
 	out.Header.Set("Ate-Target-Actor", g.atespace+"/"+m[1])
 	out.Header.Set("Content-Type", "application/json")
-	resp, err := g.router.RoundTrip(out)
+	resp, err := g.reviewRouter.RoundTrip(out)
 	if err != nil {
 		w.WriteHeader(502)
 		return

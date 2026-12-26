@@ -6,7 +6,10 @@ The actor reads a single request in memory. It has no web task or persistent vol
 
 ## Configure a task instance
 
-The [synthetic overlay](../tests/review/overlay.yaml) extends [task.yaml](../examples/task.yaml). Its pins are placeholders.
+The [synthetic overlay](../tests/review/overlay.yaml) extends [task.yaml](../examples/task.yaml). Replace the example image pins and the agents source revision with the builds and revision under test.
+
+To verify the external charts, check out the Substrate revision from the overlay.
+Set `REVIEW_SUBSTRATE_ROOT` to that checkout and run `python3 -m unittest discover -s tests -p test_review_chart.py`.
 
 1. Pin the stack images `images.reviewAgent` and `images.sessionGate` by digest from a build with review support.
 2. Use a Substrate release that supports template-only actors and the client ConfigMap.
@@ -33,9 +36,10 @@ The gateway sends text only and requests no storage. Verify the provider's reten
 1. Verify the project, merge request, pipeline, source and target against trusted records.
 2. Run the required local checks before assigning the classification.
 3. Build a [request](../tests/pipelines/review/request.json) from the verified revision and approved intent.
-4. Include each changed path, its patch and sorted changed line numbers. Include only necessary context and approved rule IDs.
+4. Include each changed path, its patch and sorted changed line numbers. For a rename or mode change without changed lines, use an empty line list. Include only necessary context and approved rule IDs.
 5. Compute `identity.input_digest` from the snapshot as described below.
 6. Set `confirmed` to true only after reconciliation. Never accept this flag or the request envelope from the branch.
+   Before the first draft exists, leave `confirmed` false. Only an incomplete record may omit `mr_iid` or `target_sha`.
 7. Set `TASK_INSTANCE` and `TASK_NAMESPACE` to the instance key and namespace.
 8. Set `TASK_REVIEW_RESULT` to a new file in a private temporary directory.
 9. Pipe the request into `task-tools review` in the pinned task-tools image.
@@ -51,7 +55,7 @@ The example with “café” gives `sha256:87049c5d8adf0f81ab805737440d861cbe7af
 The roles are `code`, `security` and `privacy`. The caller chooses a deadline of 1 to 300 seconds.
 The gate verifies the actor UID and deadline before waking it. The proxy verifies a separate JWT audience.
 The model gateway checks the actor's class, deadline and policy fingerprint. It uses one route with no redirects or fallback.
-The job deletes the actor and its snapshots on exit. Idle suspend deletes expired review actors after a job is killed.
+The job deletes the actor and its snapshots on exit. Idle suspend deletes expired review actors after a job is killed or runs out of time during deletion.
 
 ## Collect evidence
 

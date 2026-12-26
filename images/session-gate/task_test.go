@@ -156,8 +156,9 @@ func newLab(t *testing.T) *lab {
 		t.Fatal(err)
 	}
 	l.gate = &taskGate{bundleTimeout: time.Minute, probeTimeout: time.Minute, records: newTaskRecords(client.Resource(agentTasks).Namespace("ns")), ate: l.actors,
-		router: limited(router.Client().Transport.(*http.Transport)), routerAddr: router.Listener.Addr().String(), atespace: "a",
+		reviews: true, routerAddr: router.Listener.Addr().String(), atespace: "a",
 		baseHost: "tasks.example.test", userHeader: "X-Auth-Request-User", password: "pw", ui: ui, woke: map[string]time.Time{}}
+	l.gate.setRouter(router.Client().Transport.(*http.Transport))
 	ctx, stop := context.WithCancel(context.Background())
 	go l.gate.records.run(ctx)
 	t.Cleanup(func() {
@@ -914,6 +915,17 @@ func TestTheProbeIsTwoRequestsAndRefusesASuspendedActor(t *testing.T) {
 	l.sleepActor()
 	l.gate.wake(taskA) // a request of the user has just woken it
 	l.refused("a suspended actor", probe(probeRequests[0], "ate-target-actor", "a/"+actorA), 503)
+}
+
+func TestReviewUsesItsOwnDeadline(t *testing.T) {
+	g := &taskGate{reviews: true}
+	g.setRouter(&http.Transport{})
+	if g.router.(*http.Transport).ResponseHeaderTimeout != 2*time.Minute {
+		t.Fatal("web requests must keep their header deadline")
+	}
+	if g.reviewRouter.(*http.Transport).ResponseHeaderTimeout != 0 {
+		t.Fatal("the wake timeout must not truncate a buffered review")
+	}
 }
 
 func TestOnlyFreshReviewWithExpectedUIDCanWake(t *testing.T) {

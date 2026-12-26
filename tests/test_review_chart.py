@@ -1,4 +1,6 @@
 import json
+import os
+from pathlib import Path
 import unittest
 
 import yaml
@@ -26,6 +28,23 @@ class ReviewChart(unittest.TestCase):
         overlay = yaml.safe_load(self.overlay.read_text())
         del overlay["images"]["reviewAgent"]
         self.assertTrue(render(base, overlay).error)
+
+    @unittest.skipUnless(os.environ.get("REVIEW_SUBSTRATE_ROOT"), "needs the pinned Substrate charts")
+    def test_review_with_external_charts(self):
+        root = Path(os.environ["REVIEW_SUBSTRATE_ROOT"])
+        overlay = yaml.safe_load(self.overlay.read_text())
+        result = render(yaml.safe_load(self.base.read_text()), overlay)
+        docs = documents(result.children["shop"])
+        for app in ("shop-actor", "shop-registration"):
+            source = docs["Application", app]["spec"]["source"]
+            self.assertEqual(source["targetRevision"], overlay["sources"]["substrate"]["revision"])
+            rendered = template(root / source["path"], app, [source["helm"]["valuesObject"]])
+            self.assertEqual(rendered.returncode, 0, rendered.stderr)
+            if app == "shop-actor":
+                config = documents(rendered.stdout)["ConfigMap", "shop-review"]["data"]
+                self.assertIn("template", config)
+                self.assertIn("egress-policy.yaml", config)
+                self.assertEqual(json.loads(config["policy"]), overlay["agents"]["shop"]["task"]["review"])
 
     def test_review_template_matches_gateway_and_grants(self):
         render_tree(self.base, self.overlay)

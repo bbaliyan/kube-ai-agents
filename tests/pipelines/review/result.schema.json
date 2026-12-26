@@ -9,7 +9,7 @@
     "identity": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["project_id", "mr_iid", "head_sha", "target_sha", "pipeline_id", "attempt", "input_digest", "policy_revision"],
+      "required": ["project_id", "head_sha", "pipeline_id", "attempt", "input_digest", "policy_revision"],
       "properties": {
         "project_id": {"$ref": "#/$defs/positive"},
         "mr_iid": {"$ref": "#/$defs/positive"},
@@ -35,7 +35,7 @@
   "then": {"properties": {"coverage": {"maxItems": 0}, "findings": {"maxItems": 0}}},
   "else": {
     "required": ["model", "classification"],
-    "properties": {"coverage": {"minItems": 1}},
+    "properties": {"identity": {"required": ["mr_iid", "target_sha"]}, "coverage": {"minItems": 1}},
     "if": {"properties": {"status": {"const": "hold"}}},
     "then": {"properties": {"findings": {"contains": {"$ref": "#/$defs/serious"}}}},
     "else": {"properties": {"findings": {"not": {"contains": {"$ref": "#/$defs/serious"}}}}}
