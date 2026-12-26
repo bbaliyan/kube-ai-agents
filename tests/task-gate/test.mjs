@@ -12,7 +12,7 @@ const routedTo = (id) => lab.routed.filter((q) => q.headers['ate-target-actor'] 
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms))
 async function until(what, ok, seconds = 15) {
   for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(100)) if (await ok()) return
-  assert.fail(`not in ${seconds} s: ${what}`)
+  assert.fail(`not in ${seconds} s: ${typeof what === 'function' ? what() : what}`)
 }
 
 const lastUser = (body) => JSON.stringify(body.messages.filter((m) => m.role === 'user').at(-1).content)
@@ -95,9 +95,10 @@ async function attach(page, file) {
 
 // The loads, the posts and the new window by which a script can send data to another host.
 const WAYS = ['beacon', 'events', 'fetch', 'font', 'form', 'frame', 'img', 'media', 'object', 'script', 'socket', 'style', 'window']
-const arrived = () => [...new Set(lab.attacker.flatMap((url) => url.split('/out/')[1] ?? []))].sort()
-const sendOut = (page, ways = WAYS) => page.evaluate((ways) => {
-  const to = (way) => `https://evil.example.test:9443/out/${way}`
+// `from` marks the page that sends.
+const arrived = (from) => [...new Set(lab.attacker.flatMap((url) => url.split(`/out/${from}/`)[1] ?? []))].sort()
+const sendOut = (page, from, ways = WAYS) => page.evaluate(([from, ways]) => {
+  const to = (way) => `https://evil.example.test:9443/out/${from}/${way}`
   const add = (tag, props) => document.body.appendChild(Object.assign(document.createElement(tag), props))
   const send = {
     fetch: () => fetch(to('fetch'), { mode: 'no-cors' }).catch(() => {}),
@@ -116,7 +117,7 @@ const sendOut = (page, ways = WAYS) => page.evaluate((ways) => {
     form: () => add('form', { action: to('form'), method: 'post' }).submit(),
   }
   for (const way of Object.keys(send)) if (ways.includes(way)) try { send[way]() } catch {}
-}, ways)
+}, [from, ways])
 // The address of a frame with `src` on `page`, when it has loaded.
 async function framed(page, src) {
   const element = await page.evaluateHandle((src) => new Promise((ok) => {
@@ -240,19 +241,16 @@ const tests = {
     // The policy of the page refuses each load, each post and each new window of a script to another host.
     const free = await ann.newPage()
     // On a slow machine the form takes the page away before each request is out, so send the missing ones again.
-    await until('a page with no policy sends each way', async () => {
+    await until(() => `a page with no policy sends each way, but sent ${arrived('free')}`, async () => {
       await free.goto(at('direct', '/api/fs/read/plain.html'))
-      await sendOut(free, WAYS.filter((way) => !arrived().includes(way)))
+      await sendOut(free, 'free', WAYS.filter((way) => !arrived('free').includes(way)))
       await sleep(1000)
-      return arrived().length === WAYS.length
+      return arrived('free').length === WAYS.length
     }, 30)
-    assert.deepEqual(arrived(), WAYS)
-    // Its event stream connects again and again.
-    await free.close()
-    lab.attacker.length = 0
-    await sendOut(page)
+    assert.deepEqual(arrived('free'), WAYS)
+    await sendOut(page, 'task')
     await sleep(2000)
-    assert.deepEqual(arrived(), [])
+    assert.deepEqual(arrived('task'), [])
   },
 
   async 'a page of task A cannot call or frame task B of the same user'() {
