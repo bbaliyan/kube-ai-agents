@@ -42,13 +42,13 @@ With `s3-compatible`, make the Secret `snapshot-store-keys` in `runtime.namespac
 
 ## `images`
 
-Most pins have a default in the chart. Set one to use your own image. The table names the pins that have no default.
+Each pin has a default in the chart. Set one to use your own image.
 
 | Field | Value |
 |---|---|
 | `prAgent`, `opencodeAgent`, `sessionGate` | An image with a `sha256` digest. |
 | `taskAgent` | The same, for the type `task` with the stack `python`. |
-| `taskAgentDotnet`, `taskAgentNode`, `taskAgentJava` | The same, for the other stacks. They have no default yet, so set the one that you use. |
+| `taskAgentDotnet`, `taskAgentNode`, `taskAgentJava` | The same, for the other stacks. |
 | `registration` | The `sha256:` digest of the registration image. Idle suspend uses it too. |
 
 ## Every instance
