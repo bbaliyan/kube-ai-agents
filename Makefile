@@ -97,7 +97,7 @@ lint-renovate:
 lint-images:
 	sh -n images/opencode-agent/entrypoint.sh
 	sh -n images/task-agent/entrypoint.sh
-	shellcheck images/opencode-agent/entrypoint.sh images/task-agent/*.sh images/task-agent/*/*.sh images/task-agent/services/task-postgres images/task-agent/services/task-sqlserver images/task-tools/task-tools tests/images/*.sh tests/shim.sh tests/access-proxy/run.sh tests/gitlab/run.sh tests/task-gate/run.sh tests/kind/*.sh
+	shellcheck images/opencode-agent/entrypoint.sh images/task-agent/*.sh images/task-agent/*/*.sh images/task-agent/services/task-postgres images/task-agent/services/task-sqlserver images/task-tools/task-tools tests/images/*.sh tests/shim.sh tests/access-proxy/run.sh tests/gitlab/run.sh tests/task-gate/run.sh tests/kind/*.sh tests/packages/*.sh
 
 # Builds one image for the platform of this host, or for PLATFORM. Nothing is pushed.
 image-%:

@@ -376,6 +376,8 @@ class FillMaven(PackagesCase):
             with self.subTest(message=message, lines=lines):
                 self.resolved(self.lock(*lines))
                 self.refused("fill", message)
+        self.resolved(self.lock(*(f"{self.old}  org/{number}" for number in range(20_001))))
+        self.refused("fill", "more than 20000 files")
         self.assertEqual(self.packages.stored, {})
 
 

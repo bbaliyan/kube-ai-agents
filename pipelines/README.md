@@ -6,6 +6,7 @@ These are the GitLab pipelines of the agent type `task`. Everything that comes f
 |---|---|---|
 | start | A person, with the number of a ticket | Makes an actor, its egress policy and the task record. Puts the link on the ticket. |
 | publish | The same person, with the ID of the task | Turns the work of the actor into a draft merge request. |
+| packages | A person, with the ID of a task or for the default branch | Lists the packages that the agent wrote. After an approval, it makes the lock files and the archive of the packages. |
 | clean-up | A schedule | Closes tasks that are done, expired or not used. Deletes the record, the actor and its snapshots. |
 
 The files:
@@ -55,9 +56,15 @@ Use one runner for each step, with its own tag. Make each one protected, locked 
 | `task-rebuild` | none | No | GitLab |
 | `task-push` | publish | Yes: `api`, `write_repository`, role Developer | GitLab, the Kubernetes API |
 | `task-clean-up` | clean-up | Yes: `api`, a token of the same bot user as `task-push` | GitLab, the Kubernetes API |
+| `task-resolve` | none | No | GitLab, the registry |
+| `task-fill` | none | No | GitLab, the registry, the store |
+
+`task-resolve` and `task-fill` are for [packages](#packages) only. The job `list` runs on `task-rebuild`, and the job `approve` on `task-start`.
 
 - Mount the GitLab token as the file `/var/run/task/gitlab/token`. Use the token of a bot. Do not use a CI/CD variable: every job of the project gets it.
 - `task-start` and `task-clean-up` need a token for Agent Substrate, with the audience `api.ate-system.svc`, as the file `/var/run/ate/token`. Use a projected service account token. See [The way to Agent Substrate](#the-way-to-agent-substrate).
+- Mount the upload token of the store as the file `/var/run/task/store/token`, for `task-fill` only.
+- `task-resolve` starts as root with the capabilities that your sandbox needs, and has no secret and no service account token.
 - Limit the CPU, the memory and the ephemeral storage of every pod.
 - If GitLab has a private CA, mount it and set `ca-file`.
 
@@ -145,6 +152,112 @@ One limit: a person who writes the name and the address of the agent into a comm
 
 The pipelines need the right to force a push to `agent/*`. GitLab allows it for a Developer when the branch is not protected.
 
+## Packages
+
+An agent cannot add a package alone, because no package manager can run on a file of a branch outside a sandbox. The action `packages` lists what the agent wrote, and a person approves the list. This works for the stacks `node`, `dotnet` and `java`.
+
+> **Warning:** the code of an approved package runs in the actor and in the sandbox of the build. The plugins of Maven also run in *resolve*. Read each name before you approve it.
+
+### Approve the packages of a task
+
+1. Start the pipeline with the action `packages` and the ID of the task. Leave `approve` empty.
+2. Open the job `list` and read the table. Changes come first. No name was looked up so far.
+3. Copy the digest that the job prints.
+4. To approve, start the same pipeline again with this digest in `approve`.
+5. When the job `fill` passes, tell the agent to run `task-deps pull` and to commit the lock files.
+
+As with a publish, only the person who started the task can do this. That person must also be in `developers`.
+
+The new names of indirect packages are in the merge request, because the registry gives them after the approval.
+
+### Prepare a new repo
+
+1. Start the pipeline with the action `packages` and no task. It then works on the head of the default branch.
+2. Approve the digest as above.
+3. Download the artifact `fill/lock-files.tar` of the job `fill` within 1 day.
+4. Unpack it in the root of the repo and commit the lock files.
+5. Add the manifests and the lock files to `allowed-paths`. For Maven, the lock file is `.mvn/checksums/checksums.sha256`.
+6. If a lock file is larger than 1 MiB, set `max-blob-bytes` above its size.
+
+### What each job does
+
+| Job | What it does | What it refuses |
+|---|---|---|
+| `list` | Rebuilds the commit as in a publish, reads the manifests as data and writes the request | Anything that it cannot show as a plain value. A digest in `approve` that is not the one of its request |
+| `approve` | Verifies the ID token of the job and writes the request to the audit issue | A person who is not in `developers` |
+| `resolve` | Runs the package manager on the approved list and on the lock files of the base commit | A request or an approval with another digest. Lock files that are not the ones of the request |
+| `fill` | Verifies the lock files, gets each file from the registry and uploads the archive, then the lock files | The same. A package from another address, a file with another hash, and too many or too large files |
+
+The request is one file, `list/request.json`, and its digest is the SHA-256 of this file. `approve` is an input, so nobody can change it after the start. Each job computes the digest again. So a retry of an earlier job cannot slip in another request.
+
+If the name of a request is taken in the store, an approved run made these lock files from the same input. Then *fill* works with the stored ones.
+
+`contentHash` of NuGet is not the hash of the file. So *fill* cannot verify a NuGet package, and only `dotnet restore --locked-mode` in the build does. npm and Maven files are verified in *fill* and again in the build.
+
+### What the list accepts
+
+| Stack | Works | Refused, with a message | Not copied |
+|---|---|---|---|
+| npm | Numbers with `^`, `~`, `>=1 <2`, `3.x` and `*`. The four kinds of dependencies, `overrides` and workspaces | A Git, URL, file or alias source. A tag such as `latest`. A workspace outside the repo | Scripts, `.npmrc` and every other field |
+| NuGet | `PackageReference`, `ProjectReference`, `Directory.Packages.props`, `Directory.Build.props`, and the SDKs `Microsoft.NET.Sdk`, `.Web`, `.Razor` and `.Worker` | An SDK from a package. A condition on a reference. A property or a function of MSBuild in a name or a version | Targets, imports, `nuget.config`, `global.json` |
+| Maven | A parent, modules, a BOM, managed versions, exclusions, plugins and their dependencies. A property of a POM of the repo in a version | A repository, an extension, a system path, a SNAPSHOT from outside the repo, a property that no POM sets | Profiles, the configuration and the executions of plugins, `.mvn/` |
+
+What is not copied has no effect in *resolve*. If the build needs it to find a package, the offline build fails and names the package. For Maven, add an artifact that only a plugin configuration names as a dependency of this plugin.
+
+*fill* takes the optional npm packages for Linux on x64 with glibc, and no others.
+
+### Names
+
+The store has two kinds of files:
+
+- `<lock files>.tar` holds the packages, in the directory `npm`, `nuget` or `m2`.
+- `requests/<manifests>-<lock files of the base commit>.tar` holds the new lock files.
+
+The name of a set of files is a SHA-256. `task-deps` in the images of the stacks must give the same names. The rule:
+
+1. Take the files of the commit that match the table.
+2. Sort the paths by their bytes (`LC_ALL=C`).
+3. Write one line for each file, as `sha256sum` does: the hash of the content, two spaces and the path.
+4. The name is the SHA-256 of these lines. No file gives the SHA-256 of an empty input.
+
+| Stack | Manifests | Lock files |
+|---|---|---|
+| node | `package.json` in each directory | `package-lock.json` in each directory |
+| dotnet | `*.csproj`, `*.fsproj`, `*.vbproj`, `Directory.Build.props`, `Directory.Packages.props` in each directory | `packages.lock.json` in each directory |
+| java | `pom.xml` in each directory | `.mvn/checksums/checksums.sha256` in the root |
+
+`tests/pipelines/archive-names.json` has an example for each stack.
+
+### Settings
+
+| Input | Meaning |
+|---|---|
+| `developers` | The GitLab user IDs of the people who can approve. Empty means nobody. |
+| `stack`, `stack-image` | The stack of the repo and its image. The image needs `python3`, `bash`, `tar` and `base64`. |
+| `registry-url` | The registry that *resolve* and *fill* read, without a login. For NuGet, it is the address of `index.json`, and the packages must be on the same host. |
+| `store-read-url`, `store-upload-url` | The directory of the store for a read and for an upload, each with a `/` at the end. |
+| `max-package-bytes` | The size of all packages of one archive together. The default is 2 GiB. |
+| `resolve-sandbox` | The command in front of the package manager. See below. |
+
+The store must answer a GET and a HEAD without a login, with 200 or 404. It must answer a PUT with 201, and with 409 when the name is taken. **A writer must not be able to replace a file**, because its name is the proof of the approval.
+
+`ca-file` has no effect on the package managers in *resolve*. If the registry has a private CA, add the CA to the image of the stack.
+
+### The sandbox of resolve
+
+*resolve* starts `<resolve-sandbox> <directory> bash -c <script>`. The sandbox comes from you, for example as a mounted script. It must:
+
+- copy the directory and run the command in the copy, as a user with no right to read the files of the job
+- pass no variable of the job. `HOME` and `TMPDIR` must be directories that the command can write
+- keep the network of the pod, and let the command read `/proc`
+- write the output of the command to its own output, and end with the exit code of the command
+
+*resolve* does not read this output. *fill* verifies the lock files in it as hostile data.
+
+### What a job prints
+
+GitLab Runner takes a JSON object in the log of a job as its exit code. So text of a branch could turn a failed job green. Every message goes through `log.py`, which writes `(` for each `{`. The later jobs trust no state of an earlier job, but verify its files.
+
 ## Clean-up
 
 `task-tools clean-up` closes a task when one of these is true:
@@ -203,7 +316,7 @@ It writes `rebuild/pack`: the new commit and the objects that the base does not 
 
 It refuses these paths, also when the list allows them:
 
-- a hidden file or directory, such as `.gitlab-ci.yml`, `.gitattributes`, `.gitmodules`, `.github` or `.claude`
+- a hidden file or directory, except `.mvn/checksums/checksums.sha256` when each line is a SHA-256 and a path. Examples are `.gitlab-ci.yml`, `.gitattributes`, `.gitmodules`, `.github` or `.claude`
 - `CODEOWNERS`, `*.gitlab-ci.yml` and the rules of agents, such as `AGENTS.md`, `CLAUDE.md`, `CONTEXT.md` and `CONVENTIONS.md`, in upper or lower case
 - a name with a character that is not a letter, a digit or one of `_ @ + . -`. So no name has a meaning in a shell or in Make, and none can look like a protected one.
 - a name that Windows keeps for a device, such as `nul` or `con.txt`, a name over 255 characters and a path over 1024 characters
