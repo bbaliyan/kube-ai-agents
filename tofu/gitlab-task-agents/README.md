@@ -187,7 +187,7 @@ To supply a bot:
 ## Tokens
 
 A token lives 364 days. An apply in the last 30 days replaces it, so run an apply at least every 4 weeks.
-The old token stops at once. Write the Secrets in the same apply. A change of `token_rotation` also replaces the tokens.
+The old token stops at once. Write the Secrets in the same apply. A change of `token_rotation` also replaces the tokens of the steps.
 
 ## A person who leaves
 

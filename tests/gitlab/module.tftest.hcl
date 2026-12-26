@@ -336,8 +336,12 @@ run "repair" {
     group_members = { root = { id = run.users.ids["root"], role = "owner" }, team-accepted = { id = run.users.ids["team-accepted"], role = "reporter" } }
   }
   plan_options {
-    # The time of the deploy token cannot pass in a test.
-    replace = [module.repo["demo"].time_rotating.deploy_token]
+    # The time of the deploy tokens cannot pass in a test.
+    replace = [
+      module.repo["demo"].time_rotating.deploy_token,
+      module.repo["shop"].time_rotating.deploy_token,
+      module.repo["api"].time_rotating.deploy_token,
+    ]
   }
   expect_failures = [check.no_other_member, check.main_has_no_other_rule, check.no_other_runner]
   assert {
