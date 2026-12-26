@@ -13,7 +13,8 @@ from .data import parse_json
 from .errors import Refused
 from .package_files import MAX_LOCK_BYTES, MAX_LOCKS_BYTES, MAX_MANIFEST_BYTES, STACKS, name_of, read_files
 
-FILE, LOCKS, APPROVAL = "list/request.json", "list/lock-files.tar", "approve/approval.json"
+FILE, LOCKS = "list/request.json", "list/lock-files.tar"
+APPROVAL, PROGRAM = "approve/approval.json", "approve/task-tools.pyz"
 MAX_BYTES = 16 << 20
 TOOLS = {"dotnet": nuget, "node": npm, "java": maven}
 

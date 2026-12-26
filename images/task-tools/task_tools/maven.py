@@ -10,6 +10,7 @@ from .errors import Refused
 from .listing import Download, Listing
 from .package_files import is_path
 
+FOLDER = "m2"
 CHECKSUMS = ".mvn/checksums/checksums.sha256"
 GOALS = "task-goals.txt"
 WORD = re.compile(r"(?:[A-Za-z0-9_.-]|\$\{[A-Za-z0-9_.-]+\})+")
@@ -249,7 +250,9 @@ def checksums(data):
     return found
 
 
+def lock_files(_):
+    return {CHECKSUMS}
+
+
 def downloads(locks, _):
-    if set(locks) != {CHECKSUMS}:
-        raise Refused(f"Maven must give one lock file, {CHECKSUMS}")
     return [Download(path, f"m2/{path}", "sha256", digest) for path, digest in checksums(locks[CHECKSUMS]).items()]

@@ -51,6 +51,12 @@ class HostileRebuild(PublishCase):
                 self.refused("push", message)
                 self.assertIsNone(self.branch())
 
+    def test_the_lock_file_of_maven_is_read_again(self):
+        self.hand_over(self.forge({".mvn/checksums/checksums.sha256": "evil\n"}))
+        self.refused("push", "not a SHA-256 and a path", TASK_ALLOWED_PATHS="** *")
+        self.hand_over(self.forge({".mvn/maven.config": "evil\n"}))
+        self.refused("push", "hidden file", TASK_ALLOWED_PATHS="** *")
+
     def duplicate_parent(self, files):
         text = self.actor.git("cat-file", "commit", self.forge(files))
         parent = f"parent {self.actor.base}\n"

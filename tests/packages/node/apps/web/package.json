@@ -1,0 +1,2 @@
+{"name": "web", "version": "0.0.0", "private": true, "type": "module",
+ "dependencies": {"@shop/core": "*", "@shop/ui": "0.3.0", "express": "^5.0.0"}, "optionalDependencies": {"fsevents": "^2.3.3"}}

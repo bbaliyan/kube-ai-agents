@@ -53,6 +53,13 @@ class GitLab:
         except ValueError:
             raise Refused(f"GitLab gave no JSON for: {what}") from None
 
+    def default_commit(self):
+        branch = self.call("the repo")["default_branch"]
+        commit = self.call("the default branch", "repository", "branches", branch)["commit"]["id"]
+        if not settings.COMMIT.fullmatch(commit):
+            raise Refused("the default branch has no valid commit")
+        return commit
+
     def find(self, what, *path, **query):
         """None when GitLab answers 404."""
         try:

@@ -20,6 +20,7 @@ class ListCase(PublishCase):
     def setUp(self):
         super().setUp()
         project = Project(self.file("packages"), self.base_files | OPT_IN | {"src/app.py": "x\n"})
+        project.git("update-ref", "refs/heads/main", project.base)
         self.project.__dict__ |= project.__dict__
         self.actor.__dict__ |= project.__dict__
         self.add_record()
@@ -67,7 +68,9 @@ class List(ListCase):
     def test_the_same_commit_gives_the_same_digest_and_another_one_does_not(self):
         self.list(self.changed)
         first = self.request()[1]
-        result = self.list(self.changed, TASK_APPROVE=first)
+        self.ok("base")
+        self.ok("fetch")
+        result = self.step("list", **RULES, TASK_APPROVE=first)
         self.assertEqual((result.returncode, self.request()[1]), (0, first))
         self.assertNotIn("Nothing is approved", result.stdout)
         # Also when only another file changed: the commit is part of the request.

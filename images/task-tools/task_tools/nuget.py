@@ -9,6 +9,7 @@ from .errors import Refused
 from .listing import Download, Listing
 from .package_files import is_path
 
+FOLDER = "nuget"
 SOLUTION = "task.slnx"
 SDKS = ("Microsoft.NET.Sdk", "Microsoft.NET.Sdk.Web", "Microsoft.NET.Sdk.Razor", "Microsoft.NET.Sdk.Worker")
 FRAMEWORKS = re.compile(r"[a-z][a-z0-9.-]*(;[a-z][a-z0-9.-]*)*")
@@ -124,6 +125,10 @@ def _reference(listing, file, node, projects):
 
 def _shown(values):
     return ", ".join(value if key == "Version" else f"{key}={value}" for key, value in values.items())
+
+
+def lock_files(project):
+    return {os.path.join(os.path.dirname(file), "packages.lock.json") for file in project if file.endswith("proj")}
 
 
 def downloads(locks, _):

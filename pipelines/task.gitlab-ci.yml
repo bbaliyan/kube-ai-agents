@@ -3,16 +3,20 @@
 spec:
   inputs:
     action:
-      description: What the person asks for, start or publish. The consumer passes its own pipeline input on.
-      options: [start, publish]
+      description: What the person asks for, start, publish or packages. The consumer passes its own pipeline input on.
+      options: [start, publish, packages]
       default: start
     ticket:
       description: The number of the ticket, for start.
       regex: ^([1-9][0-9]{0,8})?$
       default: ""
     task:
-      description: The ID of the task, for publish.
+      description: The ID of the task, for publish and packages. Empty with packages means the default branch.
       regex: ^(t[0-9a-f]{12})?$
+      default: ""
+    approve:
+      description: The digest of a request, to approve its packages.
+      regex: ^([0-9a-f]{64})?$
       default: ""
 
     image:
@@ -55,6 +59,34 @@ spec:
       description: The claim of the ID token that equals the user of the web login.
       options: [user_id, user_login, user_email]
       default: user_id
+    developers:
+      description: The GitLab user IDs of the people who can approve packages, with a space between them.
+      regex: ^([1-9][0-9]*( [1-9][0-9]*)*)?$
+      default: ""
+    stack:
+      description: The stack of the repo, for packages. Python has no request for packages.
+      options: ["", dotnet, node, java]
+      default: ""
+    stack-image:
+      description: The image of the stack, pinned by digest. The step resolve runs in it.
+      regex: ^[A-Za-z0-9._:/-]+@sha256:[0-9a-f]{64}$
+      default: registry.invalid/not-set@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    registry-url:
+      description: The npm registry, the service index of NuGet or the Maven repository, for packages. http is possible only for a Service of the cluster.
+      regex: ^((https://[A-Za-z0-9.:/-]+|http://[a-z0-9.-]+\.svc(\.cluster\.local)?(:[0-9]+)?(/[A-Za-z0-9./-]*)?))?$
+      default: ""
+    store-url:
+      description: The directory of the package archives of this instance. The step fill sends GET, HEAD and PUT below it.
+      regex: ^((https://[A-Za-z0-9.:/-]+|http://[a-z0-9.-]+\.svc(\.cluster\.local)?(:[0-9]+)?(/[A-Za-z0-9./-]*)?))?$
+      default: ""
+    resolve-sandbox:
+      description: The command in front of the package manager. See "The sandbox of resolve" in the README.
+      regex: ^[A-Za-z0-9._/=-]+( [A-Za-z0-9._/=-]+)*$
+      default: bash /opt/task-sandbox/task-sandbox.sh
+    max-package-bytes:
+      description: The size of all packages of the lock files together.
+      regex: ^[1-9][0-9]{0,11}$
+      default: "2147483648"
     max-open-tasks:
       regex: ^[1-9][0-9]{0,11}$
       default: "5"
@@ -123,13 +155,19 @@ spec:
     clean-up-tag:
       regex: ^[A-Za-z0-9_.-]+$
       default: task-clean-up
+    resolve-tag:
+      regex: ^[A-Za-z0-9_.-]+$
+      default: task-resolve
+    fill-tag:
+      regex: ^[A-Za-z0-9_.-]+$
+      default: task-fill
 ---
 # A push to the control project starts nothing.
 workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE =~ /^(web|schedule)$/ && $CI_COMMIT_REF_PROTECTED == "true"
 
-stages: [start, base, fetch, rebuild, push, clean-up]
+stages: [start, base, fetch, rebuild, push, approve, resolve, fill, clean-up]
 
 .task:
   image: $[[ inputs.image ]]
@@ -153,7 +191,7 @@ stages: [start, base, fetch, rebuild, push, clean-up]
   extends: .task
   rules:
     - if: '$CI_PIPELINE_SOURCE == "web" && "$[[ inputs.action ]]" == "publish"'
-  variables:
+  variables: &publish
     <<: *settings
     TASK_ID: "$[[ inputs.task ]]"
     TASK_ALLOWED_PATHS: "$[[ inputs.allowed-paths ]]"
@@ -162,6 +200,16 @@ stages: [start, base, fetch, rebuild, push, clean-up]
     TASK_MAX_TOTAL_BYTES: "$[[ inputs.max-total-bytes ]]"
     TASK_MAX_BUNDLE_BYTES: "$[[ inputs.max-bundle-bytes ]]"
     TASK_MAX_BLOB_BYTES: "$[[ inputs.max-blob-bytes ]]"
+
+# The jobs after the approval. They exist only when a person gave the digest.
+.packages:
+  extends: .task
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && "$[[ inputs.action ]]" == "packages" && "$[[ inputs.approve ]]" != ""'
+  variables: &packages
+    <<: *settings
+    TASK_APPROVE: "$[[ inputs.approve ]]"
+    TASK_REGISTRY_URL: "$[[ inputs.registry-url ]]"
 
 start:
   extends: .task
@@ -190,8 +238,15 @@ base:
   stage: base
   tags: ["$[[ inputs.base-tag ]]"]
   timeout: 10 minutes
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && "$[[ inputs.action ]]" == "publish"'
+    - if: '$CI_PIPELINE_SOURCE == "web" && "$[[ inputs.action ]]" == "packages"'
   id_tokens: *identity
   dependencies: []
+  variables:
+    <<: *publish
+    TASK_ACTION: $[[ inputs.action ]]
+    TASK_DEVELOPERS: "$[[ inputs.developers ]]"
   script: [task-tools base]
   artifacts:
     access: none
@@ -203,6 +258,9 @@ fetch:
   stage: fetch
   tags: ["$[[ inputs.fetch-tag ]]"]
   timeout: 10 minutes
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && "$[[ inputs.action ]]" == "publish"'
+    - if: '$CI_PIPELINE_SOURCE == "web" && "$[[ inputs.action ]]" == "packages" && "$[[ inputs.task ]]" != ""'
   id_tokens: *identity
   dependencies: [base]
   variables:
@@ -229,6 +287,25 @@ rebuild:
     expire_in: 1 hour
     paths: [rebuild/pack]
 
+# The step rebuild of the action packages: it lists the packages of the clean commit. No ID token and no credential.
+list:
+  extends: .publish
+  stage: rebuild
+  tags: ["$[[ inputs.rebuild-tag ]]"]
+  timeout: 15 minutes
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && "$[[ inputs.action ]]" == "packages"'
+  dependencies: [base, fetch]
+  variables:
+    <<: *publish
+    TASK_STACK: "$[[ inputs.stack ]]"
+    TASK_APPROVE: "$[[ inputs.approve ]]"
+  script: [task-tools list]
+  artifacts:
+    access: none
+    expire_in: 1 hour
+    paths: [list/request.json, list/lock-files.tar]
+
 push:
   extends: .publish
   stage: push
@@ -238,6 +315,60 @@ push:
   id_tokens: *identity
   dependencies: [rebuild]
   script: [task-tools push]
+
+approve:
+  extends: .packages
+  stage: approve
+  tags: ["$[[ inputs.start-tag ]]"]
+  timeout: 10 minutes
+  id_tokens: *identity
+  dependencies: [list]
+  variables:
+    <<: *packages
+    TASK_DEVELOPERS: "$[[ inputs.developers ]]"
+  script: [task-tools approve]
+  artifacts:
+    access: none
+    expire_in: 1 hour
+    paths: [approve/approval.json, approve/task-tools.pyz]
+
+# The image of the stack does not hold the program, so it comes from the step approve. No ID token and no credential.
+resolve:
+  extends: .packages
+  image: $[[ inputs.stack-image ]]
+  stage: resolve
+  tags: ["$[[ inputs.resolve-tag ]]"]
+  timeout: 30 minutes
+  dependencies: [list, approve]
+  variables:
+    <<: *packages
+    TASK_RESOLVE_SANDBOX: "$[[ inputs.resolve-sandbox ]]"
+  script: [python3 -I -B approve/task-tools.pyz resolve]
+  artifacts:
+    access: none
+    expire_in: 1 hour
+    when: always
+    paths: [resolve/output]
+
+# No ID token. It has the upload token of the store.
+fill:
+  extends: .packages
+  stage: fill
+  tags: ["$[[ inputs.fill-tag ]]"]
+  timeout: 30 minutes
+  # Two runs for the same input would store two sets of lock files.
+  resource_group: fill
+  dependencies: [list, approve, resolve]
+  variables:
+    <<: *packages
+    TASK_STORE_URL: "$[[ inputs.store-url ]]"
+    TASK_MAX_PACKAGE_BYTES: "$[[ inputs.max-package-bytes ]]"
+  script: [task-tools fill]
+  # A person takes the first lock files of a repo from here.
+  artifacts:
+    access: developer
+    expire_in: 1 day
+    paths: [fill/lock-files.tar]
 
 clean-up:
   extends: .task

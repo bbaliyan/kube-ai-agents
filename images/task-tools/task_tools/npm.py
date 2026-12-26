@@ -20,6 +20,7 @@ VERSION = re.compile(_VERSION)
 # Numbers only. A tag such as `latest` is refused, because it names no version.
 _SET = rf"{_PART}(?: - {_VERSION}|(?: +{_PART})*)"
 RANGE = re.compile(rf"{_SET}(?: ?\|\| ?{_SET})*")
+FOLDER = "npm"
 KINDS = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
 MAX_OVERRIDES = 10
 INTEGRITY = re.compile(r"sha512-([A-Za-z0-9+/]{86}==)")
@@ -131,10 +132,12 @@ def _workspaces(files, root):
     return members
 
 
+def lock_files(_):
+    return {"package-lock.json"}
+
+
 def downloads(locks, registry):
     """The files of the lock file. Each one comes from the registry and has a SHA-512."""
-    if set(locks) != {"package-lock.json"}:
-        raise Refused("npm must give one lock file, package-lock.json")
     lock = parse_json("package-lock.json", locks["package-lock.json"])
     if lock.get("lockfileVersion") != 3:
         raise Refused("package-lock.json: it is not of version 3")

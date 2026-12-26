@@ -32,7 +32,7 @@ class PipelineLint(unittest.TestCase):
     def test_a_resource_group_that_is_gone_or_shared_too_widely(self):
         for old, new in (
             (r"^  resource_group: start\n", ""), (r"^  resource_group: push-.*\n", ""),
-            (r"^  resource_group: clean-up\n", ""),
+            (r"^  resource_group: clean-up\n", ""), (r"^  resource_group: fill\n", ""),
             (r"^  resource_group: start$", "  resource_group: start-$CI_JOB_ID"),
         ):
             with self.subTest(old=old, new=new):
@@ -59,8 +59,12 @@ class PipelineLint(unittest.TestCase):
             (r"GIT_STRATEGY: none", "GIT_STRATEGY: clone", "checks the project out"),
             (r"access: none", "access: all", "can read its artifacts"),
             (r"script: \[task-tools push\]", "script: [task-tools push, id]", "more than one step"),
-            (r"^  id_tokens: \*identity\n", "", "needs an ID token"),
+            (r"^  id_tokens: \*identity\n", "", "it needs an ID token"),
             (r"inputs.push-tag", "inputs.base-tag", "same runner tag"),
+            (r"(^approve:(?:\n.*){3})inputs.start-tag", r"\1inputs.push-tag", "another runner than start"),
+            (r"approve/task-tools.pyz resolve\]", "approve/task-tools.pyz fill]", "more than one step"),
+            (r"(^fill:\n)", r"\1  id_tokens: *identity\n", "it must have none"),
+            (r"access: developer", "access: all", "can read its artifacts"),
         ):
             with self.subTest(message=message):
                 self.assertIn(message, self.problems(old, new))
