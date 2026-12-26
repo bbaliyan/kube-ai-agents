@@ -63,7 +63,7 @@ module "tasks" {
     }
   }
 
-  ci_files = { for key in keys(local.bots) : key => {
+  ci_files = { for key in ["demo", "shop"] : key => {
     repository = file("${key}/repository.gitlab-ci.yml")
     control    = templatefile("${key}/control.gitlab-ci.yml", module.tasks.repos[key])
   } }
@@ -265,4 +265,4 @@ If the repo is archived already, unarchive it in Settings > General > Advanced, 
 ## Test
 
 `make test-integration-gitlab` starts a GitLab CE in Docker and tests the module against it. It needs Docker, tofu, curl,
-jq and about 4 GB of memory, and takes about 6 minutes.
+jq and about 4 GB of memory, and takes 5 to 12 minutes.
