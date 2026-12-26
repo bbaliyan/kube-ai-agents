@@ -43,4 +43,5 @@ include:
       stack: node
       stack-image: registry.example.test/task-agent-node@sha256:0000000000000000000000000000000000000000000000000000000000000000
       registry-url: http://packages.packages.svc:8080/npm/npm-cache
-      store-url: http://packages.packages.svc:8080/generic/task-deps-demo
+      store-read-url: http://packages.packages.svc:8080/api/v1/repositories/task-deps-demo/download/archives/v1/
+      store-upload-url: http://packages.packages.svc:8080/api/v1/repositories/task-deps-demo/artifacts/archives/v1/

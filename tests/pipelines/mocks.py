@@ -248,7 +248,7 @@ class PackagesMock:
     def __init__(self, server_file):
         self.files, self.stored, self.requests = {}, {}, []
         self.fail = {}
-        self.login = "Basic " + base64.b64encode(b"task-fill:upload-token").decode()
+        self.login = "Bearer upload-token"
         mock = self
 
         class Requests(Handler):
@@ -257,24 +257,25 @@ class PackagesMock:
                 mock.requests.append((self.command, self.path))
                 if self.path in mock.fail:
                     return self.answer(mock.fail[self.path])
-                store = self.path.startswith("/store/")
-                if store and self.headers.get("Authorization") != mock.login:
-                    return self.answer(401)
-                if not store and self.headers.get("Authorization"):
-                    return self.answer(400)
                 if self.command == "PUT":
-                    if not store or self.path in mock.stored:
+                    path = self.path.replace("/upload/", "/store/", 1)
+                    if self.headers.get("Authorization") != mock.login:
+                        return self.answer(401)
+                    if path == self.path or path in mock.stored:
                         return self.answer(409)
-                    mock.stored[self.path] = body
+                    mock.stored[path] = body
                     return self.answer(201)
-                found = (mock.stored if store else mock.files).get(self.path)
+                # The token goes to no other address than that of an upload.
+                if self.headers.get("Authorization"):
+                    return self.answer(400)
+                found = (mock.stored | mock.files).get(self.path)
                 return self.answer(404) if found is None else self.answer(200, found)
 
             do_GET = do_PUT = handle_any
 
             def do_HEAD(self):
                 mock.requests.append((self.command, self.path))
-                self.answer(200 if self.path in mock.stored else 404)
+                self.answer(400 if self.headers.get("Authorization") else 200 if self.path in mock.stored else 404)
 
         self.server = Server(Requests, server_file)
         self.url = self.server.url

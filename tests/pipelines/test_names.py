@@ -1,14 +1,16 @@
 """The names of the manifests and of the lock files."""
 
+import json
+import re
+from pathlib import Path
+
 from support import Project, TestCase
 from task_tools import package_files
 from task_tools.errors import Refused
 from task_tools.git import Repo
 
-# `task-deps` in the images of the stacks must give the same name for these files. Made with:
-#   sha256sum B.csproj a/packages.lock.json a.b/packages.lock.json ... | sha256sum, in the C locale.
-EXAMPLE = {"a.b/packages.lock.json": "two\n", "a/packages.lock.json": "one\n", "Z/packages.lock.json": "three\n"}
-EXAMPLE_NAME = "9b5e7fe6fa53b7578001004c03f1e10f49555c02905917c5bfec67d9e38bbca5"
+# The names that `task-deps` in the images of the stacks gives too. Its test has the same file.
+EXAMPLES = json.loads(Path(__file__).with_name("archive-names.json").read_text())
 
 
 class Names(TestCase):
@@ -19,8 +21,17 @@ class Names(TestCase):
             repo.import_base(pack, project.base)
         return package_files.read_files(repo, project.base, package_files.STACKS[stack][which], 100)
 
-    def test_the_fixed_example(self):
-        self.assertEqual(package_files.name_of(self.files(EXAMPLE | {"a/other.json": "x"})), EXAMPLE_NAME)
+    def test_the_names_are_the_ones_of_the_images(self):
+        for example in EXAMPLES:
+            stack, commit, base = example["stack"], example["commit"], example["base"]
+            with self.subTest(stack=stack):
+                manifest, lock = package_files.STACKS[stack]
+
+                def name(files, pattern):
+                    return package_files.name_of({path: text.encode() for path, text in files.items() if re.fullmatch(pattern, path)})
+
+                self.assertEqual(f"requests/{name(commit, manifest)}-{name(base, lock)}.tar", example["request"])
+                self.assertEqual(f"{name(commit, lock)}.tar", example["archive"])
 
     def test_no_file_is_the_hash_of_an_empty_input(self):
         self.assertEqual(

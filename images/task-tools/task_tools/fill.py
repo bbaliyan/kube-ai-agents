@@ -34,27 +34,25 @@ SECONDS = 600
 
 
 class Store:
-    """A generic repository: GET, HEAD and PUT below one address."""
+    """GET and HEAD below one address without a login, and PUT below another one with the token."""
 
     def __init__(self):
-        self.url = settings.address("TASK_STORE_URL") + "/"
+        self.read_url, self.upload_url = settings.directory("TASK_STORE_READ_URL"), settings.directory("TASK_STORE_UPLOAD_URL")
+        self.token = settings.secret("TASK_STORE_TOKEN_FILE", "/var/run/task/store/token")
         self.ca_file = settings.text("TASK_CA_FILE", "")
-        login = f"task-fill:{settings.secret('TASK_STORE_TOKEN_FILE', '/var/run/task/store/token')}"
-        self.login = f"Basic {base64.b64encode(login.encode()).decode()}"
 
-    def send(self, name, method, max_bytes, **options):
-        headers = {"Authorization": self.login} | options.pop("headers", {})
-        return call(f"{self.url}{name}.tar", method=method, headers=headers, ca_file=self.ca_file, max_bytes=max_bytes, seconds=SECONDS, **options)
+    def send(self, url, method, max_bytes, **options):
+        return call(url, method=method, ca_file=self.ca_file, max_bytes=max_bytes, seconds=SECONDS, **options)
 
     def get(self, name):
         """The file, or None when the name is free."""
-        status, body = self.send(name, "GET", 2 * MAX_LOCKS_BYTES)
+        status, body = self.send(f"{self.read_url}{name}.tar", "GET", 2 * MAX_LOCKS_BYTES)
         if status not in (200, 404):
             raise Refused(f"the store answered {status}")
         return body if status == 200 else None
 
     def has(self, name):
-        status, _ = self.send(name, "HEAD", 1 << 16)
+        status, _ = self.send(f"{self.read_url}{name}.tar", "HEAD", 1 << 16)
         if status not in (200, 404):
             raise Refused(f"the store answered {status}")
         return status == 200
@@ -62,8 +60,8 @@ class Store:
     def put(self, name, file):
         size = file.seek(0, os.SEEK_END)
         file.seek(0)
-        status, _ = self.send(
-            name, "PUT", 1 << 20, data=file, headers={"Content-Type": "application/x-tar", "Content-Length": str(size)})
+        headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/x-tar", "Content-Length": str(size)}
+        status, _ = self.send(f"{self.upload_url}{name}.tar", "PUT", 1 << 20, data=file, headers=headers)
         if status == 409:
             raise Refused(f"another run stored {name}.tar at the same time. Retry this job")
         if status not in (200, 201):

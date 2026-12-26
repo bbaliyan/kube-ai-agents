@@ -39,7 +39,8 @@ class PackagesCase(ListCase):
         self.write("sandbox/status", "0")
         self.write("upload-token", "upload-token\n")
         self.variables = {
-            "TASK_DEVELOPERS": "42 77", "TASK_REGISTRY_URL": f"{self.packages.url}/npm", "TASK_STORE_URL": f"{self.packages.url}/store/demo/",
+            "TASK_DEVELOPERS": "42 77", "TASK_REGISTRY_URL": f"{self.packages.url}/npm",
+            "TASK_STORE_READ_URL": f"{self.packages.url}/store/demo/", "TASK_STORE_UPLOAD_URL": f"{self.packages.url}/upload/demo/",
             "TASK_STORE_TOKEN_FILE": self.file("upload-token"), "TASK_RESOLVE_SANDBOX": f"sh {self.sandbox}/run", "STUB_SANDBOX": self.sandbox}
 
     def write(self, name, content):
@@ -205,7 +206,7 @@ class Fill(PackagesCase):
         self.assertEqual(package_files.unpack_locks(self.packages.stored[self.wanted], "node"), locks)
         self.assertEqual(package_files.unpack_locks(self.read("job/fill/lock-files.tar"), "node"), locks)
         self.assertEqual(
-            [path for method, path in self.packages.requests if method == "PUT"], [f"/store/demo/{package_files.name_of(locks)}.tar", self.wanted])
+            [path for method, path in self.packages.requests if method == "PUT"], [f"/upload/demo/{package_files.name_of(locks)}.tar", self.wanted.replace("store", "upload", 1)])
 
     def test_a_second_run_works_with_the_stored_lock_files(self):
         locks = self.lock(left_pad=self.package())
@@ -291,10 +292,13 @@ class Fill(PackagesCase):
         self.refused("fill", "the store answered 503")
         self.packages.fail = {}
         self.write("upload-token", "wrong")
-        self.refused("fill", "the store answered 401")
+        self.refused("fill", "with the status 401")
         self.write("upload-token", "upload-token")
-        self.packages.fail = {f"/store/demo/{package_files.name_of(locks)}.tar": 507}
-        self.refused("fill", "with the status 507. If it is full")
+        self.packages.fail = {f"/upload/demo/{package_files.name_of(locks)}.tar": 403}
+        self.refused("fill", "with the status 403. If it is full")
+        self.packages.fail = {}
+        for name in ("TASK_STORE_READ_URL", "TASK_STORE_UPLOAD_URL"):
+            self.refused("fill", f"{name} is not valid", **{name: self.variables[name].rstrip("/")})
         self.assertEqual(self.packages.stored, {})
 
 

@@ -75,9 +75,13 @@ spec:
       description: The npm registry, the service index of NuGet or the Maven repository, for packages. http is possible only for a Service of the cluster.
       regex: ^((https://[A-Za-z0-9.:/-]+|http://[a-z0-9.-]+\.svc(\.cluster\.local)?(:[0-9]+)?(/[A-Za-z0-9./-]*)?))?$
       default: ""
-    store-url:
-      description: The directory of the package archives of this instance. The step fill sends GET, HEAD and PUT below it.
-      regex: ^((https://[A-Za-z0-9.:/-]+|http://[a-z0-9.-]+\.svc(\.cluster\.local)?(:[0-9]+)?(/[A-Za-z0-9./-]*)?))?$
+    store-read-url:
+      description: The directory of the package archives of this instance, with a / at the end. The step fill reads it without a login.
+      regex: ^(https://[A-Za-z0-9.:/-]+/|http://[a-z0-9.-]+\.svc(\.cluster\.local)?(:[0-9]+)?/([A-Za-z0-9./-]*/)?)?$
+      default: ""
+    store-upload-url:
+      description: The address for an upload to the same directory, with a / at the end. The step fill sends a PUT with its token.
+      regex: ^(https://[A-Za-z0-9.:/-]+/|http://[a-z0-9.-]+\.svc(\.cluster\.local)?(:[0-9]+)?/([A-Za-z0-9./-]*/)?)?$
       default: ""
     resolve-sandbox:
       description: The command in front of the package manager. See "The sandbox of resolve" in the README.
@@ -361,7 +365,8 @@ fill:
   dependencies: [list, approve, resolve]
   variables:
     <<: *packages
-    TASK_STORE_URL: "$[[ inputs.store-url ]]"
+    TASK_STORE_READ_URL: "$[[ inputs.store-read-url ]]"
+    TASK_STORE_UPLOAD_URL: "$[[ inputs.store-upload-url ]]"
     TASK_MAX_PACKAGE_BYTES: "$[[ inputs.max-package-bytes ]]"
   script: [task-tools fill]
   # A person takes the first lock files of a repo from here.

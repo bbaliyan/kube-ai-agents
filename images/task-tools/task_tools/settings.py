@@ -41,6 +41,11 @@ def address(name):
     return text(name, pattern=f"{HTTPS_URL}|{SERVICE_URL}").rstrip("/")
 
 
+def directory(name):
+    """An address that ends with /, because a name follows it."""
+    return text(name, pattern=f"({HTTPS_URL}|{SERVICE_URL})(?<=/)")
+
+
 def gitlab_url():
     return address("TASK_GITLAB_URL")
 
