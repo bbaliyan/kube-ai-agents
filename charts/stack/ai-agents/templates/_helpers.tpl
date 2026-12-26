@@ -25,6 +25,9 @@ prAgent: pragent/pr-agent:0.51.0-gitlab_webhook@sha256:b86902d057a6729cb45fe6f1a
 opencodeAgent: ghcr.io/bbaliyan/kube-ai-agents/opencode-agent:main-c12f74e@sha256:a9766222eb7d06640732ff9dcb2060be64823ad8b23070e0d926591b3def856f
 sessionGate: ghcr.io/bbaliyan/kube-ai-agents/session-gate:main-e9b3be8@sha256:a9767386a75b0600bb2e989f91150c32a83a9fdfdadb3894a5446c6e6587764b
 taskAgent: ghcr.io/bbaliyan/kube-ai-agents/task-agent:main-c7826e9@sha256:7214c61a78f9f50c17289abc7e41ba76aad60587d2954576fea1377bce916d8f
+taskAgentDotnet: ghcr.io/bbaliyan/kube-ai-agents/task-agent-dotnet:main-f6a1d0c@sha256:1b19326429b678f929a20bf3aa48f2de50490ed54d9b180232e327da6f9fe769
+taskAgentNode: ghcr.io/bbaliyan/kube-ai-agents/task-agent-node:main-f6a1d0c@sha256:fa046e524786676e96c0d5ba4b04a5d967f5005becc91995d09bf9b25758f068
+taskAgentJava: ghcr.io/bbaliyan/kube-ai-agents/task-agent-java:main-f6a1d0c@sha256:57af0ca8507c418297e2297804d52cbdaa4b3336f7aa383ea85a79d4744941ad
 registration: sha256:1dd73ddaaacc8fd8f6e88cd6efb64b31dae8e907759522a2885396f884abeee9
 {{- end -}}
 
@@ -220,7 +223,6 @@ reads a resolved value. The chart of an instance checks the rules that read two 
 {{- /* The pin of the stack that the instance selects. python has the pin taskAgent. */ -}}
 {{- $language := $a.task.stack | default "python" -}}
 {{- $pin := printf "taskAgent%s" (ternary "" (title $language) (eq $language "python")) -}}
-{{- if not (hasKey $images $pin) }}{{ fail (printf "agents.%s.task.stack %q needs images.%s, because this release has no pin of it" $key $language $pin) }}{{ end -}}
 {{- $_ := set $taskImages $key (get $images $pin) -}}
 {{- end -}}
 {{- $agents = append $agents $a -}}

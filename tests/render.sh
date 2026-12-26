@@ -1225,6 +1225,16 @@ for name, image in [("shop", "python"), ("dotnet", "dotnet"), ("node", "node"), 
     assert actor["image"] == f"registry.example.test/{image}@sha256:{'0' * 64}", (name, actor["image"])
 PY
 is "the stack of a task agent selects its image, and values without a stack get Python" "$?" "$out"
+python3 -c '
+import sys, yaml
+values = yaml.safe_load(open(sys.argv[1]))
+del values["images"]
+yaml.safe_dump(values, open(sys.argv[2], "w"))' "$stacks" "$work/pins.yaml"
+render_chain pins "$work/pins.yaml"
+for stack in dotnet node java; do
+  grep -q "image: ghcr.io/bbaliyan/kube-ai-agents/task-agent-$stack:main-" "$work/pins/$stack.yaml"
+  is "the release has an image of the stack $stack" "$?"
+done
 task_fails() { # name, expected text, Python that changes values["agents"]
   local file="$work/task-fails.yaml" out
   python3 -c '
@@ -1238,7 +1248,6 @@ yaml.safe_dump(values, open(sys.argv[2], "w"))' "$repo/tests/values/ai-agents/mi
   [ $? -ne 0 ] && grep -qE -- "$2" <<<"$out"
   is "$1" "$?" "$out"
 }
-task_fails "a stack without a pin of its image fails" 'agents.shop.task.stack "node" needs images.taskAgentNode' 'shop["task"]["stack"] = "node"'
 task_fails "a gateway with two models fails" 'must serve one model' 'shop["modelGateway"]["mock"] = {"enabled": True}'
 task_fails "a gateway with a route and no receiver fails" 'task.modelTo must name the model server' 'del shop["task"]["modelTo"]'
 task_fails "one account for two uses fails" 'are one account' 'shop["task"]["accounts"]["publish"] = shop["task"]["accounts"]["start"]'
