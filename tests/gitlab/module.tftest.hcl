@@ -401,6 +401,25 @@ run "apply_again" {
   }
 }
 
+# No list of runners is not an empty list.
+run "no_answer_about_the_runners" {
+  command = plan
+  module { source = "../../tofu/gitlab-task-agents" }
+  variables {
+    gitlab_url = "${var.gitlab_url}/nothing"
+    repos = merge(run.users.repos, { demo = merge(run.users.repos.demo, {
+      first_files = {}
+      developers  = { team-developer = run.users.ids["team-developer"] }
+    }) })
+    group_members = { root = { id = run.users.ids["root"], role = "owner" }, team-accepted = { id = run.users.ids["team-accepted"], role = "reporter" } }
+  }
+  expect_failures = [check.no_other_runner]
+  assert {
+    condition     = length(output.other_runners) == 6 && alltrue([for problem in output.other_runners : endswith(problem, ": GitLab did not list the runners")])
+    error_message = "The output hides that nobody read the runners: ${jsonencode(output.other_runners)}"
+  }
+}
+
 run "after_the_repair" {
   module { source = "./call" }
   variables {
