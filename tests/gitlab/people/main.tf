@@ -16,6 +16,17 @@ resource "gitlab_group" "this" {
   name             = each.key
   path             = each.key
   visibility_level = "private"
+
+  # Here GitLab does not protect main. The provider waits for that protection when it makes the repos below, and in
+  # old/main.tf, and on a busy machine it can wait for ever.
+  dynamic "default_branch_protection_defaults" {
+    for_each = contains(["existing", "kept"], each.key) ? [true] : []
+    content {
+      allowed_to_push  = ["developer"]
+      allowed_to_merge = ["developer"]
+      allow_force_push = true
+    }
+  }
 }
 
 resource "gitlab_user" "this" {
