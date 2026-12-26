@@ -10,6 +10,7 @@ TASK_DEPS_URL is the directory of the archives, with a / at the end. It can hold
 Why a script: the name of an archive is the hash of files of the commit, and no package manager can ask for that name.
 The pipeline must give the same names. The rule is in the README, section "Package archives".
 """
+import filecmp
 import hashlib
 import os
 import re
@@ -52,6 +53,12 @@ def git(*arguments, **options):
     return result.stdout
 
 
+def check(path):
+    # sha256sum writes such a path in another form.
+    if re.search(rb"[\\\n\r]", path):
+        fail(f"this path has a character that no name can hold: {names([path])}")
+
+
 def select(pattern, listing):
     """The files of "git ls-files --stage -z" or "git ls-tree -r -z" that match: the ID of the content for each path."""
     files = {}
@@ -62,9 +69,7 @@ def select(pattern, listing):
         plain = re.fullmatch(rb"100(?:644|755) (?:blob )?([0-9a-f]+)(?: 0)?", kind)
         if not plain:
             fail(f"this file is a link or has a merge conflict: {names([path])}")
-        # sha256sum writes such a path in another form.
-        if re.search(rb"[\\\n\r]", path):
-            fail(f"this path has a character that no name can hold: {names([path])}")
+        check(path)
         files[path] = plain[1].decode()
     return files
 
@@ -115,8 +120,9 @@ def install(files, folder, work):
     if not new.is_dir():
         fail(f"{name}.tar has no directory {folder}")
     (new / ".name").write_text(name)
+    # A removal that stops half-way would leave a part of the packages with their name.
     if target.exists():
-        shutil.rmtree(target)
+        target.rename(work / "old")
     new.rename(target)
     say(f"the packages of {name}.tar are in {target}")
 
@@ -140,15 +146,25 @@ def pull(folder, locks, manifests, work):
     paths = [os.fsencode(file.relative_to(new)) for file in new.rglob("*") if file.is_file()]
     if not paths or not all(re.fullmatch(locks, path, re.DOTALL) for path in paths):
         fail("the archive has no lock file, or a file that is none")
+    for path in paths:
+        check(path)
 
-    known = select(locks, git("ls-files", "--stage", "-z"))
-    if lost := [*changes(locks, staged=True), *(path for path in paths if os.path.lexists(path) and path not in known)]:
-        fail(f"commit or remove these lock files first: {names(set(lost))}")
-    if old := set(known) - set(paths):
-        fail(f"remove these lock files and commit, because they have no manifest: {names(old)}")
+    def refuse_changes():
+        """A lock file that a run before this one wrote is no change, so a run that stopped half-way can start again."""
+        known = select(locks, git("ls-files", "--stage", "-z"))
+        changed = {*changes(locks, staged=True), *(path for path in paths if os.path.lexists(path) and path not in known)}
+        written = {p for p in paths if os.path.isfile(p) and not os.path.islink(p) and filecmp.cmp(p, new / os.fsdecode(p), shallow=False)}
+        if lost := changed - written:
+            fail(f"commit or remove these lock files first: {names(lost)}")
+        if old := set(known) - set(paths):
+            fail(f"remove these lock files and commit, because they have no manifest: {names(old)}")
+
+    refuse_changes()
     ids = {path: git("hash-object", "-w", "--path", path, new / os.fsdecode(path)).decode().strip() for path in paths}
     install(ids, folder, work)
 
+    # The download takes time, and the person or the agent can write a lock file in between.
+    refuse_changes()
     for path in paths:
         target = Path(os.fsdecode(path))
         target.parent.mkdir(parents=True, exist_ok=True)

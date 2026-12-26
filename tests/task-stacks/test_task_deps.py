@@ -20,6 +20,7 @@ JSON = '{"command_exit_code": 0, "script": null}'
 class Store(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.asked.append(self.path[1:])
+        self.server.during()
         content = self.server.files.get(self.path[1:], self.server.default)
         self.send_response(self.server.status or (404 if content is None else 200))
         self.end_headers()
@@ -50,6 +51,7 @@ class TaskDeps:
         self.repo = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.store = ThreadingHTTPServer(("127.0.0.1", 0), Store)
         self.store.files, self.store.default, self.store.asked, self.store.status = {}, None, [], None
+        self.store.during = lambda: None
         threading.Thread(target=self.store.serve_forever, args=[0.01], daemon=True).start()
         self.addCleanup(self.store.server_close)
         self.addCleanup(self.store.shutdown)
@@ -126,7 +128,9 @@ class TaskDeps:
         self.assertIn("already", self.passes("use"))
         self.assertEqual(len(self.store.asked), 1)
         self.commit({self.lock: "2\n"})
+        self.store.default = self.packages
         self.assertNotIn("already", self.passes("use"))
+        self.assertFalse((DEPS / self.folder / "run").exists())
 
     def test_a_refused_archive_keeps_the_packages(self):
         self.store.default = self.packages
@@ -214,6 +218,25 @@ class TaskDeps:
         (self.repo / ".git/info/exclude").write_text(self.lock)
         self.refuses("pull", "commit or remove these lock files first")
 
+    def test_pull_loses_no_change_that_comes_during_the_download(self):
+        self.approve()
+        self.store.default = self.packages
+        self.store.during = lambda: self.write({self.lock: "mine\n"}) if len(self.store.asked) == 3 else None
+        self.assertRegex(self.run_it("pull").stderr, "commit or remove these lock files first")
+        self.assertEqual(len(self.store.asked), 3)
+        self.assertEqual((self.repo / self.lock).read_text(), "mine\n")
+
+    def test_pull_goes_on_after_a_run_that_stopped(self):
+        self.approve()
+        self.store.default = self.packages
+        with tempfile.TemporaryDirectory() as fake:
+            Path(fake, "git").write_text('#!/bin/sh\n[ "$1" != update-index ] || exit 3\nexec /usr/bin/git "$@"\n')
+            Path(fake, "git").chmod(0o755)
+            self.assertRegex(self.run_it("pull", path=f"{fake}:{os.environ['PATH']}").stderr, "git update-index failed")
+        self.assertEqual(self.git("status", "--porcelain"), f"M {self.lock}")
+        self.passes("pull")
+        self.assertEqual(self.git("status", "--porcelain"), f"M  {self.lock}")
+
     def test_pull_wants_a_commit_and_lock_files_only(self):
         self.write({self.manifest: "2\n"})
         self.refuses("pull", "commit these files first")
@@ -241,6 +264,11 @@ class Directories:
         self.assertIn("already", self.passes("use"))
         self.write({f"café/{name}": "3\n"})
         self.refuses("use", "run 'git add' or 'git restore' first.*café")
+
+    def test_new_lock_files_with_a_path_that_no_name_can_hold(self):
+        self.approve(files={self.lock: "2\n", f"a\\b/{Path(self.lock).name}": "2\n"})
+        self.store.default = self.packages
+        self.refuses("pull", "a character that no name can hold")
 
     def test_a_lock_file_without_a_manifest(self):
         self.commit({f"old/{Path(self.lock).name}": "1\n"})
