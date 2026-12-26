@@ -19,7 +19,7 @@ resource "gitlab_group" "this" {
 }
 
 resource "gitlab_user" "this" {
-  for_each = toset(["team-maintainer", "team-developer", "team-leaver", "team-stranger", "team-manager", "team-accepted", "existing-maintainer", "existing-developer", "existing-bot", "existing-owner"])
+  for_each = toset(["team-maintainer", "team-developer", "team-leaver", "team-stranger", "team-manager", "team-accepted", "existing-maintainer", "existing-developer", "existing-bot-demo", "existing-bot-shop", "existing-owner"])
 
   name                  = each.key
   username              = each.key
@@ -66,7 +66,7 @@ resource "gitlab_group_membership" "owner" {
 }
 
 resource "gitlab_personal_access_token" "this" {
-  for_each = toset(["existing-owner", "existing-bot"])
+  for_each = toset(["existing-owner", "existing-bot-demo", "existing-bot-shop"])
 
   user_id    = gitlab_user.this[each.key].id
   name       = "test"

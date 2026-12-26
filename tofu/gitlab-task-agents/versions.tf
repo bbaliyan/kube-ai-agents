@@ -6,8 +6,10 @@ terraform {
     gitlab = {
       source  = "gitlabhq/gitlab"
       version = "~> 19.7"
-      # gitlab.bot acts as the bot: the user who makes a schedule owns it.
-      configuration_aliases = [gitlab.bot]
+    }
+    http = {
+      source  = "hashicorp/http"
+      version = "~> 3.5"
     }
     time = {
       source  = "hashicorp/time"
