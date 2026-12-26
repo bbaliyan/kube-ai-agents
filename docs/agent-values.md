@@ -42,7 +42,7 @@ With `s3-compatible`, make the Secret `snapshot-store-keys` in `runtime.namespac
 
 ## `images`
 
-Each pin has a default in the chart. Set one to use your own image.
+Most pins have a default in the chart. Set one to use your own image. The table names the pins that have no default.
 
 | Field | Value |
 |---|---|

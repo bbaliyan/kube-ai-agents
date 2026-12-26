@@ -383,7 +383,7 @@ To add one:
 4. In `task.accounts`, name the ServiceAccounts of the runners. Label the namespaces of the start and the clean-up runner with `ate.dev/api-access=true`. Do not set this label on the namespace of the publish runner. In `task.publishFrom`, name the Pods of the publisher. If you change the start or the clean-up account later, the old one keeps the role `editor` in Agent Substrate until you remove it. See "Correct an access policy" in the README of kube-agent-substrate.
 5. Point the DNS name `*.<baseHost>` at your ingress, with a certificate for it.
 
-For a repo in C#, TypeScript or Java, set `task.stack` to `dotnet`, `node` or `java`, and set the pin of its image in `images`. These stacks do not read `task.packages` yet, so an actor cannot install packages.
+For a repo in C#, TypeScript or Java, set `task.stack` to `dotnet`, `node` or `java`, and set the pin of its image in `images`. These stacks do not set up their package manager from `task.packages` yet, so leave it out.
 
 The pipeline reads what it needs to make an actor from the ConfigMap `<key>-task`: `template`, `egress-policy.yaml`, `image` and `model`.
 
