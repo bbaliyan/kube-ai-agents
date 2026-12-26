@@ -50,9 +50,7 @@ def _package(listing, files, file):
         keep["private"] = True
     for kind in KINDS:
         if kind in data:
-            keep[kind] = table(file, data[kind])
-            for dependency, wanted in keep[kind].items():
-                _check(file, dependency, wanted)
+            keep[kind] = {name: _range(file, name, wanted) for name, wanted in table(file, data[kind]).items()}
     if "overrides" in data:
         keep["overrides"] = table(file, data["overrides"])
         _overrides(file, keep["overrides"], ())
@@ -67,12 +65,16 @@ def _matches(pattern, value):
     return isinstance(value, str) and len(value) <= 214 and bool(pattern.fullmatch(value))
 
 
-def _check(file, name, wanted):
+def _range(file, name, wanted):
+    """The checked range. npm accepts more spaces, and the table has two between its columns."""
+    if isinstance(wanted, str):
+        wanted = re.sub(" +", " ", wanted).strip(" ")
     if not _matches(NAME, name):
         raise Refused(f"{file}: {name[:214]} is not a name of the registry")
     if not _matches(RANGE, wanted):
         raise Refused(f"{file}: {name}: {str(wanted)[:214]} is not a version of the registry. "
                       "A Git, GitHub, URL, file or alias source is refused, and also a tag")
+    return wanted
 
 
 def _overrides(file, node, parents):
@@ -89,7 +91,7 @@ def _overrides(file, node, parents):
             _overrides(file, value, (*parents, name))
         # `$name` is the version of a direct dependency, which is in the list.
         elif not (isinstance(value, str) and value.startswith("$") and _matches(NAME, value[1:])):
-            _check(file, name, value)
+            node[key] = _range(file, name, value)
 
 
 def _split(key):

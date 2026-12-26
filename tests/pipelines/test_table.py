@@ -15,6 +15,9 @@ MAVEN = """<project><groupId>a</groupId><artifactId>b</artifactId><version>1</ve
     <dependency><groupId>c</groupId><artifactId>d</artifactId><version>1</version><exclusions>
       <exclusion><groupId>e</groupId><artifactId>f</artifactId></exclusion></exclusions></dependency>
     <dependency><groupId>g</groupId><artifactId>h</artifactId><version>1</version><exclusions/></dependency>
+    <dependency><groupId>c</groupId><artifactId>d</artifactId><version>1</version><exclusions>
+      <exclusion><groupId>i</groupId><artifactId>j</artifactId></exclusion>
+      <exclusion><groupId>k</groupId><artifactId>l</artifactId></exclusion></exclusions></dependency>
   </dependencies>
   <build><plugins><plugin><artifactId>p</artifactId><dependencies>
     <dependency><groupId>c</groupId><artifactId>d</artifactId><version>1</version><exclusions>
@@ -84,6 +87,19 @@ def xml_variants(text):
             nodes[target].append(node)
         return change
 
+    def split(at):
+        """Two entries that share the children of one."""
+        def change(_, parents, node):
+            entry = parents[node]
+            second = copy.deepcopy(entry)
+            for child in list(node)[at:]:
+                node.remove(child)
+            rest = second.find(node.tag)
+            for child in list(rest)[:at]:
+                rest.remove(child)
+            parents[entry].insert(list(parents[entry]).index(entry) + 1, second)
+        return change
+
     parents = {child: parent for parent in root.iter() for child in parent}
     nodes = list(root.iter())
     for index, node in enumerate(nodes):
@@ -99,6 +115,9 @@ def xml_variants(text):
         yield variant(index, lambda _, parents, node: parents[node].remove(node))
         yield variant(index, lambda _, parents, node: parents[node].append(copy.deepcopy(node)))
         yield variant(index, lambda _, parents, node: (parents[node].remove(node), parents[node].insert(0, node)))
+        if node.tag in ("exclusions", "dependencies") and parents[node] in parents:
+            for at in range(len(node) + 1):
+                yield variant(index, split(at))
         # Below each other element of the same kind as its parent.
         for target in range(count):
             if nodes[target].tag == parents[node].tag and nodes[target] not in (parents[node], *node.iter()):

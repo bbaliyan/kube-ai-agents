@@ -76,8 +76,12 @@ class Maven(TestCase):
         self.assertEqual(self.items(listing, "dependencies / dependency"), ["shop.a:lib:2.1"])
         # A parent from the registry can read these, so each one is a row of its own.
         self.assertEqual([row for row in rows(listing.project) if "properties" in row[1]], [("pom.xml", "properties / lib.version", "2.1")])
-        self.assertRegex(str(listing.notes), "env.HOME.*So x.version is not part of the list")
-        self.assertNotIn("evil", str(listing))
+        self.assertEqual(listing.notes, [
+            "the property x.version is not part of the list. "
+            "pom.xml: the property env.HOME, which neither this POM nor its parents in the repo set",
+            "the property evil.version is not part of the list. pom.xml: it is not a number",
+            "the property old.version is not part of the list. pom.xml: it is a SNAPSHOT"])
+        self.assertNotIn("sh -c", str(listing))
         self.read(pom(dependency("shop", "shop", "${project.version}")))
         self.read({"pom.xml": pom(f"<parent>{artifact('a', 'b', '3')}</parent>" + dependency(version="${project.parent.version}"))})
 
@@ -92,8 +96,45 @@ class Maven(TestCase):
             "pom.xml": pom("<packaging>pom</packaging><modules><module>a</module><module>b</module></modules>"),
             "a/pom.xml": pom("<properties><v>1</v></properties>", child), "b/pom.xml": pom(dependency(version="${v}"), child.replace(">a<", ">b<"))})
         # Two parents of each other.
-        loop = f"<parent>{artifact()}<relativePath>{{}}</relativePath></parent>"
+        loop = f"<parent>{artifact('shop', 'shop', '1.0.0-SNAPSHOT')}<relativePath>{{}}</relativePath></parent>"
         self.refused("nor its parents", {"pom.xml": pom(loop.format("a") + dependency(version="${v}")), "a/pom.xml": pom(loop.format(".."))})
+
+    def test_a_file_is_the_parent_only_with_its_coordinates(self):
+        """A module below an aggregator can have a parent from the registry. Maven then reads nothing of the aggregator."""
+        aggregator = pom("<packaging>pom</packaging><modules><module>a</module></modules><properties><v>1</v></properties>")
+
+        def module(parent, more=""):
+            return {"pom.xml": aggregator, "a/pom.xml": pom(more, f"<parent>{parent}</parent><artifactId>a</artifactId>")}
+
+        ours, use = ("shop", "shop", "1.0.0-SNAPSHOT"), dependency(version="${v}")
+        listing = self.read(module(artifact(*ours), use))
+        self.assertEqual(self.items(listing, "parent"), ["shop:shop:1.0.0-SNAPSHOT relativePath=../pom.xml"])
+        for other in (("other", "shop", "1.0.0"), ("shop", "other", "1.0.0"), ("shop", "shop", "1.0.1")):
+            for path in ("", "<relativePath>../pom.xml</relativePath>"):
+                with self.subTest(other=other, path=path):
+                    aggregator = aggregator.replace("1.0.0-SNAPSHOT", "1.0.0")
+                    listing = self.read(module(artifact(*other, more=path)))
+                    self.assertEqual(self.items(listing, "parent"), [":".join(other) + " relativePath="])
+                    self.refused("nor its parents", module(artifact(*other, more=path), use))
+        aggregator = aggregator.replace("1.0.0", "1.0.0-SNAPSHOT")
+        # These are the coordinates of the aggregator, but Maven gets this parent from the registry.
+        self.refused("shop:shop is a SNAPSHOT from outside", module(artifact(*ours, more="<relativePath/>")))
+        # Both sides have the same text, and it is a property.
+        listing = self.read({path: text.replace("1.0.0-SNAPSHOT", "${v}") for path, text in module(artifact(*ours), use).items()})
+        self.assertEqual(self.items(listing, "parent"), ["shop:shop:1 relativePath=../pom.xml"])
+
+    def test_an_entry_without_a_name(self):
+        for entry in ("dependency", "exclusion", "plugin", "parent"):
+            for tag in ("groupId", "artifactId"):
+                whole = artifact().replace(f"<{tag}>", "<other>").replace(f"</{tag}>", "</other>")
+                body = {"dependency": f"<dependencies><dependency>{whole}</dependency></dependencies>", "parent": f"<parent>{whole}</parent>",
+                        "exclusion": dependency(more=f"<exclusions><exclusion>{whole}</exclusion></exclusions>"),
+                        "plugin": f"<build><plugins><plugin>{whole}</plugin></plugins></build>"}[entry]
+                with self.subTest(entry=entry, tag=tag):
+                    if (entry, tag) == ("plugin", "groupId"):
+                        self.assertEqual(self.items(self.read(pom(body)), "build / plugins / plugin"), [":lib:1.0.0"])
+                    else:
+                        self.refused(f"a <{entry}> without <{tag}>", pom(body))
 
     def test_a_property_that_is_refused(self):
         for name in ("env.CI_JOB_TOKEN", "env.HOME", "user.home", "settings.localRepository", "absent"):

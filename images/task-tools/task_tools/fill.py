@@ -16,7 +16,7 @@ import os
 import tarfile
 import tempfile
 import threading
-from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
 from . import maven, request, settings
@@ -106,17 +106,22 @@ def packages_url(stack, registry, ca_file):
 
 
 class Budget:
-    """The bytes that all downloads together can still use."""
+    """The bytes that all downloads together can still use. The first failure closes it for all of them."""
 
     def __init__(self, bytes_left):
-        self.bytes_left, self.lock, self.closed = bytes_left, threading.Lock(), False
+        self.bytes_left, self.lock, self.failure = bytes_left, threading.Lock(), None
+
+    def fail(self, failure):
+        with self.lock:
+            self.failure = self.failure or failure
 
     def take(self, size):
         with self.lock:
             self.bytes_left -= size
-            self.closed |= self.bytes_left < 0
-            if self.closed:
-                raise Refused("the packages are too large together")
+            if self.bytes_left < 0:
+                self.failure = self.failure or Refused("the packages are too large together")
+        if self.failure:
+            raise self.failure
 
 
 class Counted:
@@ -132,15 +137,23 @@ class Counted:
 
 
 def download(item, url, directory, budget, ca_file):
+    try:
+        get_file(item, url, directory, budget, ca_file)
+    except Exception as failure:
+        budget.fail(failure)
+
+
+def get_file(item, url, directory, budget, ca_file):
     place = os.path.join(directory, item.place)
     os.makedirs(os.path.dirname(place), exist_ok=True)
     for left in reversed(range(TRIES)):
+        budget.take(0)
         with open(place, "wb") as file:
             counted = Counted(file, budget)
             try:
                 status, _ = call(f"{url}/{item.url}", ca_file=ca_file, max_bytes=MAX_FILE_BYTES, seconds=SECONDS, into=counted)
             except Refused as refusal:
-                if left and not budget.closed:
+                if left and not budget.failure:
                     budget.take(-counted.size)
                     continue
                 raise Refused(f"{item.url}: {refusal}") from None
@@ -158,13 +171,10 @@ def add_archive(store, name, folder, items, url, ca_file):
     with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryFile() as archive:
         budget = Budget(settings.number("TASK_MAX_PACKAGE_BYTES", 2 << 30))
         with ThreadPoolExecutor(WORKERS) as pool:
-            jobs = [pool.submit(download, item, url, directory, budget, ca_file) for item in items]
-            try:
-                for job in wait(jobs, return_when=FIRST_EXCEPTION).done:
-                    job.result()
-            finally:
-                budget.closed = True
-                pool.shutdown(cancel_futures=True)
+            for item in items:
+                pool.submit(download, item, url, directory, budget, ca_file)
+        if budget.failure:
+            raise budget.failure
         with tarfile.open(fileobj=archive, mode="w") as tar:
             # Lock files can name no package, and the tools still need their directory.
             top = tarfile.TarInfo(folder)

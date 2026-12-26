@@ -1,5 +1,6 @@
 """Maven: pom.xml and the trusted checksums of the resolver."""
 
+import functools
 import os
 import re
 import xml.etree.ElementTree as ET
@@ -39,7 +40,7 @@ class Pom:
     file: str
     root: Node
     properties: dict
-    # Paths of other POMs. The parent is None when it comes from the registry.
+    # Paths of other POMs. The parent is None when Maven takes it from the registry.
     modules: list
     parent: str | None
 
@@ -78,21 +79,45 @@ def _collect(files, file, poms):
         return
     if file not in files:
         raise Refused(f"the repo has no {file}")
-    root = parse_xml(file, files[file])
-    if root.tag != "project":
-        raise Refused(f"{file}: it is not a POM")
+    root = _root(file, files[file])
     names = root.one("properties")
     properties = {node.tag: node.text.strip() for node in names.children if not node.children} if names else {}
     modules = [_beside(file, module.text.strip()) for module in root.all("modules/module")]
-    parent = root.one("parent")
-    given = parent.value("relativePath") if parent else ""
-    parent_file = _beside(file, given) if given else os.path.normpath(os.path.join(os.path.dirname(file), "../pom.xml"))
-    if given and parent_file not in files:
-        raise Refused(f"{file}: the repo has no {parent_file}")
-    parent_file = parent_file if given != "" and parent_file in files else None
+    parent_file = _parent(files, file, root.one("parent"))
     poms[file] = Pom(file, root, properties, modules, parent_file)
     for other in filter(None, (*modules, parent_file)):
         _collect(files, other, poms)
+
+
+@functools.cache
+def _root(file, data):
+    root = parse_xml(file, data)
+    if root.tag != "project":
+        raise Refused(f"{file}: it is not a POM")
+    return root
+
+
+def _parent(files, file, parent):
+    """The file of the parent, by the rule of Maven: relativePath names it, and it has the coordinates that <parent> names.
+
+    Maven compares the texts, before it reads a property.
+    """
+    given = parent.value("relativePath") if parent else ""
+    if given == "":
+        return None
+    found = _beside(file, given) if given else os.path.normpath(os.path.join(os.path.dirname(file), "../pom.xml"))
+    if found not in files:
+        if given:
+            raise Refused(f"{file}: the repo has no {found}")
+        return None
+    root = _root(found, files[found])
+    same = all(parent.value(tag) == _inherited(root, tag) for tag in ("groupId", "version"))
+    return found if same and parent.value("artifactId") == root.value("artifactId") else None
+
+
+def _inherited(root, tag):
+    parent = root.one("parent")
+    return root.value(tag) or (parent.value(tag) if parent else None)
 
 
 def _beside(file, path):
@@ -121,19 +146,15 @@ class _Copy:
     def beside(self, file):
         return os.path.relpath(file, os.path.dirname(self.file) or ".")
 
-    def inherited(self, tag):
-        parent = self.root.one("parent")
-        return self.root.value(tag) or (parent.value(tag) if parent else None)
-
     def coordinates(self):
-        found = {tag: self.inherited(tag) for tag in ("groupId", "version")} | {"artifactId": self.root.value("artifactId")}
+        found = {tag: _inherited(self.root, tag) for tag in ("groupId", "version")} | {"artifactId": self.root.value("artifactId")}
         return tuple(self.literal(tag, found[tag]) for tag in COORDINATES)
 
     def expand(self, text):
         """The text without a property. Maven would also read its environment, which can hold a token."""
         parent = self.root.one("parent")
         known = self.properties | {
-            "project.groupId": self.inherited("groupId"), "project.version": self.inherited("version"),
+            "project.groupId": _inherited(self.root, "groupId"), "project.version": _inherited(self.root, "version"),
             "project.parent.version": parent.value("version") if parent else None}
 
         def value(match):
@@ -167,7 +188,7 @@ class _Copy:
                 self.refuse(f"<{tag}>. Every artifact must come from the one registry")
         if parent := root.one("parent"):
             copy = ET.SubElement(new, "parent")
-            self.artifact(parent, copy, COORDINATES)
+            self.artifact(parent, copy, COORDINATES, self.ours if self.parent else ())
             ET.SubElement(copy, "relativePath").text = self.beside(self.parent) if self.parent else None
         self.copy(root, new, (*COORDINATES, "packaging"))
         self.versions(ET.SubElement(new, "properties"))
@@ -192,14 +213,17 @@ class _Copy:
         """
         names = self.root.one("properties")
         for node in names.children if names else ():
-            if node.tag.endswith(".version") and WORD.fullmatch(node.tag) and not node.children:
-                try:
-                    value = self.expand(node.text.strip())
-                except Refused as refusal:
-                    self.listing.notes.append(f"{refusal}. So {node.tag} is not part of the list")
-                    continue
-                if re.fullmatch(r"[0-9][A-Za-z0-9_.+-]{0,99}", value) and not MOVING.search(value):
-                    ET.SubElement(new, node.tag).text = value
+            if not node.tag.endswith(".version"):
+                continue
+            try:
+                value = self.expand(node.text.strip())
+                if MOVING.search(value):
+                    self.refuse("it is a SNAPSHOT")
+                if node.children or not WORD.fullmatch(node.tag) or not re.fullmatch(r"[0-9][A-Za-z0-9_.+-]{0,99}", value):
+                    self.refuse("it is not a number")
+                ET.SubElement(new, node.tag).text = value
+            except Refused as refusal:
+                self.listing.notes.append(f"the property {node.tag} is not part of the list. {refusal}")
 
     def copy(self, node, new, tags):
         given = {tag: value for tag in tags if (value := self.literal(tag, node.value(tag))) is not None}
@@ -207,11 +231,15 @@ class _Copy:
             ET.SubElement(new, tag).text = value
         return given
 
-    def artifact(self, node, new, tags):
+    def artifact(self, node, new, tags, ours):
         """An artifact that can come from the registry."""
         given = self.copy(node, new, tags)
+        for tag in ("groupId", "artifactId"):
+            # Maven has a default for the group of a plugin.
+            if tag not in given and (node.tag, tag) != ("plugin", "groupId"):
+                self.refuse(f"a <{node.tag}> without <{tag}>")
         # Only a module of the repo can change under its version.
-        if MOVING.search(given.get("version", "")) and tuple(given.get(tag) for tag in COORDINATES) not in self.ours:
+        if MOVING.search(given.get("version", "")) and tuple(given.get(tag) for tag in COORDINATES) not in ours:
             self.refuse(f"{given.get('groupId')}:{given.get('artifactId')} is a SNAPSHOT from outside the repo")
 
     def dependencies(self, node, new):
@@ -220,13 +248,14 @@ class _Copy:
             if dependency.value("scope") == "system" or dependency.all("systemPath"):
                 self.refuse("a dependency with a path of the system")
             entry = ET.SubElement(copy, "dependency")
-            self.artifact(dependency, entry, (*COORDINATES, "type", "classifier", "scope", "optional"))
+            self.artifact(dependency, entry, (*COORDINATES, "type", "classifier", "scope", "optional"), self.ours)
             excluded = ET.SubElement(entry, "exclusions")
             for exclusion in dependency.all("exclusions/exclusion"):
                 new_exclusion = ET.SubElement(excluded, "exclusion")
                 for tag in ("groupId", "artifactId"):
-                    value = exclusion.value(tag)
-                    ET.SubElement(new_exclusion, tag).text = value if value == "*" else self.literal(tag, value or "")
+                    if (value := exclusion.value(tag)) is None:
+                        self.refuse(f"a <exclusion> without <{tag}>")
+                    ET.SubElement(new_exclusion, tag).text = value if value == "*" else self.literal(tag, value)
 
     def build(self, build, new):
         if build.all("extensions"):
@@ -241,7 +270,7 @@ class _Copy:
             if plugin.value("extensions") not in (None, "false"):
                 self.refuse(f"the plugin {plugin.value('artifactId')} is an extension")
             entry = ET.SubElement(copy, "plugin")
-            self.artifact(plugin, entry, COORDINATES)
+            self.artifact(plugin, entry, COORDINATES, self.ours)
             self.dependencies(plugin, entry)
 
 

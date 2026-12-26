@@ -1,7 +1,6 @@
 """The steps approve, resolve and fill, as their jobs run them, with a stub of the sandbox and a small registry."""
 
 import base64
-import contextlib
 import hashlib
 import io
 import json
@@ -348,34 +347,31 @@ class Download(TestCase):
         with mock.patch.object(fill, "call", call), mock.patch.dict(os.environ, {"TASK_MAX_PACKAGE_BYTES": str(bytes_left)}):
             try:
                 fill.add_archive(store, "name", "npm", items, "http://x", "")
-            except Refused as refusal:
+            except (Refused, OSError) as refusal:
                 self.assertFalse(store.put.called)
                 return str(refusal), asked, sum(written)
         self.assertTrue(store.put.called)
         return "", asked, sum(written)
 
     def test_the_budget_counts_while_it_reads(self):
-        refusal, asked, written = self.run_all([[b"x" * 10] * 100] * 200, 50)
+        refusal, asked, written = self.run_all([[b"x" * 10] * 100] * 1000, 50)
         self.assertEqual((refusal.rpartition(": ")[2], written), ("the packages are too large together", 50))
-        self.assertLess(len(asked), 100)
+        # No package fits, so each worker asked for one at most.
+        self.assertLessEqual(len(asked), fill.WORKERS)
 
-    def test_any_error_stops_the_queue(self):
-        for error in (Refused("broken"), OSError("full")):
-            slow = [[b"x"] * 10] * 1000
-            with self.subTest(error=error), self.assertRaises(OSError) if isinstance(error, OSError) else contextlib.nullcontext():
-                refusal, asked, _ = self.run_all([[error]] + slow, 10**9)
-                self.assertRegex(refusal, "0: broken")
-                self.assertLess(len(asked), 900)
-
-    def test_an_error_stops_the_downloads_that_run(self):
+    def test_any_error_stops_the_downloads_that_run_and_the_queue(self):
         def endless():
-            for _ in range(20_000):
-                time.sleep(0.0001)
+            while time.monotonic() < end:
                 yield b"x"
 
-        refusal, _, written = self.run_all([[Refused("broken")] * 3, endless()], 10**9)
-        self.assertIn("broken", refusal)
-        self.assertLess(written, 10_000)
+        for error, message in ((Refused("broken"), "0: broken"), (OSError("full"), "full")):
+            with self.subTest(error=error):
+                # It counts only when nothing stops the downloads, so the test then fails and does not hang.
+                end = time.monotonic() + 60
+                refusal, asked, _ = self.run_all([[error], *(endless() for _ in range(1000))], 10**11)
+                self.assertEqual(refusal, message)
+                # The worker that failed asks for nothing more, and each other one has one endless download at most.
+                self.assertLessEqual(len(set(asked)), fill.WORKERS)
 
     def test_a_second_try_does_not_count_twice(self):
         class Once(list):

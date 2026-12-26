@@ -202,9 +202,11 @@ If the name of a request is taken in the store, an approved run made these lock 
 | NuGet | `PackageReference`, `ProjectReference`, `Directory.Packages.props`, `Directory.Build.props`, and the SDKs `Microsoft.NET.Sdk`, `.Web`, `.Razor` and `.Worker` | An SDK from a package. A condition on a reference. A property or a function of MSBuild in a name or a version | Targets, imports, `nuget.config`, `global.json` |
 | Maven | A parent, modules, a BOM, managed versions, exclusions, plugins and their dependencies. A property in a version, and `${project.groupId}` in a name | A repository, an extension, a system path, a SNAPSHOT from outside the repo, a property that neither the POM nor its parents in the repo set | Profiles, the configuration and the executions of plugins, `.mvn/` |
 
-The tables come from the files that *resolve* gets, so they show every value. For Maven, *list* writes the value in place of each property. A property with a name that ends with `.version` and a number as its value is also copied, because it can replace a version of a parent from the registry.
+The tables come from the files that *resolve* gets, so they show every value. For Maven, *list* writes the value in place of each property. A property with a name that ends with `.version` and a number as its value is also copied, because it can replace a version of a parent from the registry. For another value, the list has a note.
 
 If a module sets a property that its parent uses for a version, the parent keeps its own value. Then the offline build can miss a file.
+
+A POM is the parent of a module only when `relativePath` names its file and `<parent>` names its coordinates, as in Maven. Any other parent comes from the registry.
 
 What is not copied has no effect in *resolve*. If the build needs it to find a package, the offline build fails and names the package. For Maven, add an artifact that only a plugin configuration names as a dependency of this plugin.
 

@@ -62,7 +62,7 @@ class List(ListCase):
             ["added", "package.json", "dependencies / new", "2.x"], ["added", "package.json", "dependencies / zod", "^3.1.0"],
             ["removed", "package.json", "dependencies / old", "1.0.0"], ["removed", "package.json", "dependencies / zod", "^3.0.0"]])
         for row in ("added +package.json +dependencies / new +2.x\n", "removed +package.json +dependencies / zod +\\^3.0.0\n",
-                    "\npackage.json +dependencies / left-pad +1.3.0\n", "Note: src/package.json",
+                    "\npackage.json +dependencies / left-pad +1.3.0\n(.*\n)*Note: src/package.json.*\n\nDigest",
                     f"Digest of the request: {digest}\n", "Nothing is approved"):
             self.assertRegex(result.stdout, row)
 
