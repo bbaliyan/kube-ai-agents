@@ -23,6 +23,7 @@ from .cluster import Cluster, ClusterError
 from .errors import Refused
 from .gitlab import GitLab
 from .identity import person_of_this_job
+from .log import say
 
 DEVELOPER = 30
 # GitLab takes 1,000,000 characters in a note.
@@ -149,4 +150,4 @@ def main():
                 remove_audit_note.close()
             raise
         undo.pop_all()
-    print(f"The task {task} is open. Its link is on the ticket.")
+    say(f"The task {task} is open. Its link is on the ticket.")

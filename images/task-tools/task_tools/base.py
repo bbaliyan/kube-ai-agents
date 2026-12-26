@@ -12,6 +12,7 @@ from .access import require_requester
 from .cluster import Cluster
 from .git import Repo
 from .gitlab import GitLab
+from .log import say
 
 
 def main():
@@ -26,4 +27,4 @@ def main():
     for name in ("baseCommit", "requesterId"):
         with open(f"base/{name}", "w") as file:
             file.write(spec[name])
-    print("The base commit is ready.")
+    say("The base commit is ready.")

@@ -17,6 +17,7 @@ from .changes import Rules, accepted_changes
 from .errors import Refused
 from .git import Repo
 from .isolation import enter, limit_job
+from .log import say
 from .trees import TreeReader, write_tree
 
 AUTHOR_NAME = "Task agent"
@@ -87,27 +88,39 @@ def commit_message(task):
     return f"Task {task}\n"
 
 
+def rebuild_commit(repo, base_pack, base, bundle, task, rules, max_bytes, max_objects):
+    """Returns the clean commit, the commit of the actor and the number of changes."""
+    with open(base_pack, "rb") as pack:
+        base_objects = repo.import_base(pack, base)
+    tip = import_bundle(repo, bundle, base, base_objects, rules, max_bytes, max_objects)
+    changes = accepted_changes(repo, base, tip, rules)
+    return write_commit(repo, base, changes, task), tip, len(changes)
+
+
 def rebuild(base_pack, base, bundle, task, output, rules, max_bytes, max_objects):
     with tempfile.TemporaryDirectory() as work:
         repo = Repo(os.path.join(work, "repo"))
-        with open(base_pack, "rb") as pack:
-            base_objects = repo.import_base(pack, base)
-        tip = import_bundle(repo, bundle, base, base_objects, rules, max_bytes, max_objects)
-        changes = accepted_changes(repo, base, tip, rules)
-        commit = write_commit(repo, base, changes, task)
+        commit, _, count = rebuild_commit(repo, base_pack, base, bundle, task, rules, max_bytes, max_objects)
         with open(output, "wb") as pack:
             repo.export_commit(commit, base, pack)
-    return len(changes)
+    return count
+
+
+def read_base_commit():
+    with open("base/baseCommit") as file:
+        base = file.read().strip()
+    if not settings.COMMIT.fullmatch(base):
+        raise Refused("the base commit is not valid")
+    return base
+
+
+def bundle_limits():
+    return settings.number("TASK_MAX_BUNDLE_BYTES", 20 << 20), settings.number("TASK_MAX_OBJECTS", 20000)
 
 
 def main():
     enter("rebuild", read=("base", "fetch"), write="rebuild")
     limit_job()
-    with open("base/baseCommit") as file:
-        base = file.read().strip()
-    if not settings.COMMIT.fullmatch(base):
-        raise Refused("the base commit is not valid")
     count = rebuild(
-        "base/pack", base, "fetch/bundle", settings.task_id(), "rebuild/pack",
-        Rules.from_environment(), settings.number("TASK_MAX_BUNDLE_BYTES", 20 << 20), settings.number("TASK_MAX_OBJECTS", 20000))
-    print(f"One commit with {count} changed files is ready for the push.")
+        "base/pack", read_base_commit(), "fetch/bundle", settings.task_id(), "rebuild/pack", Rules.from_environment(), *bundle_limits())
+    say(f"One commit with {count} changed files is ready for the push.")

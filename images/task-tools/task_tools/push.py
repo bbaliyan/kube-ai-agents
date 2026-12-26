@@ -20,6 +20,7 @@ from .errors import Refused
 from .git import Repo
 from .gitlab import GitLab, GitLabError
 from .isolation import limit_job
+from .log import say
 from .rebuild import AUTHOR_EMAIL, AUTHOR_NAME, commit_message, rebuilt_tree
 
 MAX_TITLE = 255
@@ -94,7 +95,7 @@ def replace_commit(repo, gitlab, branch, before, commit, still_open):
         try:
             repo.push(gitlab.remote, before, branch, expected=commit)
         except Refused:
-            print("The branch was not put back. It moved, or GitLab refused the push.")
+            say("The branch was not put back. It moved, or GitLab refused the push.")
 
     with ExitStack() as undo:
         still_open()
@@ -158,4 +159,4 @@ def main():
         # The author of a ticket can delete it at any moment. The work is published.
         if error.status != 404:
             raise
-    print(f"The merge request !{merge_request['iid']} is up to date.")
+    say(f"The merge request !{merge_request['iid']} is up to date.")
