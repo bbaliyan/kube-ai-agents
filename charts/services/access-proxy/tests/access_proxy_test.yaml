@@ -55,26 +55,3 @@ tests:
     set: {packages: {url: https://nexus.example.test, paths: [/a/], secret: null}}
     asserts:
       - failedTemplate: {errorPattern: "secret"}
-
-  - it: limits a format to the paths of its client, and tells the server the address of the proxy
-    set: {packages.format: npm}
-    documentSelector: {path: kind, value: ConfigMap}
-    asserts:
-      - matchRegex: {path: 'data["envoy.yaml"]', pattern: '"regex":"/repository/shop-npm/\(\?:'}
-      - matchRegex: {path: 'data["envoy.yaml"]', pattern: 'key: x-forwarded-host, value: "access-proxy\.agent-shop\.svc"'}
-      - matchRegex: {path: 'data["envoy.yaml"]', pattern: 'key: x-forwarded-proto, value: "http"'}
-
-  - it: changes nothing for a server without a format
-    documentSelector: {path: kind, value: ConfigMap}
-    asserts:
-      - notMatchRegex: {path: 'data["envoy.yaml"]', pattern: 'x-forwarded'}
-
-  - it: refuses a format that it does not know
-    set: {packages.format: pypi}
-    asserts:
-      - failedTemplate: {errorPattern: "at '/packages/format'"}
-
-  - it: refuses a format when the audience is not the address of the proxy
-    set: {packages.format: npm, identity.audience: shop}
-    asserts:
-      - failedTemplate: {errorPattern: "at '/identity/audience'"}

@@ -427,8 +427,6 @@
         "publishFrom": {"type": "array", "items": {"$ref": "#/$defs/peer"}},
         "modelTo": {"type": "array", "items": {"$ref": "#/$defs/peer"}}
       },
-      "if": {"required": ["stack"], "properties": {"stack": {"enum": ["node", "java"]}}},
-      "then": {"properties": {"packages": {"properties": {"paths": {"maxItems": 1, "description": "npm and Maven read one repository."}}}}},
       "unevaluatedProperties": false
     },
     "taskAgent": {

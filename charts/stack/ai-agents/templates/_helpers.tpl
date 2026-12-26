@@ -113,7 +113,6 @@ idleSuspend:
 registration:
   unregister: true
 task:
-  stack: python
   packages: {}
   trustedCaPem: ""
   maxActiveMinutes: 120
@@ -219,8 +218,9 @@ reads a resolved value. The chart of an instance checks the rules that read two 
 {{- end -}}
 {{- if eq $a.type "task" -}}
 {{- /* The pin of the stack that the instance selects. python has the pin taskAgent. */ -}}
-{{- $pin := printf "taskAgent%s" (ternary "" (title $a.task.stack) (eq $a.task.stack "python")) -}}
-{{- if not (hasKey $images $pin) }}{{ fail (printf "agents.%s.task.stack %q needs images.%s, because this release has no pin of it" $key $a.task.stack $pin) }}{{ end -}}
+{{- $language := $a.task.stack | default "python" -}}
+{{- $pin := printf "taskAgent%s" (ternary "" (title $language) (eq $language "python")) -}}
+{{- if not (hasKey $images $pin) }}{{ fail (printf "agents.%s.task.stack %q needs images.%s, because this release has no pin of it" $key $language $pin) }}{{ end -}}
 {{- $_ := set $taskImages $key (get $images $pin) -}}
 {{- end -}}
 {{- $agents = append $agents $a -}}

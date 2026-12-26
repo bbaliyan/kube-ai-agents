@@ -124,10 +124,10 @@ A credential has `secretName` and `key`, and optionally `header` (`Authorization
 
 | Field | Default | Meaning |
 |---|---|---|
-| `stack` | `python` | The language of the repo: `python`, `dotnet`, `node` or `java`. It selects the image and the paths that the access proxy permits. |
+| `stack` | `python` | The language of the repo: `python`, `dotnet`, `node` or `java`. It selects the image. |
 | `git.url`, `git.project` | required | The address of GitLab and the path of the one repo, such as `group/shop`. Use https. `http` is possible only for a name that ends with `.svc` or `.svc.cluster.local`. The same rule holds for `packages.url`. |
 | `git.secret` | required | `name` and `key` of a Secret with the base64 form of `<user>:<password>`. Use a deploy token with only `read_repository`. |
-| `packages.url`, `packages.paths`, `packages.secret` | none | The package server, the paths that an actor can read and the Secret, in the same form. Each path starts and ends with `/`. Set all three or none. The stacks `node` and `java` take one path. For Artifact Keeper, a path is `/nuget/<repository>/`, `/npm/<repository>/` or `/maven/<repository>/`. |
+| `packages.url`, `packages.paths`, `packages.secret` | none | The package server, the paths that an actor can read and the Secret, in the same form. Each path starts and ends with `/`. Set all three or none. |
 | `trustedCaPem` | none | A CA of GitLab and of the package server. |
 | `baseHost` | required | The host of a task is `<task id>.<baseHost>`. |
 | `access` | | The fields of `opencode.access`. |

@@ -28,23 +28,6 @@ headers:
 {{- toJson (dict "safe_regex" (dict "regex" (printf "(?:/(?:[A-Za-z0-9_@+~-][A-Za-z0-9._@+~-]*|@%s%%2[fF]%s))+/?" $name $name))) -}}
 {{- end -}}
 
-{{- /*
-The paths that the client of a format reads, after the path of the repository. No part starts with a dot.
-  npm    the document of a package, and its tarball. Not the names under /-/, such as whoami and search.
-  nuget  the index of the server, of a package and of its versions, and a .nupkg file.
-  maven  a file of a version, with the artifact in its name, and maven-metadata.xml.
-*/ -}}
-{{- define "access-proxy.formatPath" -}}
-{{- $part := "[A-Za-z0-9_][A-Za-z0-9._+-]*" -}}
-{{- $scope := "@[A-Za-z0-9_~-][A-Za-z0-9._~-]*" -}}
-{{- $package := "[A-Za-z0-9~][A-Za-z0-9._~-]*" -}}
-{{- $paths := dict
-      "npm" (printf "(?:%s%%2[fF])?%s|(?:%s/)?%s/-/%s\\.tgz" $scope $package $scope $package $part)
-      "nuget" (printf "(?:%s/)*(?:index\\.json|%s\\.nupkg)" $part $part)
-      "maven" (printf "(?:%s/)+(?:%s/%s/%s-%s\\.[a-z][a-z0-9]*|maven-metadata\\.xml(?:\\.[a-z0-9]+)?)" $part $part $part $part $part) -}}
-{{- toJson (dict "safe_regex" (dict "regex" (printf "%s(?:%s)" (regexQuoteMeta .root) (get $paths .format)))) -}}
-{{- end -}}
-
 {{- /* timeout 0: a clone and an answer of a model can take minutes. A stream that sends nothing for 5 minutes ends. */ -}}
 {{- define "access-proxy.route" -}}
 {{- $url := urlParse .url -}}
@@ -94,16 +77,6 @@ static_resources:
                           bytes_received: "%BYTES_RECEIVED%"
                           bytes_sent: "%BYTES_SENT%"
                           duration_ms: "%DURATION%"
-                # NuGet and the Maven wrapper send a login only when a 401 asks for the scheme Basic. The filter that checks the token
-                # asks for Bearer.
-                local_reply_config:
-                  mappers:
-                    - filter:
-                        status_code_filter:
-                          comparison: {op: EQ, value: {default_value: 401, runtime_key: access_proxy.login_status}}
-                      headers_to_add:
-                        - header: {key: WWW-Authenticate, value: 'Basic realm="access-proxy"'}
-                          append_action: OVERWRITE_IF_EXISTS_OR_ADD
                 route_config:
                   virtual_hosts:
                     - name: actors
@@ -134,24 +107,12 @@ static_resources:
                               append_action: OVERWRITE_IF_EXISTS_OR_ADD
                         {{- end }}
                         {{- range $v.packages.paths }}
-                        {{- $root := printf "%s%s" (urlParse $v.packages.url).path . }}
-                        {{- $path := include "access-proxy.packagePath" $ }}
-                        {{- with $v.packages.format }}{{ $path = include "access-proxy.formatPath" (dict "root" $root "format" .) }}{{ end }}
                         - name: packages
                           match:
-                            {{- include "access-proxy.match" (dict "method" (toJson (dict "safe_regex" (dict "regex" "GET|HEAD"))) "path" $path) | nindent 28 }}
-                              - {name: ":path", string_match: {prefix: {{ $root | quote }}}}
+                            {{- include "access-proxy.match" (dict "method" (toJson (dict "safe_regex" (dict "regex" "GET|HEAD"))) "path" (include "access-proxy.packagePath" $)) | nindent 28 }}
+                              - {name: ":path", string_match: {prefix: {{ printf "%s%s" (urlParse $v.packages.url).path . | quote }}}}
                           route:
                             {{- include "access-proxy.route" (dict "name" "packages" "url" $v.packages.url) | nindent 28 }}
-                          {{- if $v.packages.format }}
-                          # The answers of npm and NuGet hold absolute URLs. The server makes them from these headers, so they lead back here.
-                          {{- $self := urlParse $v.identity.audience }}
-                          request_headers_to_add:
-                            - header: {key: x-forwarded-host, value: {{ $self.host | quote }}}
-                              append_action: OVERWRITE_IF_EXISTS_OR_ADD
-                            - header: {key: x-forwarded-proto, value: {{ $self.scheme | quote }}}
-                              append_action: OVERWRITE_IF_EXISTS_OR_ADD
-                          {{- end }}
                         {{- end }}
                         - name: refused
                           match: {prefix: /}
@@ -192,6 +153,11 @@ static_resources:
                             git-protocol if-modified-since if-none-match range transfer-encoding user-agent
                           ]]):gmatch("%S+") do keep[name] = true end
                           function envoy_on_request(h)
+                            -- A read has no body. The routes cannot check this: Envoy hides a chunked body from them.
+                            local method = h:headers():get(":method")
+                            if (method == "GET" or method == "HEAD") and h:body() then
+                              h:respond({[":status"] = "403"}, "A read has no body.\n")
+                            end
                             local drop = {}
                             for name in pairs(h:headers()) do
                               if not keep[name] then drop[#drop + 1] = name end

@@ -12,13 +12,11 @@ kind: Application
     helm:
       releaseName: {{ $a.name }}-access-proxy
       valuesObject:
-        {{- $packages := deepCopy $t.packages }}
-        {{- with get (dict "dotnet" "nuget" "node" "npm" "java" "maven") $t.stack }}{{ if $packages }}{{ $_ := set $packages "format" . }}{{ end }}{{ end }}
         {{- $given := dict
           "atespace" $a.atespace
           "identity" (dict "audience" (printf "http://%s" $names.proxy) "issuer" (printf "https://idp.%s.svc" .Values.substrate.namespace) "keyServer" (printf "idp.%s.svc" .Values.substrate.namespace))
           "git" $t.git
-          "packages" $packages
+          "packages" $t.packages
           "trustedCaPem" $t.trustedCaPem
           "model" (dict "url" "http://model-gateway:4000" "secret" (dict "name" "model-gateway" "key" "key")) -}}
         {{- toYaml $given | nindent 8 }}

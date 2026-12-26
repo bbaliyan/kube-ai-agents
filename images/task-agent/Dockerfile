@@ -45,7 +45,7 @@ WORKDIR /workspace
 EXPOSE 4096
 ENTRYPOINT ["task-agent"]
 
-# The entrypoint reads stack.sh of the stack, which points the package manager at the registry.
+# The entrypoint reads stack.sh of the stack, which holds the settings of its tools.
 FROM base AS dotnet
 LABEL org.opencontainers.image.description="The workspace of a task: OpenCode, Git and the .NET SDK"
 USER root
@@ -66,6 +66,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=node-upstream /usr/local/bin/ /usr/local/bin/
 COPY --from=node-upstream /usr/local/lib/node_modules/ /usr/local/lib/node_modules/
+COPY --from=node-upstream /usr/local/LICENSE /usr/local/share/doc/node/LICENSE
 COPY node/stack.sh /usr/local/share/task-agent/stack.sh
 RUN rm /usr/local/bin/docker-entrypoint.sh && node --version && npm --version
 USER 10001:10001
@@ -79,7 +80,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=java-upstream /opt/java/openjdk /opt/java/openjdk
 COPY --from=java-upstream /usr/share/maven /usr/share/maven
-COPY java/stack.sh java/maven-settings.xml /usr/local/share/task-agent/
+COPY java/stack.sh /usr/local/share/task-agent/stack.sh
 RUN ln -s /opt/java/openjdk/bin/* /usr/share/maven/bin/mvn /usr/local/bin/ && mvn --version
 USER 10001:10001
 
