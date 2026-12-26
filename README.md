@@ -377,11 +377,13 @@ The agent is not trusted. These rules hold also when a ticket or a file takes ov
 
 To add one:
 
-1. Make a hosted Python repository, a deploy token with only `read_repository` and an account that can only read the packages.
+1. Make a hosted package repository for the language of the repo, a deploy token with only `read_repository` and an account that can only read the packages.
 2. In the namespace of the instance, make the Secrets of `task.git`, `task.packages` and the model.
 3. In `task.modelTo`, name the model server. The gateway reaches no other address.
 4. In `task.accounts`, name the ServiceAccounts of the runners. Label the namespaces of the start and the clean-up runner with `ate.dev/api-access=true`. Do not set this label on the namespace of the publish runner. In `task.publishFrom`, name the Pods of the publisher. If you change the start or the clean-up account later, the old one keeps the role `editor` in Agent Substrate until you remove it. See "Correct an access policy" in the README of kube-agent-substrate.
 5. Point the DNS name `*.<baseHost>` at your ingress, with a certificate for it.
+
+For a repo in another language than Python, set `task.stack` to `dotnet`, `node` or `java`. The stack selects the image and the package format of the access proxy.
 
 The pipeline reads what it needs to make an actor from the ConfigMap `<key>-task`: `template`, `egress-policy.yaml`, `image` and `model`.
 
@@ -677,11 +679,18 @@ For each request, the proxy does these steps in this order:
 |---|---|
 | Git | The two requests of a clone or fetch, for one project. No push and no Git LFS. |
 | Model gateway | `POST /v1/chat/completions` and `GET /v1/models` |
-| Packages (optional) | `GET` and `HEAD` under each path of `packages.paths`, with no query |
+| Packages (optional) | `GET` and `HEAD` under each path of `packages.paths`, with no query. With `packages.format`, only the paths of the next table. |
+
+| Format | Paths in a repository |
+|---|---|
+| `npm` | The document of a package and its `.tgz` file |
+| `nuget` | Each `index.json` and each `.nupkg` file |
+| `maven` | The files of a version, and `maven-metadata.xml` with its checksums |
 
 - The path at the proxy is the path at the server. A repo at `https://gitlab.example.test/group/shop.git` is `http://access-proxy.<namespace>.svc.cluster.local/group/shop.git` for the actor. The URL must end in `.git`.
 - Use this full host name in the egress policy and in the clients. An actor resolves only the names in its policy, and a shorter name resolves only through the full one.
-- The client must send an `Authorization` header with any value on its first request. The gateway of Agent Substrate replaces a header and never adds one.
+- The client must send an `Authorization` header with any value. The gateway of Agent Substrate replaces a header and never adds one. A request without it gets a 401 that asks for the scheme Basic. NuGet sends a login only then, so each of its requests goes out twice.
+- With `packages.format`, the proxy sends its own address to the package server in `X-Forwarded-Host` and `X-Forwarded-Proto`. The answers of npm and NuGet hold absolute URLs, and the server must make them from these headers. Artifact Keeper does, unless you set `AK_EXTERNAL_URL`.
 - A Git or package credential is the base64 form of `<user>:<password>`, in a Secret that you make. For Git, use a deploy token with only `read_repository`. The credential of the model is the key of the gateway. Envoy reads a changed Secret with no restart.
 - Use hosted package repositories, not repositories that fetch from another registry. Such a repository sends the name of a package out, and a name can carry data.
 - A package path takes letters, digits and `. _ @ + ~ -`. No part can start with a dot. The one escape is the slash in a scoped npm name, `@scope%2fname`.
@@ -871,16 +880,19 @@ make test-commit
 
 `make test-access-proxy` needs Docker too, and `make test-images` includes it. It runs the access proxy and the model gateway with the config of the charts. An actor clones a repo from a real Git server, and requests that must fail are sent to the proxy. The servers record what arrives. It does not test the token of a real Agent Substrate or the NetworkPolicy.
 
+`make test-integration-task-stacks` needs Docker with BuildKit, and the public package registries. It fills a real Artifact Keeper with the packages of a sample project for .NET, Node and Java. Then the image of each stack clones, restores, builds and tests its project through the access proxy. A stand-in replaces the egress gateway.
+
 The charts are not applied to a cluster by these checks. To test an agent on a cluster without a model server, use the mock model: see [Test an agent without a model](#test-an-agent-without-a-model).
 
 ## Images
 
-Each directory of `images/` is one image. CI builds each image on x86_64 and on arm64 and runs its smoke test. On `main`, it pushes the images to `ghcr.io/bbaliyan/kube-ai-agents/<name>:main-<short sha>` and writes their digests to the summary of the run. Pin an image by its digest.
+Each directory of `images/` is one image, and `images/task-agent` is one image for each stack. CI builds each image on x86_64 and on arm64 and runs its smoke test. On `main`, it pushes the images to `ghcr.io/bbaliyan/kube-ai-agents/<name>:main-<short sha>` and writes their digests to the summary of the run. Pin an image by its digest.
 
 | Image | What it is |
 |---|---|
 | `opencode-agent` | The workspace of an OpenCode session: OpenCode, `git`, `rg`, `jq`, `pdftotext`, `glab` and `kubectl`. It runs as user 10001 and serves the OpenCode web UI and API on port 4096, or on `OPENCODE_PORT`. |
 | `task-agent` | The workspace of a task: OpenCode, `git`, `rg`, `jq` and Python with `pip` and `uv`. It has glibc. It runs as user 10001, clones the repo of the task and serves the OpenCode API on port 4096, or on `OPENCODE_PORT`. |
+| `task-agent-dotnet`, `task-agent-node`, `task-agent-java` | The same workspace with another stack: the .NET SDK 10, Node 26 with `npm`, or the JDK 25 with Maven. Each is a stage of `images/task-agent`. |
 | `mock-mcp` | The MCP reference server `server-everything`, for tests. It serves Streamable HTTP on port 3001, at the path `/mcp`. |
 | `session-gate` | The session gate (see [Session gate](#session-gate)). It serves HTTP on port 8080. With the argument `task` it is the [task gate](#task-gate), and it holds the UI files of the same OpenCode release as `opencode-agent`. The build runs its unit tests, and it fails if it finds no UI files. |
 
@@ -904,15 +916,19 @@ The entrypoint of `task-agent` reads the name of the actor, `<task id>-<base com
 |---|---|
 | `TASK_REPOSITORY_URL` | Required. The http URL of the repo. |
 | `TASK_NAME_FILE` | Optional. The file with the name of the actor. The default is `/run/ate/actor/name`. |
-| `TASK_PACKAGE_URLS` | Optional. The URLs of the Python repositories of a registry, with a space between them. The first one is the default index. The image adds `simple/`. |
+| `TASK_PACKAGE_URLS` | Optional. The URLs of the package repositories, with a space between them. Python and .NET take more than one, Node and Java take one. For Python, the first one is the default index. The image adds `simple/` for Python and `v3/index.json` for .NET. |
 | `OPENCODE_CONTEXT_LENGTH`, `OPENCODE_OUTPUT_LENGTH` | Required. The limits of the model, in tokens. |
 
-- **Logins:** the image holds no credential. Git, OpenCode, `pip` and `uv` send a placeholder with each request, the first one included. The egress gateway of the actor replaces it.
+- **Logins:** the image holds no credential. Git, OpenCode, `pip`, `uv`, `npm` and Maven send a placeholder with each request, the first one included. NuGet and the Maven wrapper send it after a 401. The egress gateway of the actor replaces it.
 - **Approvals:** no session waits for a person to approve a tool. The config of a repo cannot change this, and it cannot name another model.
 - **Bundle:** a Git hook writes the files of the branch `task` to the Git bundle `/workspace/repo/.task/bundle`, as one commit on top of the base commit. The commits of the agent are not in it. A branch that changes no file has no bundle. When the hook fails, there is no bundle, and the next commit makes it again. The same is true after some renames of the branch. If `.task` is not writable, the old bundle stays until the container starts again. The agent can break the hook, so a reader of the bundle must trust nothing in it. A tool that sets `core.hooksPath` turns the hook off.
 - **Clone:** the actor stops when the clone does not end in 90 seconds.
 - **Python packages:** a `uv.lock` holds the URLs of its registry. A lock file that names another host does not install.
-- **Another stack:** the tools of Python are in the last build stage. For another stack, add a stage on `base` with its own `stack.sh`. There is no C compiler in the image.
+- **.NET packages:** a restore reads no `nuget.config` of the repo. `dotnet tool restore` and `dotnet package list` do read it. If it clears the sources, give these commands the file in `$RestoreConfigFile`.
+- **npm packages:** the variables win over the `.npmrc` of the repo, and npm replaces the host in a lock file. A scope with its own registry in `.npmrc` does not install.
+- **Maven packages:** one mirror serves each repository that a POM names. The Maven wrapper gets its Maven from there too, as a `.tar.gz` file.
+- **Limits of a stack:** there is no C compiler, no browser and no database in the images. The .NET image has the runtime of its SDK only.
+- **Another stack:** add a stage on `base` with its own `stack.sh`, before the stage of Python, and add its name to `STACKS` in the Makefile.
 
 To build an image and run its smoke test, run `make test-image-<name>` on a host with Docker. `make test-images` does it for each image.
 
