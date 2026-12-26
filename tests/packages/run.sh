@@ -75,4 +75,4 @@ for index in "${!pids[@]}"; do
   tail -n "${LINES_OF_LOG:-40}" "$logs/${stacks[$index]}"
   echo "packages of ${stacks[$index]}: $result"
 done
-exit "$failed"
+[ "$failed" = 0 ]
