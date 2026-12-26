@@ -106,7 +106,8 @@ def get(name, work, missing):
         fail(f"{missing}. A developer must approve the packages in the pipeline")
     if result.stdout != "200":
         fail(f"the store answered {result.stdout} for {name}.tar")
-    with tarfile.open(archive) as tar:
+    # Not compressed, so a limit on the size of the download also limits what comes out of it.
+    with tarfile.open(archive, "r:") as tar:
         tar.extractall(target, filter=plain_member)
     return target
 

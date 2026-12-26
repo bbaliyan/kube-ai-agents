@@ -1,6 +1,7 @@
 """Tests of task-deps, in the image of a stack: tests/images/task-agent-stack.sh runs them. Each test has a repo, a store on
 loopback and an empty /opt/deps. archive-names.json is the example of the names that the pipeline must give too.
 """
+import gzip
 import io
 import json
 import os
@@ -171,8 +172,9 @@ class TaskDeps:
         self.refuses("use", "has no directory")
         self.store.default = tar({"../" + JSON: "content"})
         self.refuses("use", "outside")
-        self.store.default = b"not an archive"
-        self.refuses("use", "ReadError")
+        for content in b"not an archive", gzip.compress(self.packages):
+            self.store.default = content
+            self.refuses("use", "ReadError")
 
     def test_git_that_fails_gives_no_name(self):
         self.store.default = self.packages
