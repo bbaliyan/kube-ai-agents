@@ -18,7 +18,7 @@ PROPERTIES = {
     "TargetFramework": FRAMEWORKS, "TargetFrameworks": FRAMEWORKS, "RuntimeIdentifier": FRAMEWORKS, "RuntimeIdentifiers": FRAMEWORKS,
     "ManagePackageVersionsCentrally": SWITCH, "CentralPackageTransitivePinningEnabled": SWITCH,
 }
-NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}")
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
 EXACT = r"[0-9]+(?:\.[0-9]+){0,3}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
 VERSION = re.compile(rf"{EXACT}|[0-9]+(?:\.[0-9]+){{0,2}}\.\*|\*|[\[(](?:{EXACT})?(?:, ?(?:{EXACT})?)?[\])]")
 _ASSET = r"(?i:all|none|compile|runtime|contentfiles|build|buildmultitargeting|buildtransitive|analyzers|native)"
@@ -39,12 +39,17 @@ def read(files):
     if len({os.path.dirname(file) for file in projects}) != len(projects):
         raise Refused("two projects are in one directory, and they would share a lock file")
     for file in sorted(files):
-        _file(listing, file, parse_xml(file, files[file]), projects)
-    solution = ET.Element("Solution")
-    for file in projects:
-        ET.SubElement(solution, "Project", Path=file)
-    listing.project[SOLUTION] = _text(solution)
+        listing.project[file] = _file(file, parse_xml(file, files[file]), projects)
     return listing
+
+
+def extra_files(project):
+    """The solution, so one restore covers all projects."""
+    solution = ET.Element("Solution")
+    for file in sorted(project):
+        if file.endswith("proj"):
+            ET.SubElement(solution, "Project", Path=file)
+    return {SOLUTION: _text(solution)}
 
 
 def _text(root):
@@ -52,7 +57,7 @@ def _text(root):
     return ET.tostring(root, encoding="unicode") + "\n"
 
 
-def _file(listing, file, root, projects):
+def _file(file, root, projects):
     project = ET.Element("Project")
     if root.tag != "Project":
         raise Refused(f"{file}: it is not a project of MSBuild")
@@ -71,17 +76,18 @@ def _file(listing, file, root, projects):
         for node in group.children:
             if node.tag in PROPERTIES:
                 _unconditional(file, group, node)
-                value = _plain(file, node.tag, node.text.strip(), PROPERTIES[node.tag])
-                ET.SubElement(properties, node.tag).text = value
-                listing.add(file, "property", node.tag, value)
+                ET.SubElement(properties, node.tag).text = _plain(file, node.tag, node.text.strip(), PROPERTIES[node.tag])
     for group in root.all("ItemGroup"):
         for node in group.children:
             if node.tag in UNKNOWN:
                 raise Refused(f"{file}: <{node.tag}> is not supported")
             if node.tag in REFERENCES:
                 _unconditional(file, group, node)
-                ET.SubElement(references, node.tag, _reference(listing, file, node, projects))
-    listing.project[file] = _text(project)
+                ET.SubElement(references, node.tag, _reference(file, node, projects))
+    for group in (properties, references):
+        if not len(group):
+            project.remove(group)
+    return _text(project)
 
 
 def _named(node, tag):
@@ -99,7 +105,7 @@ def _plain(file, what, value, pattern):
     return value
 
 
-def _reference(listing, file, node, projects):
+def _reference(file, node, projects):
     # Each value is an attribute or an element.
     given = dict(node.attributes)
     for child in node.children:
@@ -113,18 +119,12 @@ def _reference(listing, file, node, projects):
         if not is_path(target) or target not in projects:
             raise Refused(f"{file}: the project {name[:200]} is not in the repo")
         # The other values are for the build, and `resolve` has no need for them.
-        listing.add(file, node.tag, target, _shown(kept))
         return {"Include": os.path.relpath(target, os.path.dirname(file) or ".")} | kept
     _plain(file, "the name of a package", name, NAME)
     versions = {key: _plain(file, f"the version of {name}", given.pop(key), VERSION) for key in ("Version", "VersionOverride") if key in given}
     if unknown := set(given) - HARMLESS:
         raise Refused(f"{file}: {name}: {', '.join(sorted(unknown))[:200]} is not supported")
-    listing.add(file, node.tag, name, _shown(versions | kept))
     return {"Include": name} | versions | kept
-
-
-def _shown(values):
-    return ", ".join(value if key == "Version" else f"{key}={value}" for key, value in values.items())
 
 
 def lock_files(project):

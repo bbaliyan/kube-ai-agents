@@ -11,14 +11,14 @@ from .listing import Download, Listing
 from .package_files import is_path
 
 PUBLIC_REGISTRY = "https://registry.npmjs.org"
-NAME = re.compile(r"(@[A-Za-z0-9~-][A-Za-z0-9._~-]*/)?[A-Za-z0-9~-][A-Za-z0-9._~-]*")
+NAME = re.compile(r"(@[A-Za-z0-9][A-Za-z0-9._~-]*/)?[A-Za-z0-9][A-Za-z0-9._~-]*")
 _NUMBER = r"(?:[0-9]+|[xX*])"
 _VERSION = rf"v?{_NUMBER}(?:\.{_NUMBER}){{0,2}}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
 # Each text has one way to match, so a long one cannot take long.
 _PART = rf"(?:(?:\^|~|>=|<=|>|<|=) ?)?{_VERSION}"
 VERSION = re.compile(_VERSION)
 # Numbers only. A tag such as `latest` is refused, because it names no version.
-_SET = rf"{_PART}(?: - {_VERSION}|(?: +{_PART})*)"
+_SET = rf"{_PART}(?: - {_VERSION}|(?: {_PART})*)"
 RANGE = re.compile(rf"{_SET}(?: ?\|\| ?{_SET})*")
 FOLDER = "npm"
 KINDS = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
@@ -45,7 +45,6 @@ def _package(listing, files, file):
     name, version = data.get("name", ""), data.get("version", "")
     if name != "" and not _matches(NAME, name) or version != "" and not _matches(VERSION, version):
         raise Refused(f"{file}: its own name or version is not valid")
-    listing.add(file, "this package", name, version)
     keep |= {key: value for key, value in (("name", name), ("version", version)) if value}
     if data.get("private") is True:
         keep["private"] = True
@@ -54,14 +53,12 @@ def _package(listing, files, file):
             keep[kind] = table(file, data[kind])
             for dependency, wanted in keep[kind].items():
                 _check(file, dependency, wanted)
-                listing.add(file, kind, dependency, wanted)
     if "overrides" in data:
         keep["overrides"] = table(file, data["overrides"])
-        _overrides(listing, file, keep["overrides"], ())
+        _overrides(file, keep["overrides"], ())
     if "workspaces" in data:
+        _patterns(data)
         keep["workspaces"] = data["workspaces"]
-        for pattern in _patterns(data):
-            listing.add(file, "workspaces", pattern, "")
     listing.project[file] = json.dumps(keep, indent=2) + "\n"
     return data
 
@@ -78,25 +75,21 @@ def _check(file, name, wanted):
                       "A Git, GitHub, URL, file or alias source is refused, and also a tag")
 
 
-def _overrides(listing, file, node, parents):
+def _overrides(file, node, parents):
     """{name: version}, {name@range: version} or {name: {...}}. The key `.` is the version of the parent."""
     if len(parents) >= MAX_OVERRIDES:
         raise Refused(f"{file}: the overrides are too deep")
     for key, value in node.items():
         name, wanted = _split(key)
         if key == "." and parents:
-            name, wanted = _split(parents[-1])[0], ""
+            name, wanted = parents[-1], ""
         if not _matches(NAME, name) or wanted and not _matches(RANGE, wanted):
             raise Refused(f"{file}: overrides: {key[:214]} is not a name of the registry")
-        path = (*parents, name + (f"@{wanted}" if wanted else ""))
         if isinstance(value, dict):
-            listing.add(file, "overrides", " > ".join(path), "")
-            _overrides(listing, file, value, path)
-            continue
+            _overrides(file, value, (*parents, name))
         # `$name` is the version of a direct dependency, which is in the list.
-        if not (isinstance(value, str) and value.startswith("$") and _matches(NAME, value[1:])):
+        elif not (isinstance(value, str) and value.startswith("$") and _matches(NAME, value[1:])):
             _check(file, name, value)
-        listing.add(file, "overrides", " > ".join(path), value)
 
 
 def _split(key):
@@ -130,6 +123,10 @@ def _workspaces(files, root):
                 raise Refused(f"package.json: the workspace {pattern} has no package.json")
         members += [file for file in found if file not in members]
     return members
+
+
+def extra_files(_):
+    return {}
 
 
 def lock_files(_):

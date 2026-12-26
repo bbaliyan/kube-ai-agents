@@ -18,6 +18,7 @@ from .isolation import enter, limit_job
 from .log import say
 from .package_files import pack
 from .rebuild import bundle_limits, read_base_commit, rebuild_commit
+from .start import as_data
 
 
 def main():
@@ -38,8 +39,8 @@ def main():
         found = request.make(repo, stack, task, base, commit, agent_commit)
         locks = request.locks_of(repo, base, stack)
     data = request.encode(found)
-    if len(data) > request.MAX_BYTES:
-        raise Refused("the request is too large")
+    # The limit of the audit record counts now, and not after a person read the request.
+    as_data(found)
     for path, content in ((request.FILE, data), (request.LOCKS, pack(locks))):
         with open(path, "wb") as file:
             file.write(content)

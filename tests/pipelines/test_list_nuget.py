@@ -5,6 +5,7 @@ import re
 from support import TestCase
 from task_tools import nuget
 from task_tools.errors import Refused
+from task_tools.listing import rows
 
 
 def project(items="", properties="<TargetFramework>net10.0</TargetFramework>", sdk="Microsoft.NET.Sdk", more=""):
@@ -25,13 +26,13 @@ class NuGet(TestCase):
             self.read(files)
 
     def items(self, listing, kind):
-        return [(item["file"], item["name"], item["version"]) for item in listing.items if item["kind"] == kind]
+        return [(file, value) for file, place, value in rows(listing.project) if place == f"ItemGroup / {kind}"]
 
     def test_a_reference(self):
         for version in ("2.9.3", "1.0.0-beta.1", "1.0.0.4", "[1.0,2.0)", "[1.0.0]", "(,2.0]", "[1.0, )", "1.2.*", "*"):
             with self.subTest(version=version):
                 listing = self.read(project(package(version=version)))
-                self.assertEqual(self.items(listing, "PackageReference"), [("App.csproj", "xunit", version)])
+                self.assertEqual(self.items(listing, "PackageReference"), [("App.csproj", f"xunit {version}")])
                 self.assertIn(f'<PackageReference Include="xunit" Version="{version}" />', listing.project["App.csproj"])
         element = "<PackageReference Include='xunit'><Version>2.9.3</Version><PrivateAssets>all</PrivateAssets></PackageReference>"
         self.assertIn('Include="xunit" Version="2.9.3" PrivateAssets="all"', self.read(project(element)).project["App.csproj"])
@@ -44,13 +45,13 @@ class NuGet(TestCase):
                                      '<PackageReference Include="Analyzers" PrivateAssets="all" /></ItemGroup></Project>',
             "Directory.Packages.props": "<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>"
                                         '</PropertyGroup><ItemGroup><PackageVersion Include="Dapper" Version="2.1.66" /></ItemGroup></Project>'})
-        self.assertEqual(self.items(listing, "PackageVersion"), [("Directory.Packages.props", "Dapper", "2.1.66")])
+        self.assertEqual(self.items(listing, "PackageVersion"), [("Directory.Packages.props", "Dapper 2.1.66")])
         self.assertEqual(self.items(listing, "PackageReference"), [
-            ("Directory.Build.props", "Analyzers", "PrivateAssets=all"),
-            ("src/A/A.csproj", "Dapper", ""), ("src/A/A.csproj", "Npgsql", "VersionOverride=9.0.1")])
+            ("Directory.Build.props", "Analyzers PrivateAssets=all"),
+            ("src/A/A.csproj", "Dapper"), ("src/A/A.csproj", "Npgsql VersionOverride=9.0.1")])
         self.assertIn("<ManagePackageVersionsCentrally>true<", listing.project["Directory.Packages.props"])
         self.assertIn("<TargetFramework>net10.0<", listing.project["Directory.Build.props"])
-        self.assertIn('<Project Path="src/A/A.csproj" />', listing.project["task.slnx"])
+        self.assertIn('<Project Path="src/A/A.csproj" />', nuget.extra_files(listing.project)["task.slnx"])
 
     def test_analyzers_and_test_packages(self):
         assets = 'PrivateAssets="all" IncludeAssets="runtime; build; native; contentfiles; analyzers"'
@@ -60,7 +61,7 @@ class NuGet(TestCase):
     def test_a_project_reference(self):
         reference = '<ProjectReference Include="..\\Core\\Core.csproj" />'
         listing = self.read({"src/Api/Api.csproj": project(reference), "src/Core/Core.csproj": project()})
-        self.assertEqual(self.items(listing, "ProjectReference"), [("src/Api/Api.csproj", "src/Core/Core.csproj", "")])
+        self.assertEqual(self.items(listing, "ProjectReference"), [("src/Api/Api.csproj", "../Core/Core.csproj")])
         self.assertIn('Include="../Core/Core.csproj"', listing.project["src/Api/Api.csproj"])
         for target in ("../../../etc/x.csproj", "/etc/x.csproj", "Absent.csproj", "$(Evil).csproj", ""):
             with self.subTest(target=target):
@@ -92,7 +93,7 @@ class NuGet(TestCase):
         for value in ("$(Version)", "$([System.IO.File]::ReadAllText('/etc/passwd'))", "@(Items)", "%(Meta)", "", "evil", "1.0;2.0"):
             with self.subTest(value=value):
                 self.refused("not a plain value", project(package(version=value)))
-        for name in ("$(Name)", "a;b", "", "../a", "a b"):
+        for name in ("$(Name)", "a;b", "", "../a", "a b", "-a", "_a"):
             with self.subTest(name=name):
                 self.refused("not a plain value", project(package(name=name)))
         self.refused("not a plain value", project(properties="<TargetFramework>$(Evil)</TargetFramework>"))
@@ -116,7 +117,7 @@ class NuGet(TestCase):
             "<TargetFramework>mark5</TargetFramework><RuntimeIdentifiers>mark6;mark7</RuntimeIdentifiers>"))
         marks = set(re.findall("mark[0-9]", str(listing.project)))
         self.assertEqual(marks, {f"mark{number}" for number in (1, 2, 3, 5, 6, 7)})
-        self.assertEqual(marks, set(re.findall("mark[0-9]", str(listing.items))))
+        self.assertEqual(marks, set(re.findall("mark[0-9]", str(rows(listing.project)))))
 
     def test_two_projects_in_one_directory(self):
         self.refused("share a lock file", {"A.csproj": project(), "B.csproj": project()})

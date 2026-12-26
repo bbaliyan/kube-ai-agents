@@ -4,13 +4,14 @@ A retry of an earlier job can replace the file, so the digest comes from the inp
 change after the start. Each job after the approval computes the digest again and compares.
 """
 
+import difflib
 import hashlib
 import json
-from collections import Counter
 
 from . import maven, npm, nuget, settings
 from .data import parse_json
 from .errors import Refused
+from .listing import rows
 from .package_files import MAX_LOCK_BYTES, MAX_LOCKS_BYTES, MAX_MANIFEST_BYTES, STACKS, name_of, read_files
 
 FILE, LOCKS = "list/request.json", "list/lock-files.tar"
@@ -30,39 +31,25 @@ def make(repo, stack, task, base, commit, agent_commit):
     """`commit` holds the files. `agent_commit` is the name that the agent and a person know."""
     manifests = read_files(repo, commit, STACKS[stack][0], MAX_MANIFEST_BYTES)
     listing = TOOLS[stack].read(manifests)
-    notes, before = listing.notes, []
+    notes, before = listing.notes, {}
     try:
-        before = TOOLS[stack].read(read_files(repo, base, STACKS[stack][0], MAX_MANIFEST_BYTES)).items
+        before = TOOLS[stack].read(read_files(repo, base, STACKS[stack][0], MAX_MANIFEST_BYTES)).project
     except Refused:
         notes = [*notes, "the manifests of the base commit are not readable for this step, so each entry counts as new"]
     return {
         "stack": stack, "task": task, "commit": agent_commit, "base": base,
         "manifests": name_of(manifests), "locks": name_of(locks_of(repo, base, stack)),
-        "packages": _compared(listing.items, before), "removed": _removed(listing.items, before),
-        "notes": notes, "project": listing.project,
+        "changes": changes(before, listing.project), "notes": notes, "project": listing.project,
     }
 
 
-def _key(item):
-    return item["file"], item["kind"], item["name"]
-
-
-def _compared(items, before):
-    """Each item with its difference to the base commit."""
-    old = {_key(item): item["version"] for item in before}
-    same = Counter((*_key(item), item["version"]) for item in before)
-    result = []
-    for item in items:
-        full = (*_key(item), item["version"])
-        change = "" if same[full] else f"was {old[_key(item)]}" if _key(item) in old else "new"
-        same[full] -= 1
-        result.append(item | {"change": change})
-    return result
-
-
-def _removed(items, before):
-    now = {_key(item) for item in items}
-    return [item for item in before if _key(item) not in now]
+def changes(before, now):
+    """The difference of the rows, as a diff. So a row that moved is there too, because Maven looks at the order."""
+    before, now, found = rows(before), rows(now), []
+    for kind, first, last, start, end in difflib.SequenceMatcher(None, before, now, autojunk=False).get_opcodes():
+        if kind != "equal":
+            found += [["removed", *row] for row in before[first:last]] + [["added", *row] for row in now[start:end]]
+    return found
 
 
 def encode(request):
@@ -74,14 +61,17 @@ def digest_of(data):
 
 
 def table(request):
-    """The request for a person. The changes come first."""
-    rows = [(item["change"], item["kind"], item["name"], item["version"], item["file"]) for item in request["packages"]]
-    rows.sort(key=lambda row: not row[0])
-    rows += [("removed", item["kind"], item["name"], item["version"], item["file"]) for item in request["removed"]]
-    rows = [("CHANGE", "KIND", "NAME", "VERSION", "FILE"), *rows]
-    widths = [min(60, max(len(row[column]) for row in rows)) for column in range(5)]
-    lines = ["  ".join(text.ljust(width) for text, width in zip(row, widths)).rstrip() for row in rows]
-    return "\n".join([*lines, *(f"Note: {note}" for note in request["notes"])])
+    """The request for a person: what differs from the base commit, and then the whole list."""
+    changed = [("CHANGE", "FILE", "ENTRY", "VALUE"), *request["changes"]] if request["changes"] else [("Nothing differs from the base commit.",)]
+    return "\n".join([
+        *_columns(changed), "", *_columns([("FILE", "ENTRY", "VALUE"), *rows(request["project"])]),
+        *(f"Note: {note}" for note in request["notes"])])
+
+
+def _columns(lines):
+    # No value has two spaces in a row, so the columns are clear.
+    widths = [max(map(len, column)) for column in zip(*lines)]
+    return ["  ".join(text.ljust(width) for text, width in zip(line, widths)).rstrip() for line in lines]
 
 
 def approved_digest():

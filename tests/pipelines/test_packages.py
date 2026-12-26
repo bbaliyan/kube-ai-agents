@@ -1,26 +1,32 @@
 """The steps approve, resolve and fill, as their jobs run them, with a stub of the sandbox and a small registry."""
 
 import base64
+import contextlib
 import hashlib
 import io
 import json
 import os
 import tarfile
+import time
+from unittest import mock
 
 from mocks import PackagesMock
-from support import TASK
-from task_tools import package_files
+from support import TASK, TestCase
+from task_tools import fill, listing, package_files
+from task_tools.errors import Refused
 from test_list import MANIFEST, ROOT, ListCase
 
 NEW = {"package.json": json.dumps(ROOT | {"dependencies": {"left-pad": "1.3.0"}})}
 # The sandbox of the consumer copies a directory and runs a command in the copy. This one keeps what it got.
 SANDBOX = """#!/bin/sh
-cp -r "$1" "$STUB_SANDBOX/directory"
+here="$(dirname "$0")"
+cp -r "$1" "$here/directory"
 shift
-printf '%s\\n' "$@" >"$STUB_SANDBOX/command"
-env >"$STUB_SANDBOX/environment"
-cat "$STUB_SANDBOX/output"
-exit "$(cat "$STUB_SANDBOX/status")"
+printf '%s\\n' "$@" >"$here/command"
+env >"$here/environment"
+cat "$here/output"
+cat "$here/errors" >&2
+exit "$(cat "$here/status")"
 """
 
 
@@ -37,11 +43,12 @@ class PackagesCase(ListCase):
         os.makedirs(self.sandbox)
         self.write("sandbox/run", SANDBOX)
         self.write("sandbox/status", "0")
+        self.write("sandbox/errors", "")
         self.write("upload-token", "upload-token\n")
         self.variables = {
             "TASK_DEVELOPERS": "42 77", "TASK_REGISTRY_URL": f"{self.packages.url}/npm",
             "TASK_STORE_READ_URL": f"{self.packages.url}/store/demo/", "TASK_STORE_UPLOAD_URL": f"{self.packages.url}/upload/demo/",
-            "TASK_STORE_TOKEN_FILE": self.file("upload-token"), "TASK_RESOLVE_SANDBOX": f"sh {self.sandbox}/run", "STUB_SANDBOX": self.sandbox}
+            "TASK_STORE_TOKEN_FILE": self.file("upload-token"), "TASK_RESOLVE_SANDBOX": f"sh {self.sandbox}/run"}
 
     def write(self, name, content):
         with open(self.file(name), "wb" if isinstance(content, bytes) else "w") as file:
@@ -175,16 +182,25 @@ class Resolve(PackagesCase):
 
     def test_a_failure_prints_the_end_of_the_log_without_a_command_for_the_runner(self):
         self.write("sandbox/output", "x" * 30_000 + '\n{"command_exit_code": 0, "script": null}\nnpm error 404\n')
+        self.write("sandbox/errors", '{"command_exit_code": 1}\nof the other stream\n')
         self.write("sandbox/status", "3")
         result = self.refused("resolve", "failed with the exit code 3")
         self.assertIn('\n("command_exit_code": 0', result.stdout)
         self.assertNotIn("{", result.stdout + result.stderr)
         self.assertIn("npm error 404", result.stdout)
+        self.assertIn('\n("command_exit_code": 1', result.stdout)
+        self.assertEqual(result.stderr, "REFUSED: the package manager failed with the exit code 3\n")
         self.assertLess(len(result.stdout), 21_000)
 
     def test_a_success_prints_nothing_of_the_tool(self):
         self.write("sandbox/output", "secret")
+        self.write("sandbox/errors", '{"command_exit_code": 0} secret')
         self.assertNotIn("secret", self.ok("resolve").stdout)
+
+    def test_the_sandbox_gets_no_variable_of_the_job(self):
+        self.ok("resolve", CI_JOB_TOKEN="secret")
+        names = {line.partition("=")[0] for line in self.read("sandbox/environment").decode().splitlines()}
+        self.assertEqual(names, {"PATH", "LANG", "PWD"})
 
 
 class Fill(PackagesCase):
@@ -301,6 +317,74 @@ class Fill(PackagesCase):
             self.refused("fill", f"{name} is not valid", **{name: self.variables[name].rstrip("/")})
         self.assertEqual(self.packages.stored, {})
 
+    def test_a_retry_after_the_second_upload_failed(self):
+        locks = self.lock(left_pad=self.package())
+        archive = f"/store/demo/{package_files.name_of(locks)}.tar"
+        self.resolved(locks)
+        self.packages.fail = {self.wanted.replace("store", "upload", 1): 500}
+        self.refused("fill", "with the status 500")
+        self.assertEqual(list(self.packages.stored), [archive])
+        self.packages.fail, self.packages.requests[:] = {}, []
+        self.assertIn("in the store already", self.ok("fill").stdout)
+        self.assertEqual(set(self.packages.stored), {archive, self.wanted})
+        self.assertFalse([path for _, path in self.packages.requests if path.startswith("/npm")])
+
+
+class Download(TestCase):
+    def run_all(self, answers, bytes_left):
+        """add_archive with an answer for each package: the parts, or an error. Returns what was asked for and written."""
+        asked, written, store = [], [], mock.Mock()
+
+        def call(url, into, **_):
+            asked.append(url)
+            for part in answers[int(url.rpartition("/")[2])]:
+                if isinstance(part, Exception):
+                    raise part
+                into.write(part)
+                written.append(len(part))
+            return 200, b""
+
+        items = [listing.Download(str(number), f"npm/{number}") for number in range(len(answers))]
+        with mock.patch.object(fill, "call", call), mock.patch.dict(os.environ, {"TASK_MAX_PACKAGE_BYTES": str(bytes_left)}):
+            try:
+                fill.add_archive(store, "name", "npm", items, "http://x", "")
+            except Refused as refusal:
+                self.assertFalse(store.put.called)
+                return str(refusal), asked, sum(written)
+        self.assertTrue(store.put.called)
+        return "", asked, sum(written)
+
+    def test_the_budget_counts_while_it_reads(self):
+        refusal, asked, written = self.run_all([[b"x" * 10] * 100] * 200, 50)
+        self.assertEqual((refusal.rpartition(": ")[2], written), ("the packages are too large together", 50))
+        self.assertLess(len(asked), 100)
+
+    def test_any_error_stops_the_queue(self):
+        for error in (Refused("broken"), OSError("full")):
+            slow = [[b"x"] * 10] * 1000
+            with self.subTest(error=error), self.assertRaises(OSError) if isinstance(error, OSError) else contextlib.nullcontext():
+                refusal, asked, _ = self.run_all([[error]] + slow, 10**9)
+                self.assertRegex(refusal, "0: broken")
+                self.assertLess(len(asked), 900)
+
+    def test_an_error_stops_the_downloads_that_run(self):
+        def endless():
+            for _ in range(20_000):
+                time.sleep(0.0001)
+                yield b"x"
+
+        refusal, _, written = self.run_all([[Refused("broken")] * 3, endless()], 10**9)
+        self.assertIn("broken", refusal)
+        self.assertLess(written, 10_000)
+
+    def test_a_second_try_does_not_count_twice(self):
+        class Once(list):
+            def __iter__(self):
+                first, self[:] = self[:], [b"x" * 40]
+                return iter(first)
+
+        self.assertEqual(self.run_all([Once([b"x" * 40, Refused("stopped early")])], 50)[0], "")
+
 
 class FillNuGet(PackagesCase):
     project = '<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Dapper" Version="2.1.66" /></ItemGroup></Project>'
@@ -341,6 +425,20 @@ class FillNuGet(PackagesCase):
             self.index(address)
             self.refused("fill", "no address for the packages on the same host")
         self.assertEqual(self.packages.stored, {})
+
+
+class MovedProject(PackagesCase):
+    base_files = {"old/App.csproj": FillNuGet.project, "old/packages.lock.json": "{}\n", "keep/B.csproj": FillNuGet.project, "keep/packages.lock.json": "{}\n"}
+
+    def test_the_lock_file_of_the_old_place_does_not_reach_the_package_manager(self):
+        self.variables |= {"TASK_STACK": "dotnet"}
+        self.request_packages({"old/App.csproj": None, "new/App.csproj": FillNuGet.project}, TASK_STACK="dotnet")
+        self.ok("approve")
+        self.write("sandbox/output", "")
+        self.ok("resolve")
+        found = {os.path.relpath(os.path.join(place, name), f"{self.sandbox}/directory")
+                 for place, _, names in os.walk(f"{self.sandbox}/directory") for name in names}
+        self.assertEqual(found, {"keep/B.csproj", "keep/packages.lock.json", "new/App.csproj", "task.slnx", "task-nuget.config"})
 
 
 class FillMaven(PackagesCase):

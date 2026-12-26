@@ -7,6 +7,7 @@ import time
 from support import TestCase
 from task_tools import npm
 from task_tools.errors import Refused
+from task_tools.listing import rows
 
 
 class Npm(TestCase):
@@ -22,21 +23,21 @@ class Npm(TestCase):
         for wanted in ("1.2.3", "^3.0.0", "~5.8.0", ">=1 <2", ">= 1.2 < 2", "3.x", "*", "1.2.3-rc.1", "1.x || >=2.5.0 || 5.0.0 - 7.2.3", "=1.0.0", "v1"):
             with self.subTest(wanted=wanted):
                 listing = self.read({"dependencies": {"left-pad": wanted}})
-                self.assertIn({"file": "package.json", "kind": "dependencies", "name": "left-pad", "version": wanted}, listing.items)
+                self.assertEqual(rows(listing.project), [("package.json", "dependencies / left-pad", wanted)])
                 self.assertEqual(json.loads(listing.project["package.json"]), {"dependencies": {"left-pad": wanted}})
 
     def test_the_four_kinds_and_scoped_names(self):
         for kind in ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies"):
             listing = self.read({kind: {"@scope/a.b": "1.0.0"}})
-            self.assertEqual([(item["kind"], item["name"]) for item in listing.items[1:]], [(kind, "@scope/a.b")])
+            self.assertEqual(rows(listing.project), [("package.json", f"{kind} / @scope/a.b", "1.0.0")])
 
     def test_overrides(self):
         overrides = {"a": "1.1.1", "b@^2": {".": "2.0.1", "c": {"d": "6.x"}}, "e": "$e"}
         listing = self.read({"dependencies": {"e": "1"}, "overrides": overrides})
         self.assertEqual(json.loads(listing.project["package.json"])["overrides"], overrides)
         self.assertEqual(
-            [(item["name"], item["version"]) for item in listing.items if item["kind"] == "overrides"],
-            [("a", "1.1.1"), ("b@^2", ""), ("b@^2 > b", "2.0.1"), ("b@^2 > c", ""), ("b@^2 > c > d", "6.x"), ("e", "$e")])
+            [(place.removeprefix("overrides / "), value) for _, place, value in rows(listing.project)][1:],
+            [("a", "1.1.1"), ("b@^2 / .", "2.0.1"), ("b@^2 / c / d", "6.x"), ("e", "$e")])
         for bad in ({"a": "git+https://x.test/a"}, {"a": {"b": "file:../x"}}, {"a b": "1"}, {"a@latest": "1"}, {"a": "$b c"}, {"a": 1}):
             with self.subTest(bad=bad):
                 self.refused("package.json", {"overrides": bad})
@@ -52,7 +53,7 @@ class Npm(TestCase):
                                 **{"packages/lib": lib, "apps/web": {"name": "web"}, "packages/lib/deep": {}, "other": {}})
             self.assertEqual(set(listing.project), {"package.json", "packages/lib/package.json", "apps/web/package.json"})
             self.assertEqual(json.loads(listing.project["packages/lib/package.json"]), lib)
-            self.assertIn(("packages/lib/package.json", "zod"), [(item["file"], item["name"]) for item in listing.items])
+            self.assertIn(("packages/lib/package.json", "dependencies / zod", "^3"), rows(listing.project))
             self.assertEqual([note.split()[0] for note in listing.notes], ["other/package.json", "packages/lib/deep/package.json"])
 
     def test_a_workspace_that_is_refused(self):
@@ -66,13 +67,13 @@ class Npm(TestCase):
         for source in (
             "git+https://example.test/evil.git", "git@example.test:a/b.git", "someone/evil", "github:someone/evil",
             "https://example.test/evil.tgz", "file:../evil", "link:../evil", "npm:other@1.0.0", "workspace:*", "latest", "", "1.0.0 evil",
-            "1.0.0\n", "$(id)", "../evil", None, 1, ["1.0.0"], "1" * 300,
+            "1.0.0\n", ">=1  <2", "$(id)", "../evil", None, 1, ["1.0.0"], "1" * 300,
         ):
             with self.subTest(source=source):
                 self.refused("is not a version of the registry", {"dependencies": {"evil": source}})
 
     def test_a_name_that_is_refused(self):
-        for name in ("", ".", "../a", "a/b", "@a", "@a/b/c", "a b", "http://x", "a\n", "ä", "a" * 215):
+        for name in ("", ".", "../a", "a/b", "@a", "@a/b/c", "a b", "-a", "@-a/b", "http://x", "a\n", "ä", "a" * 215):
             with self.subTest(name=name):
                 self.refused("is not a name of the registry", {"dependencies": {name: "1.0.0"}})
 
@@ -89,7 +90,7 @@ class Npm(TestCase):
             "overrides": {"mark6@1.0.0-mark7": {"mark8": "1.0.0-mark9"}}, "workspaces": ["mark10/*"]})
         marks = set(re.findall("mark[0-9]+", str(listing.project)))
         self.assertEqual(marks, {f"mark{number}" for number in range(1, 11)} - {"mark3"})
-        self.assertEqual(marks, set(re.findall("mark[0-9]+", str(listing.items))))
+        self.assertEqual(marks, set(re.findall("mark[0-9]+", str(rows(listing.project)))))
 
     def test_a_file_that_is_not_plain_json(self):
         for data in (b'{"dependencies": {"a": "1"}, "dependencies": {"b": "2"}}', b"[" * 200_000, b'{"a": NaN}', b"\xff", b"", b"[]", b"{} x"):

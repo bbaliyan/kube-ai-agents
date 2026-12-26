@@ -161,7 +161,7 @@ An agent cannot add a package alone, because no package manager can run on a fil
 ### Approve the packages of a task
 
 1. Start the pipeline with the action `packages` and the ID of the task. Leave `approve` empty.
-2. Open the job `list` and read the table. Changes come first. No name was looked up so far.
+2. Open the job `list` and read both tables: what differs from the base commit, and the whole list. No name was looked up so far.
 3. Copy the digest that the job prints.
 4. To approve, start the same pipeline again with this digest in `approve`.
 5. When the job `fill` passes, tell the agent to run `task-deps pull` and to commit the lock files.
@@ -200,7 +200,11 @@ If the name of a request is taken in the store, an approved run made these lock 
 |---|---|---|---|
 | npm | Numbers with `^`, `~`, `>=1 <2`, `3.x` and `*`. The four kinds of dependencies, `overrides` and workspaces | A Git, URL, file or alias source. A tag such as `latest`. A workspace outside the repo | Scripts, `.npmrc` and every other field |
 | NuGet | `PackageReference`, `ProjectReference`, `Directory.Packages.props`, `Directory.Build.props`, and the SDKs `Microsoft.NET.Sdk`, `.Web`, `.Razor` and `.Worker` | An SDK from a package. A condition on a reference. A property or a function of MSBuild in a name or a version | Targets, imports, `nuget.config`, `global.json` |
-| Maven | A parent, modules, a BOM, managed versions, exclusions, plugins and their dependencies. A property of a POM of the repo in a version | A repository, an extension, a system path, a SNAPSHOT from outside the repo, a property that no POM sets | Profiles, the configuration and the executions of plugins, `.mvn/` |
+| Maven | A parent, modules, a BOM, managed versions, exclusions, plugins and their dependencies. A property in a version, and `${project.groupId}` in a name | A repository, an extension, a system path, a SNAPSHOT from outside the repo, a property that neither the POM nor its parents in the repo set | Profiles, the configuration and the executions of plugins, `.mvn/` |
+
+The tables come from the files that *resolve* gets, so they show every value. For Maven, *list* writes the value in place of each property. A property with a name that ends with `.version` and a number as its value is also copied, because it can replace a version of a parent from the registry.
+
+If a module sets a property that its parent uses for a version, the parent keeps its own value. Then the offline build can miss a file.
 
 What is not copied has no effect in *resolve*. If the build needs it to find a package, the offline build fails and names the package. For Maven, add an artifact that only a plugin configuration names as a dependency of this plugin.
 
@@ -248,11 +252,20 @@ The store must answer a GET and a HEAD without a login, with 200 or 404. It must
 *resolve* starts `<resolve-sandbox> <directory> bash -c <script>`. The sandbox comes from you, for example as a mounted script. It must:
 
 - copy the directory and run the command in the copy, as a user with no right to read the files of the job
-- pass no variable of the job. `HOME` and `TMPDIR` must be directories that the command can write
+- set `HOME` and `TMPDIR` to directories that the command can write
 - keep the network of the pod, and let the command read `/proc`
 - write the output of the command to its own output, and end with the exit code of the command
 
+It gets only the variables `PATH` and `LANG`. If it needs another one, put it in the input: `env NAME=value bash /path/to/sandbox.sh`.
+
 *resolve* does not read this output. *fill* verifies the lock files in it as hostile data.
+
+### Test with the real package managers
+
+`make test-packages` takes a sample project of each stack from the list to a build without a network. It needs Docker and the public registries, so CI does not run it. Run it in these cases:
+
+- You change a module of a stack, *resolve* or *fill*.
+- The image of a stack gets a new release of npm, .NET or Maven.
 
 ### What a job prints
 

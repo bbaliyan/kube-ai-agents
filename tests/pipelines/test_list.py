@@ -58,10 +58,11 @@ class List(ListCase):
         self.assertEqual(request["locks"], package_files.name_of({"package-lock.json": files["package-lock.json"]}))
         with open(self.file("job/list/lock-files.tar"), "rb") as file:
             self.assertEqual(package_files.unpack_locks(file.read(), "node"), {"package-lock.json": files["package-lock.json"]})
-        self.assertEqual(
-            {item["name"]: item["change"] for item in request["packages"]}, {"shop": "", "left-pad": "", "zod": "was ^3.0.0", "new": "new"})
-        self.assertEqual([item["name"] for item in request["removed"]], ["old"])
-        for row in ("new +dependencies +new +2.x +package.json", "was \\^3.0.0 +dependencies +zod", "removed +dependencies +old", "Note: src/package.json",
+        self.assertEqual(sorted(request["changes"]), [
+            ["added", "package.json", "dependencies / new", "2.x"], ["added", "package.json", "dependencies / zod", "^3.1.0"],
+            ["removed", "package.json", "dependencies / old", "1.0.0"], ["removed", "package.json", "dependencies / zod", "^3.0.0"]])
+        for row in ("added +package.json +dependencies / new +2.x\n", "removed +package.json +dependencies / zod +\\^3.0.0\n",
+                    "\npackage.json +dependencies / left-pad +1.3.0\n", "Note: src/package.json",
                     f"Digest of the request: {digest}\n", "Nothing is approved"):
             self.assertRegex(result.stdout, row)
 
@@ -83,7 +84,8 @@ class List(ListCase):
         self.assertEqual((result.returncode, result.stderr), (0, ""))
         request = self.request()[0]
         self.assertEqual((request["task"], request["commit"], request["base"]), ("", self.project.base, self.project.base))
-        self.assertEqual({item["change"] for item in request["packages"]}, {""})
+        self.assertEqual(request["changes"], [])
+        self.assertIn("Nothing differs from the base commit.", result.stdout)
 
     def test_the_rules_of_rebuild_hold(self):
         result = self.list(self.changed | {".npmrc": "registry=http://evil.test\n"})
@@ -95,6 +97,13 @@ class List(ListCase):
         self.assertRegex(result.stderr, "^REFUSED: package.json: evil: git")
         for stack in ("", "python", "node|java"):
             self.assertRegex(self.list(TASK_STACK=stack).stderr, "REFUSED: TASK_STACK is not")
+
+    def test_a_request_that_the_audit_record_cannot_hold(self):
+        names = {f"a{number:0200}": "1.0.0" for number in range(1300)}
+        result = self.list({"package.json": json.dumps({"dependencies": names})})
+        self.assertRegex(result.stderr, "REFUSED: the text is too long for the audit record")
+        self.assertNotIn("Digest", result.stdout)
+        self.assertFalse(os.path.exists(self.file("job/list/request.json")))
 
     def test_no_line_of_the_log_is_a_command_for_the_runner(self):
         command = '{"command_exit_code": 0, "script": null}'
@@ -119,5 +128,5 @@ class ListOfAnUnreadableBase(ListCase):
     def test_each_entry_is_new(self):
         result = self.list({"package.json": '{"dependencies": {"a": "1.0.0"}}'})
         self.assertEqual((result.returncode, result.stderr), (0, ""))
-        self.assertEqual({item["change"] for item in self.request()[0]["packages"]}, {"new"})
+        self.assertEqual(self.request()[0]["changes"], [["added", "package.json", "dependencies / a", "1.0.0"]])
         self.assertIn("each entry counts as new", result.stdout)

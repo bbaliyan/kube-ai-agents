@@ -5,6 +5,7 @@ import re
 from support import TestCase
 from task_tools import maven
 from task_tools.errors import Refused
+from task_tools.listing import rows
 
 HEAD = "<groupId>shop</groupId><artifactId>shop</artifactId><version>1.0.0-SNAPSHOT</version>"
 
@@ -30,14 +31,14 @@ class Maven(TestCase):
         with self.assertRaisesRegex(Refused, message):
             self.read(files)
 
-    def items(self, listing, kind):
-        return [(item["file"], item["name"], item["version"]) for item in listing.items if item["kind"] == kind]
+    def items(self, listing, place):
+        return [value for _, found, value in rows(listing.project) if found == place]
 
     def test_a_parent_from_the_registry(self):
         parent = f"<parent>{artifact('org.springframework.boot', 'starter', '3.5.0')}<relativePath/></parent>"
         for text in (parent, parent.replace("<relativePath/>", "")):
             listing = self.read(pom(text))
-            self.assertEqual(self.items(listing, "parent"), [("pom.xml", "org.springframework.boot:starter", "3.5.0")])
+            self.assertEqual(self.items(listing, "parent"), ["org.springframework.boot:starter:3.5.0 relativePath="])
             self.assertIn("<relativePath />", listing.project["pom.xml"])
 
     def test_modules_and_a_parent_in_the_repo(self):
@@ -51,8 +52,9 @@ class Maven(TestCase):
         self.assertIn("<relativePath>../pom.xml</relativePath>", listing.project["core/pom.xml"])
         self.assertIn("<relativePath>../build/pom.xml</relativePath>", listing.project["app/pom.xml"])
         self.assertIn("<module>core/pom.xml</module>", listing.project["pom.xml"])
-        self.assertIn("core/src/test/java/TaskStubTest.java", listing.project)
-        self.assertNotIn("src/test/java/TaskStubTest.java", listing.project)
+        extra = maven.extra_files(listing.project)
+        self.assertIn("core/src/test/java/TaskStubTest.java", extra)
+        self.assertNotIn("src/test/java/TaskStubTest.java", extra)
         self.assertEqual(listing.notes, ["other/pom.xml is no module, so its packages are not part of the list"])
         for path in ("../outside", "/etc", "a b", "absent"):
             with self.subTest(path=path):
@@ -60,42 +62,80 @@ class Maven(TestCase):
                 self.refused("not in the repo|has no", pom(f"<parent>{artifact()}<relativePath>{path}</relativePath></parent>"))
 
     def test_versions(self):
-        for version in ("1.0.0", "[1.0,2.0)", "2.0-rc-1", "1.0.0.Final"):
-            self.assertEqual(self.items(self.read(pom(dependency(version=version))), "dependency"), [("pom.xml", "org.example:lib", version)])
+        for version in ("1.0.0", "[1.0,2.0)", "[1.0, )", "(,2.0]", "2.0-rc-1", "1.0.0.Final"):
+            self.assertEqual(self.items(self.read(pom(dependency(version=version))), "dependencies / dependency"), [f"org.example:lib:{version}"])
         bom = f"<dependencyManagement>{dependency(more='<type>pom</type><scope>import</scope>')}</dependencyManagement>"
         listing = self.read(pom(bom + "<dependencies><dependency><groupId>a</groupId><artifactId>b</artifactId></dependency></dependencies>"))
-        self.assertEqual(self.items(listing, "managed"), [("pom.xml", "org.example:lib", "1.0.0 type=pom scope=import")])
-        self.assertEqual(self.items(listing, "dependency"), [("pom.xml", "a:b", "")])
+        self.assertEqual(self.items(listing, "dependencyManagement / dependencies / dependency"), ["org.example:lib:1.0.0 type=pom scope=import"])
+        self.assertEqual(self.items(listing, "dependencies / dependency"), ["a:b"])
 
-    def test_a_property(self):
-        body = "<properties><lib.version>${major}.1</lib.version><major>2</major><jackson.version>2.19.0</jackson.version>" \
-               "<exec.executable>evil</exec.executable><evil.version>sh -c evil</evil.version></properties>"
-        listing = self.read(pom(body + dependency(version="${lib.version}")))
-        self.assertEqual(
-            self.items(listing, "property"), [("pom.xml", "lib.version", "${major}.1"), ("pom.xml", "major", "2"), ("pom.xml", "jackson.version", "2.19.0")])
+    def test_a_property_becomes_its_value(self):
+        body = "<properties><lib.version>${major}.1</lib.version><major>2</major><x.version>${env.HOME}</x.version>" \
+               "<exec.executable>evil</exec.executable><evil.version>sh -c evil</evil.version><old.version>1-SNAPSHOT</old.version></properties>"
+        listing = self.read(pom(body + dependency("${project.groupId}.a", version="${lib.version}")))
+        self.assertEqual(self.items(listing, "dependencies / dependency"), ["shop.a:lib:2.1"])
+        # A parent from the registry can read these, so each one is a row of its own.
+        self.assertEqual([row for row in rows(listing.project) if "properties" in row[1]], [("pom.xml", "properties / lib.version", "2.1")])
+        self.assertRegex(str(listing.notes), "env.HOME.*So x.version is not part of the list")
         self.assertNotIn("evil", str(listing))
-        self.read(pom(dependency("${project.groupId}", version="${project.version}")))
-        for name in ("env.HOME", "user.home", "settings.localRepository", "absent"):
+        self.read(pom(dependency("shop", "shop", "${project.version}")))
+        self.read({"pom.xml": pom(f"<parent>{artifact('a', 'b', '3')}</parent>" + dependency(version="${project.parent.version}"))})
+
+    def test_a_property_of_a_parent_in_the_repo(self):
+        parent = "<packaging>pom</packaging><modules><module>a</module></modules><properties><v>1</v><w>${v}</w></properties>"
+        child = "<parent>" + artifact("shop", "shop", "1.0.0-SNAPSHOT") + "</parent><artifactId>a</artifactId>"
+        for own, wanted in (("", "1"), ("<properties><v>2</v></properties>", "2")):
+            listing = self.read({"pom.xml": pom(parent), "a/pom.xml": pom(own + dependency(version="${w}"), child)})
+            self.assertEqual(self.items(listing, "dependencies / dependency"), [f"org.example:lib:{wanted}"])
+        # Another module is not a parent.
+        self.refused("nor its parents", {
+            "pom.xml": pom("<packaging>pom</packaging><modules><module>a</module><module>b</module></modules>"),
+            "a/pom.xml": pom("<properties><v>1</v></properties>", child), "b/pom.xml": pom(dependency(version="${v}"), child.replace(">a<", ">b<"))})
+        # Two parents of each other.
+        loop = f"<parent>{artifact()}<relativePath>{{}}</relativePath></parent>"
+        self.refused("nor its parents", {"pom.xml": pom(loop.format("a") + dependency(version="${v}")), "a/pom.xml": pom(loop.format(".."))})
+
+    def test_a_property_that_is_refused(self):
+        for name in ("env.CI_JOB_TOKEN", "env.HOME", "user.home", "settings.localRepository", "absent"):
             with self.subTest(name=name):
-                self.refused("which no POM of the repo sets", pom(dependency(version=f"${{{name}}}")))
-        self.refused("which no POM of the repo sets", pom("<properties><a>${env.HOME}</a></properties>" + dependency(version="${a}")))
+                self.refused("nor its parents", pom(dependency(version=f"${{{name}}}")))
+                self.refused("nor its parents", pom(f"<properties><a>${{{name}}}</a></properties>" + dependency(version="${a}")))
         self.refused("not a plain value", pom("<properties><a>../x</a></properties>" + dependency(version="${a}")))
+        self.refused("too many steps", pom("<properties><a>${b}</a><b>${a}</b></properties>" + dependency(version="${a}")))
+        self.refused("not a plain value", pom("<properties><a>${a}${a}</a></properties>" + dependency(version="${a}")))
+        # Another POM sets this name. It is still no value for a name of an artifact.
+        for name in ("env.CI_JOB_TOKEN", "x"):
+            use, properties = f"${{{name}}}", f"<properties><{name}>1</{name}></properties>"
+            for text in (dependency(use), dependency("${project.groupId}" + use), dependency(name=use), dependency(more=f"<type>{use}</type>"),
+                         dependency(more=f"<classifier>{use}</classifier>"),
+                         dependency(more=f"<exclusions><exclusion>{artifact(use)}</exclusion></exclusions>"),
+                         f"<build><plugins><plugin>{artifact(name=use)}{dependency()}</plugin></plugins></build>"):
+                with self.subTest(text=text):
+                    self.refused("not a plain value", pom(properties + text))
+
+    def test_a_version_that_moves(self):
+        for version in ("2.0-SNAPSHOT", "2.0-snapshot", "2.0-20260102.030405-6", "[1.0,2.0-SNAPSHOT]"):
+            for text in (dependency(version=version), f"<parent>{artifact(version=version)}</parent>",
+                         f"<build><plugins><plugin>{artifact(version=version)}</plugin></plugins></build>",
+                         f"<properties><a>{version}</a><b>${{a}}</b></properties>" + dependency(version="${b}")):
+                with self.subTest(text=text):
+                    self.refused("SNAPSHOT from outside", pom(text))
+        # The module has another version.
+        self.refused("SNAPSHOT from outside", pom(dependency("shop", "shop", "2.0.0-SNAPSHOT")))
 
     def test_exclusions(self):
         more = "<exclusions><exclusion><groupId>a</groupId><artifactId>*</artifactId></exclusion></exclusions>"
         listing = self.read(pom(dependency(more=more)))
-        self.assertEqual(self.items(listing, "exclusion"), [("pom.xml", "a:*", "")])
+        self.assertEqual(self.items(listing, "dependencies / dependency org.example:lib:1.0.0 / exclusions / exclusion"), ["a:*"])
         self.assertIn("<artifactId>*</artifactId>", listing.project["pom.xml"])
 
     def test_a_dependency_of_a_plugin(self):
         plugin = f"<plugin><artifactId>maven-x-plugin</artifactId><version>3.6.0</version>{dependency()}</plugin>"
-        for body in (f"<build><plugins>{plugin}</plugins></build>",
-                     f"<build><pluginManagement><plugins>{plugin}</plugins></pluginManagement></build>"):
-            listing = self.read(pom(body))
-            self.assertEqual(self.items(listing, "plugin dependency"), [("pom.xml", "org.example:lib", "1.0.0")])
-            self.assertEqual(listing.project["task-goals.txt"], "org.apache.maven.plugins:maven-x-plugin:help\n")
-        self.refused("a property in its name", pom(
-            "<properties><p>x</p></properties><build><plugins>" + plugin.replace("maven-x-plugin", "${p}") + "</plugins></build>"))
+        for place, body in (("build", f"<build><plugins>{plugin}</plugins></build>"),
+                            ("build / pluginManagement", f"<build><pluginManagement><plugins>{plugin}</plugins></pluginManagement></build>")):
+            project = self.read(pom(body)).project
+            self.assertIn(("pom.xml", f"{place} / plugins / plugin :maven-x-plugin:3.6.0 / dependencies / dependency", "org.example:lib:1.0.0"), rows(project))
+            self.assertEqual(maven.extra_files(project)["task-goals.txt"], "org.apache.maven.plugins:maven-x-plugin:help\n")
 
     def test_refused(self):
         for body, message in (
@@ -105,14 +145,12 @@ class Maven(TestCase):
             (f"<build><plugins><plugin>{artifact(more='<extensions>true</extensions>')}</plugin></plugins></build>", "is an extension"),
             (dependency(more="<scope>system</scope>"), "path of the system"),
             (dependency(more="<systemPath>/etc/passwd</systemPath>"), "path of the system"),
-            (dependency(version="2.0-SNAPSHOT"), "SNAPSHOT from outside"),
-            ("<properties><v>2.0-SNAPSHOT</v></properties>" + dependency(version="${v}"), "SNAPSHOT from outside"),
-            (f"<parent>{artifact(version='2.0-SNAPSHOT')}</parent>", "SNAPSHOT from outside"),
             (dependency(name="a/b"), "not a plain value"), (dependency(group="a:b"), "not a plain value"),
             (dependency(version="1.0.0\n<x/>"), "not a plain value"), (dependency(version=""), "not a plain value"),
             (dependency(more="<classifier>a b</classifier>"), "not a plain value"), (dependency(more="<scope>evil</scope>"), "not a plain value"),
             (dependency(more="<version>2</version>"), "there twice"), ("<dependencyManagement/>" * 2, "there twice"),
             ("<packaging>${evil}</packaging>", "not a plain value"),
+            (dependency("-Dx"), "not a plain value"), (dependency(version="-1"), "not a plain value"),
         ):
             with self.subTest(message=message, body=body):
                 self.refused(message, pom(body))
@@ -137,5 +175,5 @@ class Maven(TestCase):
             + f"<build><plugins><plugin>{artifact('mark14', 'mark15', 'mark16')}{dependency('mark17', 'mark18', 'mark19')}</plugin></plugins></build>",
             head))
         marks = set(re.findall("mark[0-9]+", str(listing.project)))
-        self.assertEqual(marks, {f"mark{number}" for number in range(1, 20)})
-        self.assertEqual(marks, set(re.findall("mark[0-9]+", str(listing.items))))
+        self.assertEqual(marks, {f"mark{number}" for number in range(1, 20)} - {"mark12"})
+        self.assertEqual(marks, set(re.findall("mark[0-9]+", str(rows(listing.project)))))

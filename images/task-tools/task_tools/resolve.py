@@ -23,6 +23,8 @@ from .package_files import MAX_LOCKS_BYTES, name_of, unpack_locks
 
 OUTPUT = "resolve/output"
 SHOWN_BYTES = 20_000
+# The sandbox gets nothing else, because the variables of a job hold its token.
+ENVIRONMENT = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
 
 # The lock files leave the sandbox as Base64 on its output, after the log of a tool that failed.
 START = """
@@ -83,12 +85,16 @@ def main():
     locks = unpack_locks(request.read_limited(request.LOCKS, 2 * MAX_LOCKS_BYTES), stack)
     if name_of(locks) != found["locks"]:
         raise Refused("the lock files of the base commit are not the ones of the request")
+    # A project that the change removes or moves leaves its lock file behind.
+    tool = request.TOOLS[stack]
+    locks = {path: locks[path] for path in tool.lock_files(found["project"]) & set(locks)}
     sandbox = settings.text("TASK_RESOLVE_SANDBOX", pattern=r"[A-Za-z0-9 ._/=-]+").split()
     os.makedirs("resolve", exist_ok=True)
     with tempfile.TemporaryDirectory() as directory, open(OUTPUT, "wb") as output:
-        write_files(directory, found["project"] | locks | registry_settings(stack, registry))
+        write_files(directory, found["project"] | tool.extra_files(found["project"]) | locks | registry_settings(stack, registry))
         script = f"set -euo pipefail\nexport LC_ALL=C.UTF-8 REGISTRY='{registry}'\n{START}{SCRIPTS[stack]}"
-        status = subprocess.run([*sandbox, directory, "bash", "-c", script], stdin=subprocess.DEVNULL, stdout=output).returncode
+        status = subprocess.run(
+            [*sandbox, directory, "bash", "-c", script], env=ENVIRONMENT, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT).returncode
     if status:
         with open(OUTPUT, "rb") as output:
             output.seek(max(0, os.path.getsize(OUTPUT) - SHOWN_BYTES))
