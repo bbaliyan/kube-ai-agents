@@ -377,13 +377,13 @@ The agent is not trusted. These rules hold also when a ticket or a file takes ov
 
 To add one:
 
-1. Make a hosted Python repository, a deploy token with only `read_repository` and an account that can only read the packages.
+1. Make a hosted Python repository (for another stack, a generic one), a deploy token with only `read_repository` and an account that can only read the packages.
 2. In the namespace of the instance, make the Secrets of `task.git`, `task.packages` and the model.
 3. In `task.modelTo`, name the model server. The gateway reaches no other address.
 4. In `task.accounts`, name the ServiceAccounts of the runners. Label the namespaces of the start and the clean-up runner with `ate.dev/api-access=true`. Do not set this label on the namespace of the publish runner. In `task.publishFrom`, name the Pods of the publisher. If you change the start or the clean-up account later, the old one keeps the role `editor` in Agent Substrate until you remove it. See "Correct an access policy" in the README of kube-agent-substrate.
 5. Point the DNS name `*.<baseHost>` at your ingress, with a certificate for it.
 
-For a repo in C#, TypeScript or Java, set `task.stack` to `dotnet`, `node` or `java`, and set the pin of its image in `images`. These stacks do not set up their package manager from `task.packages` yet, so leave it out.
+For a repo in C#, TypeScript or Java, set `task.stack` to `dotnet`, `node` or `java`, and set the pin of its image in `images`. In `task.packages.paths`, set one path: the directory of the [package archives](#package-archives) of this instance in a generic store.
 
 The pipeline reads what it needs to make an actor from the ConfigMap `<key>-task`: `template`, `egress-policy.yaml`, `image` and `model`.
 
@@ -883,7 +883,7 @@ Each directory of `images/` is one image, and `images/task-agent` is one image f
 |---|---|
 | `opencode-agent` | The workspace of an OpenCode session: OpenCode, `git`, `rg`, `jq`, `pdftotext`, `glab` and `kubectl`. It runs as user 10001 and serves the OpenCode web UI and API on port 4096, or on `OPENCODE_PORT`. |
 | `task-agent` | The workspace of a task: OpenCode, `git`, `rg`, `jq` and Python with `pip` and `uv`. It has glibc. It runs as user 10001, clones the repo of the task and serves the OpenCode API on port 4096, or on `OPENCODE_PORT`. |
-| `task-agent-dotnet`, `task-agent-node`, `task-agent-java` | The same workspace with another stack: the .NET SDK 10, Node 26 with `npm`, or the JDK 25 with Maven. Each is a stage of `images/task-agent`. |
+| `task-agent-dotnet`, `task-agent-node`, `task-agent-java` | The same workspace with another stack: the .NET SDK 10, Node 26 with `npm`, or the JDK 25 with Maven. Each is a stage of `images/task-agent`. They also have PostgreSQL 17, Chromium with its driver and `python3`. See [Package archives](#package-archives) and [Database and browser](#database-and-browser). |
 | `mock-mcp` | The MCP reference server `server-everything`, for tests. It serves Streamable HTTP on port 3001, at the path `/mcp`. |
 | `session-gate` | The session gate (see [Session gate](#session-gate)). It serves HTTP on port 8080. With the argument `task` it is the [task gate](#task-gate), and it holds the UI files of the same OpenCode release as `opencode-agent`. The build runs its unit tests, and it fails if it finds no UI files. |
 
@@ -907,7 +907,7 @@ The entrypoint of `task-agent` reads the name of the actor, `<task id>-<base com
 |---|---|
 | `TASK_REPOSITORY_URL` | Required. The http URL of the repo. |
 | `TASK_NAME_FILE` | Optional. The file with the name of the actor. The default is `/run/ate/actor/name`. |
-| `TASK_PACKAGE_URLS` | Optional, for Python only. The URLs of the Python repositories of a registry, with a space between them. The first one is the default index. The image adds `simple/`. |
+| `TASK_PACKAGE_URLS` | Optional. For Python, the URLs of the Python repositories of a registry, with a space between them. The first one is the default index. The image adds `simple/`. For another stack, the one URL of the directory of the package archives. |
 | `OPENCODE_CONTEXT_LENGTH`, `OPENCODE_OUTPUT_LENGTH` | Required. The limits of the model, in tokens. |
 
 - **Logins:** the image holds no credential. Git, OpenCode, `pip` and `uv` send a placeholder with each request, the first one included. The egress gateway of the actor replaces it.
@@ -915,8 +915,51 @@ The entrypoint of `task-agent` reads the name of the actor, `<task id>-<base com
 - **Bundle:** a Git hook writes the files of the branch `task` to the Git bundle `/workspace/repo/.task/bundle`, as one commit on top of the base commit. The commits of the agent are not in it. A branch that changes no file has no bundle. When the hook fails, there is no bundle, and the next commit makes it again. The same is true after some renames of the branch. If `.task` is not writable, the old bundle stays until the container starts again. The agent can break the hook, so a reader of the bundle must trust nothing in it. A tool that sets `core.hooksPath` turns the hook off.
 - **Clone:** the actor stops when the clone does not end in 90 seconds.
 - **Python packages:** a `uv.lock` holds the URLs of its registry. A lock file that names another host does not install.
-- **Limits of a stack:** there is no C compiler, no browser and no database in the images. The .NET image has only the runtime of its SDK.
-- **Another stack:** add a stage on `base` with its own `stack.sh`, before the stage of Python. Add its name to `STACKS` in the Makefile, and a sample project to `tests/task-stacks`.
+- **Limits of a stack:** there is no C compiler in the images. The Python image has no browser and no database. The .NET image has only the runtime of its SDK.
+- **Another stack:** add a stage on `services` with its own `stack.sh` and `TASK_STACK`, before the stage of Python. Add its files to `task-deps`, its name to `STACKS` in the Makefile, and a sample project to `tests/task-stacks`.
+
+### Package archives
+
+The stacks `dotnet`, `node` and `java` use no package registry. One archive holds every package that the lock files name, and the build tools read it offline from `/opt/deps`. The name of an archive is a hash of the lock files, so each commit gets its own packages.
+
+| Stack | Lock files | Manifests | Directory in the archive |
+|---|---|---|---|
+| `dotnet` | each `packages.lock.json` | each `*.csproj`, `*.fsproj` and `*.vbproj`, `Directory.Build.props` and `Directory.Packages.props` | `nuget/`, the `.nupkg` files |
+| `node` | each `package-lock.json` | each `package.json` | `npm/_cacache/content-v2/`, the content store of npm |
+| `java` | `.mvn/checksums/checksums.sha256` | each `pom.xml` | `m2/`, the layout of a Maven repository |
+
+- **Name of a set of files:** run `sha256sum` on the files, with paths from the root of the repo, in the order of the paths in the C locale. The name is the SHA-256 of that output. The files are the ones that Git tracks. A link, or a path with a backslash or a line break, has no name. `tests/task-stacks/archive-names.json` is a fixed example.
+- **`task-deps use`** gets `<name of the lock files>.tar` and unpacks it to `/opt/deps`. It does nothing if these packages are there already. The entrypoint runs it. If it fails or takes more than 20 seconds, the actor starts without the packages of the commit, and its log says so.
+- **`task-deps pull`** gets `requests/<name of the manifests>-<name of the lock files of the base commit>.tar` and the archive for the lock files in it. Then it adds these lock files to the Git index. The manifests must be committed. The archive of a request holds each lock file of the repo and nothing else. For a base commit without a lock file, the second name is the SHA-256 of an empty input.
+- **`TASK_DEPS_URL`** is the directory of the archives, with a `/` at the end. The entrypoint makes it from `TASK_PACKAGE_URLS`. Another user of the image, such as a build job, sets it.
+- **Messages:** `task-deps` prints no `{` and no line break of a path. A CI runner can take a JSON object in a log for a command.
+
+To build with the archive in a job, set `HOME` and `TMPDIR` first. Then read `/usr/local/share/task-agent/stack.sh` and run the command of the stack. `/opt/deps` can be read-only.
+
+| Stack | Command |
+|---|---|
+| `dotnet` | `dotnet test -m:1 -p:RestoreLockedMode=true -p:RestorePackagesWithLockFile=true -p:RestoreSources=/opt/deps/nuget` |
+| `node` | `npm ci`, and then the scripts of the repo |
+| `java` | `mvn -B -ntp verify` |
+
+These settings win over the ones of the repo:
+
+- **.NET:** a project can turn the locked mode off, and only an argument wins over a project. `-m:1` is for a job that cannot write to `/tmp`, because MSBuild puts the sockets of its other processes there. If a project has no lock file, the restore makes one and does not fail.
+- **npm:** `stack.sh` sets the cache and the offline mode. They win over `.npmrc`.
+- **Maven:** `stack.sh` sets the offline mode and the checksums in `MAVEN_ARGS`. They win over `.mvn/maven.config`, so the repo needs only the file with the checksums.
+
+A repo must have this:
+
+- **.NET:** set `RestorePackagesWithLockFile` in the projects. Remove `packageSourceMapping` from `nuget.config`, because the restore then fails with NU1100.
+- **Maven:** pin the version of each plugin.
+
+### Database and browser
+
+- **PostgreSQL:** `task-postgres <command>` starts an empty server on loopback, runs the command and stops the server. The command finds it in `PGHOST`, `PGPORT`, `PGUSER` and `DATABASE_URL`. It does not run as root. A signal stops the command and the server. After a KILL the server stays, and the next run says how to stop it. For a second server at the same time, set `PGPORT`.
+- **Chromium:** `CHROME_BIN` is its path. Start it headless with `--no-sandbox`, because the sandbox of Chromium needs rights that an actor does not have.
+- **SQL Server:** the image does not hold it, and `task-sqlserver` always fails with the reason.
+- **Containers:** none can start. `TASK_SANDBOX` is set, so a test can skip itself.
+- **User 64000** is there for a build sandbox. An actor runs as user 10001.
 
 To build an image and run its smoke test, run `make test-image-<name>` on a host with Docker. `make test-images` does it for each image.
 

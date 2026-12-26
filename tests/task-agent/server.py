@@ -11,6 +11,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 PACKAGES = Path("/srv/packages")
+# The archives of a stack, which tests/images/task-agent-stack.sh makes.
+DEPS = Path("/srv/stack/deps")
 # What the model does in answer to each message. The first two need an approval in the default config of OpenCode.
 STEPS = [
     "cat /etc/hostname && cd /tmp && pwd",
@@ -93,6 +95,8 @@ class Handler(BaseHTTPRequestHandler):
             return simple_index(self.path)
         if self.path.startswith("/repository/shop-pypi/packages/"):
             return 200, {}, (PACKAGES / Path(self.path).name).read_bytes()
+        if self.path.startswith("/repository/shop-deps/") and (archive := DEPS / self.path.split("/", 3)[3]).is_file():
+            return 200, {}, archive.read_bytes()
         return 404, {}, b""
 
     def never_end(self, chunk):

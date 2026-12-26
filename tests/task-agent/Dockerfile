@@ -12,5 +12,6 @@ RUN git config --global init.defaultBranch main \
  && git clone --quiet --bare /tmp/work /srv/git/group/shop.git \
  && git rev-parse HEAD~1 >/srv/base \
  && git clone --quiet --bare /tmp/work /srv/git/group/default-task.git \
- && git -C /srv/git/group/default-task.git branch -m main task
+ && git -C /srv/git/group/default-task.git branch -m main task \
+ && ln -s /srv/stack/git /srv/git/group/stack.git
 CMD ["python3", "-u", "/server.py"]

@@ -3,7 +3,8 @@
 #
 # The stage base holds what every stack needs. Each stack is one more stage on
 # base, with its tools and nothing else, and one image: task-agent-<stage>. Python
-# is the last stage, so it is the default, and its image is task-agent.
+# is the last stage, so it is the default, and its image is task-agent. The other
+# stacks share the stage services, so a node pulls the database and the browser once.
 #
 # The base is Debian, because some tools of a stack expect glibc. OpenCode is the
 # glibc build of the version in images/opencode-agent. A test compares the two.
@@ -45,8 +46,23 @@ WORKDIR /workspace
 EXPOSE 4096
 ENTRYPOINT ["task-agent"]
 
+# PostgreSQL, Chromium and the archive of the packages, for each stack but Python.
+# User 64000 runs the build of a branch in the sandbox of the pipeline, which needs
+# setpriv and unshare of the base and python3. initdb needs a name for its user.
+FROM base AS services
+USER root
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends chromium chromium-driver postgresql-17 python3 \
+ && rm -rf /var/lib/apt/lists/* /var/lib/postgresql/17 \
+ && useradd --uid 64000 --user-group --no-create-home sandbox \
+ && install -d -o agent -g agent /opt/deps
+COPY --chmod=0755 services/task-deps services/task-postgres services/task-sqlserver /usr/local/bin/
+COPY services/settings.sh /usr/local/share/task-agent/settings.sh
+RUN --mount=source=services,target=/services cat /services/AGENTS.md >>/home/agent/.config/opencode/AGENTS.md
+
 # The entrypoint reads stack.sh of the stack, which holds the settings of its tools.
-FROM base AS dotnet
+FROM services AS dotnet
+ENV TASK_STACK=dotnet
 LABEL org.opencontainers.image.description="The workspace of a task: OpenCode, Git and the .NET SDK"
 USER root
 # The libraries that .NET loads at run time: ICU, Kerberos and OpenSSL.
@@ -58,7 +74,8 @@ COPY dotnet/stack.sh /usr/local/share/task-agent/stack.sh
 RUN ln -s /usr/share/dotnet/dotnet /usr/share/dotnet/dnx /usr/local/bin/ && dotnet --list-sdks
 USER 10001:10001
 
-FROM base AS node
+FROM services AS node
+ENV TASK_STACK=node
 LABEL org.opencontainers.image.description="The workspace of a task: OpenCode, Git and Node with npm"
 USER root
 RUN apt-get update \
@@ -71,17 +88,18 @@ COPY node/stack.sh /usr/local/share/task-agent/stack.sh
 RUN rm /usr/local/bin/docker-entrypoint.sh && node --version && npm --version
 USER 10001:10001
 
-FROM base AS java
+FROM services AS java
+ENV TASK_STACK=java
 LABEL org.opencontainers.image.description="The workspace of a task: OpenCode, Git and a JDK with Maven"
 USER root
 # Java draws text with the fonts of the system, also without a screen.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends fontconfig \
  && rm -rf /var/lib/apt/lists/*
-COPY --from=java-upstream /opt/java/openjdk /opt/java/openjdk
+COPY --from=java-upstream /opt/java/openjdk /usr/lib/jvm/temurin
 COPY --from=java-upstream /usr/share/maven /usr/share/maven
 COPY java/stack.sh /usr/local/share/task-agent/stack.sh
-RUN ln -s /opt/java/openjdk/bin/* /usr/share/maven/bin/mvn /usr/local/bin/ && mvn --version
+RUN ln -s /usr/lib/jvm/temurin/bin/* /usr/share/maven/bin/mvn /usr/local/bin/ && mvn --version
 USER 10001:10001
 
 FROM base AS python

@@ -127,7 +127,7 @@ A credential has `secretName` and `key`, and optionally `header` (`Authorization
 | `stack` | `python` | The language of the repo: `python`, `dotnet`, `node` or `java`. It selects the image. |
 | `git.url`, `git.project` | required | The address of GitLab and the path of the one repo, such as `group/shop`. Use https. `http` is possible only for a name that ends with `.svc` or `.svc.cluster.local`. The same rule holds for `packages.url`. |
 | `git.secret` | required | `name` and `key` of a Secret with the base64 form of `<user>:<password>`. Use a deploy token with only `read_repository`. |
-| `packages.url`, `packages.paths`, `packages.secret` | none | The package server, the paths that an actor can read and the Secret, in the same form. Each path starts and ends with `/`. Set all three or none. |
+| `packages.url`, `packages.paths`, `packages.secret` | none | The package server, the paths that an actor can read and the Secret, in the same form. Each path starts and ends with `/`. Set all three or none. For a stack other than `python`, set one path: the directory of its package archives. |
 | `trustedCaPem` | none | A CA of GitLab and of the package server. |
 | `baseHost` | required | The host of a task is `<task id>.<baseHost>`. |
 | `access` | | The fields of `opencode.access`. |
