@@ -92,11 +92,19 @@ class Base(ListCase):
         for developers, person in (("", "42"), ("421 4", "42"), ("43", "42")):
             with self.subTest(developers=developers):
                 self.refused("base", "list `developers`", self.token(user_id=person), TASK_DEVELOPERS=developers, **variables)
+        # A branch can have the name HEAD in Git.
+        self.project.git("update-ref", "refs/heads/HEAD", self.project.change({"src/app.py": "other\n"}))
         self.ok("base", TASK_DEVELOPERS="7 42", **variables)
+        # The token of this step has the scope read_repository, and the API refuses it.
+        self.assertEqual(self.gitlab.calls, [])
         with open(self.file("job/base/baseCommit")) as file:
             self.assertEqual(file.read(), self.project.base)
         self.assertEqual(sorted(os.listdir(self.file("job/base"))), ["baseCommit", "pack"])
         self.assertEqual(self.cluster.read()["calls"], [])
+
+    def test_a_repo_without_a_commit(self):
+        self.project.git("symbolic-ref", "HEAD", "refs/heads/none")
+        self.refused("base", "no valid commit", TASK_ACTION="packages", TASK_ID="", TASK_DEVELOPERS="42")
 
     def test_a_publish_always_needs_a_task(self):
         for action in ("publish", "start"):

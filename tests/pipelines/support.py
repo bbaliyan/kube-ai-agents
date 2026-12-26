@@ -39,7 +39,7 @@ class Project:
 
     def __init__(self, path, files=None):
         self.path = path
-        self.git("init", "--quiet", "--bare", path)
+        self.git("init", "--quiet", "--bare", "--initial-branch=main", path)
         self.files = dict(BASE_FILES if files is None else files)
         self.base = self.commit(self.files)
 
