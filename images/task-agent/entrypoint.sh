@@ -93,4 +93,11 @@ jq -n \
 # shellcheck source=/dev/null
 [ ! -f "$share/stack.sh" ] || . "$share/stack.sh"
 cd "$repo"
+# Only a stack with an archive sets TASK_STACK. The login is a placeholder, as for Git.
+if [ -n "${TASK_STACK:-}" ] && [ -n "${TASK_PACKAGE_URLS:-}" ]; then
+  url="${TASK_PACKAGE_URLS%% *}"
+  export TASK_DEPS_URL="${url%%://*}://placeholder:placeholder@${url#*://}"
+  # The clone and this download must end before the wakeup probe does. The agent can work without the packages.
+  timeout 20 task-deps use || echo "task-agent: there are no packages in /opt/deps" >&2
+fi
 exec opencode serve --hostname 0.0.0.0 --port "${OPENCODE_PORT:-4096}"

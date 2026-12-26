@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# task-postgres <command>...
+#
+# Runs a command next to an empty PostgreSQL on loopback, and gives the exit code of the command. PGHOST, PGPORT, PGUSER
+# and DATABASE_URL say where the server is. The user needs no password and has all rights. Set PGPORT for another port.
+#
+# Why a script: pg_virtualenv of Debian does this job, but it gives its files to another user, which fails in the user
+# namespace of the build sandbox.
+set -euo pipefail
+
+[ $# -gt 0 ] || { echo "usage: task-postgres <command>..." >&2; exit 2; }
+export PGHOST=127.0.0.1 PGPORT="${PGPORT:-5432}" PGUSER=postgres
+export DATABASE_URL="postgresql://$PGUSER@$PGHOST:$PGPORT/postgres"
+bin=$(echo /usr/lib/postgresql/*/bin)
+work=$(mktemp -d)
+# shellcheck disable=SC2329 # The trap calls it.
+finish() {
+  [ ! -e "$work/data/postmaster.pid" ] || "$bin/pg_ctl" stop --pgdata "$work/data" --mode immediate --silent || true
+  rm -rf "$work"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+{ "$bin/initdb" --pgdata "$work/data" --username "$PGUSER" --auth trust --encoding UTF8 --locale C.UTF-8 --no-sync &&
+  "$bin/pg_ctl" start --wait --pgdata "$work/data" --log "$work/server.log" \
+    --options "-p $PGPORT -c listen_addresses=$PGHOST -c unix_socket_directories= -c fsync=off"
+} >"$work/start.log" 2>&1 || {
+  echo "task-postgres: PostgreSQL did not start" >&2
+  cat "$work"/*.log >&2
+  exit 1
+}
+status=0
+"$@" || status=$?
+exit "$status"

@@ -1,0 +1,11 @@
+#!/bin/sh
+# task-sqlserver <command>...
+#
+# The place of a wrapper for SQL Server that works like task-postgres. It cannot start a server yet, so it always fails and
+# says why. A repo can then name it, and a test never runs without its database.
+if [ -d /opt/mssql ]; then
+  echo "task-sqlserver: this release cannot start the SQL Server in /opt/mssql" >&2
+else
+  echo "task-sqlserver: this image has no SQL Server, because /opt/mssql is absent. The public images do not hold it" >&2
+fi
+exit 1

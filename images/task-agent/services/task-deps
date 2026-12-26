@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# The packages of the repo in the current directory. They come as one archive, because no registry is in reach.
+#
+#   task-deps use   Gets the archive for the lock files and unpacks it to /opt/deps. The tools of the stack read it there.
+#   task-deps pull  Gets the lock files that the pipeline made for the manifests, adds them to the Git index and does "use".
+#
+# TASK_DEPS_URL is the directory of the archives, with a / at the end. It can hold a login. The image sets TASK_STACK.
+#
+# Why a script: the name of an archive is the hash of files of the commit, and no package manager can ask for that name.
+# The names must match the ones that the pipeline gives. The rule is in the README, section Images.
+set -euo pipefail
+
+fail() { echo "task-deps: $*" >&2; exit 1; }
+case "${TASK_STACK:-}" in
+  dotnet)
+    folder=nuget
+    locks='(^|/)packages\.lock\.json$'
+    manifests='(^|/)([^/]*\.(cs|fs|vb)proj|Directory\.(Build|Packages)\.props)$' ;;
+  node)
+    folder=npm
+    locks='(^|/)package-lock\.json$'
+    manifests='(^|/)package\.json$' ;;
+  java)
+    folder=m2
+    locks='^\.mvn/checksums/checksums\.sha256$'
+    manifests='(^|/)pom\.xml$' ;;
+  *) fail "the stack '${TASK_STACK:-}' has no archive" ;;
+esac
+deps=/opt/deps
+
+# The name of the files of the index that match a pattern: the SHA-256 of what sha256sum prints for them, in the order of
+# their paths in the C locale, which is the order of the index.
+name() {
+  local entry path sums=""
+  while IFS= read -r -d '' entry; do
+    path=${entry#*$'\t'}
+    [[ $path =~ $1 ]] || continue
+    [[ $entry =~ ^100(644|755)\ ([0-9a-f]+)\ 0 ]] || fail "$path is a link or has a merge conflict"
+    # sha256sum writes such a path in another form.
+    [[ $path != *[$'\\\n\r']* ]] || fail "a path has a character that no name can hold: $path"
+    sums+="$(git cat-file blob "${BASH_REMATCH[2]}" | sha256sum | cut -c1-64)  $path"$'\n'
+  done < <(git ls-files --stage -z)
+  [ -n "$sums" ] || fail "Git has no file $1"
+  printf %s "$sums" | sha256sum | cut -c1-64
+}
+
+# Downloads <name>.tar. The second argument says what a missing one means.
+download() {
+  local status
+  status=$(curl --silent --show-error --connect-timeout 5 --retry 3 --output "$work/archive.tar" --write-out '%{http_code}' \
+    "$TASK_DEPS_URL$1.tar") || fail "the download of $1.tar failed"
+  [ "$status" != 404 ] || fail "$2"
+  [ "$status" = 200 ] || fail "the store answered $status for $1.tar"
+}
+
+use() {
+  local changed archive
+  changed=$(git diff --name-only | grep -E "$locks") && fail "run 'git add' or 'git restore' first, because these files changed: ${changed//$'\n'/ }"
+  archive=$(name "$locks")
+  download "$archive" "there is no archive $archive.tar for these lock files. A developer must approve the packages in the pipeline"
+  mkdir "$work/new"
+  tar -xf "$work/archive.tar" -C "$work/new" --no-same-owner
+  [ -d "$work/new/$folder" ] || fail "$archive.tar has no directory $folder"
+  chmod -R u+w,a+rX "$work/new"
+  rm -rf "${deps:?}/$folder"
+  mv "$work/new/$folder" "$deps/"
+  echo "task-deps: the packages are in $deps/$folder"
+}
+
+pull() {
+  local changed request files
+  changed=$({ git diff --name-only HEAD; git ls-files --others --exclude-standard; } | grep -E "$manifests") &&
+    fail "commit these files first: ${changed//$'\n'/ }"
+  request=$(name "$manifests")
+  download "requests/$request" "there are no lock files for these manifests. A developer must approve the packages in the pipeline"
+  files=$(tar -tf "$work/archive.tar" | grep -v '/$')
+  ! grep -Ev "$locks" <<<"$files" >&2 || fail "requests/$request.tar has files that are no lock files"
+  tar -xf "$work/archive.tar" --no-same-owner
+  git add --pathspec-from-file=- <<<"$files"
+  use
+  printf 'task-deps: commit these files:\n%s\n' "$files"
+}
+
+[ $# = 1 ] && [[ $1 = use || $1 = pull ]] || fail "usage: task-deps use|pull"
+: "${TASK_DEPS_URL:?must be set}"
+cd "$(git rev-parse --show-toplevel)"
+# On the disk of the packages, so the last step is a rename.
+work=$(mktemp -d "$deps/.new.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+"$1"
