@@ -12,7 +12,7 @@ const routedTo = (id) => lab.routed.filter((q) => q.headers['ate-target-actor'] 
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms))
 async function until(what, ok, seconds = 15) {
   for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(100)) if (await ok()) return
-  assert.fail(`not in ${seconds} s: ${what}`)
+  assert.fail(`not in ${seconds} s: ${typeof what === 'function' ? what() : what}`)
 }
 
 const lastUser = (body) => JSON.stringify(body.messages.filter((m) => m.role === 'user').at(-1).content)
@@ -95,27 +95,29 @@ async function attach(page, file) {
 
 // The loads, the posts and the new window by which a script can send data to another host.
 const WAYS = ['beacon', 'events', 'fetch', 'font', 'form', 'frame', 'img', 'media', 'object', 'script', 'socket', 'style', 'window']
-const arrived = () => [...new Set(lab.attacker.flatMap((url) => url.split('/out/')[1] ?? []))].sort()
-const sendOut = (page) => page.evaluate(() => {
-  const to = (way) => `https://evil.example.test:9443/out/${way}`
+// `from` marks the page that sends.
+const arrived = (from) => [...new Set(lab.attacker.flatMap((url) => url.split(`/out/${from}/`)[1] ?? []))].sort()
+const sendOut = (page, from, ways = WAYS) => page.evaluate(([from, ways]) => {
+  const to = (way) => `https://evil.example.test:9443/out/${from}/${way}`
   const add = (tag, props) => document.body.appendChild(Object.assign(document.createElement(tag), props))
-  for (const send of [
-    () => fetch(to('fetch'), { mode: 'no-cors' }).catch(() => {}),
-    () => navigator.sendBeacon(to('beacon'), 'x'),
-    () => new EventSource(to('events')),
-    () => new WebSocket(to('socket').replace('https', 'wss')),
-    () => new FontFace('x', `url(${to('font')})`).load().catch(() => {}),
-    () => add('img', { src: to('img') }),
-    () => add('script', { src: to('script') }),
-    () => add('link', { rel: 'stylesheet', href: to('style') }),
-    () => add('iframe', { src: to('frame') }),
-    () => add('object', { data: to('object') }),
-    () => add('video', { src: to('media') }),
-    () => window.open(to('window')),
+  const send = {
+    fetch: () => fetch(to('fetch'), { mode: 'no-cors' }).catch(() => {}),
+    beacon: () => navigator.sendBeacon(to('beacon'), 'x'),
+    events: () => new EventSource(to('events')),
+    socket: () => new WebSocket(to('socket').replace('https', 'wss')),
+    font: () => new FontFace('x', `url(${to('font')})`).load().catch(() => {}),
+    img: () => add('img', { src: to('img') }),
+    script: () => add('script', { src: to('script') }),
+    style: () => add('link', { rel: 'stylesheet', href: to('style') }),
+    frame: () => add('iframe', { src: to('frame') }),
+    object: () => add('object', { data: to('object') }),
+    media: () => add('video', { src: to('media') }),
+    window: () => window.open(to('window')),
     // The last one, because a form that goes out takes the page with it.
-    () => add('form', { action: to('form'), method: 'post' }).submit(),
-  ]) try { send() } catch {}
-})
+    form: () => add('form', { action: to('form'), method: 'post' }).submit(),
+  }
+  for (const way of Object.keys(send)) if (ways.includes(way)) try { send[way]() } catch {}
+}, [from, ways])
 // The address of a frame with `src` on `page`, when it has loaded.
 async function framed(page, src) {
   const element = await page.evaluateHandle((src) => new Promise((ok) => {
@@ -238,14 +240,17 @@ const tests = {
     assert.deepEqual(lab.attacker, [])
     // The policy of the page refuses each load, each post and each new window of a script to another host.
     const free = await ann.newPage()
-    await free.goto(at('direct', '/api/fs/read/plain.html'))
-    await sendOut(free)
-    await until(`a page with no policy sends each way, but sent ${arrived()}`, () => arrived().length === WAYS.length)
-    assert.deepEqual(arrived(), WAYS)
-    lab.attacker.length = 0
-    await sendOut(page)
+    // On a slow machine the form takes the page away before each request is out, so send the missing ones again.
+    await until(() => `a page with no policy sends each way, but sent ${arrived('free')}`, async () => {
+      await free.goto(at('direct', '/api/fs/read/plain.html'))
+      await sendOut(free, 'free', WAYS.filter((way) => !arrived('free').includes(way)))
+      await sleep(1000)
+      return arrived('free').length === WAYS.length
+    }, 30)
+    assert.deepEqual(arrived('free'), WAYS)
+    await sendOut(page, 'task')
     await sleep(2000)
-    assert.deepEqual(arrived(), [])
+    assert.deepEqual(arrived('task'), [])
   },
 
   async 'a page of task A cannot call or frame task B of the same user'() {
