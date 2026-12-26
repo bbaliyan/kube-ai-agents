@@ -1,7 +1,7 @@
 data "gitlab_group" "this" {
   full_path = var.group
 
-  # The rules of the input repos. A validation of a variable cannot use a local value that comes from it.
+  # The rules of the inputs. A validation of a variable cannot use a local value that comes from it.
   lifecycle {
     precondition {
       condition     = alltrue([for name in local.project_names : can(regex("^[a-z0-9][a-z0-9_-]*$", name))])
@@ -18,6 +18,10 @@ data "gitlab_group" "this" {
     precondition {
       condition     = length(setintersection(local.people, [for id in local.bot_ids : tostring(id)])) == 0
       error_message = "A bot cannot be a maintainer or a developer. It has its own role, and its tokens are in job pods."
+    }
+    precondition {
+      condition     = join(",", keys(var.ci_files)) == join(",", keys(var.repos))
+      error_message = "The inputs ci_files and repos must have the same keys."
     }
   }
 }
