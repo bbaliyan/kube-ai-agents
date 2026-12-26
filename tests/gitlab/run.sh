@@ -87,10 +87,12 @@ main_is_closed() {
 jobs_of_gitlab() { docker exec "$container" pkill "-$1" -f '^sidekiq [0-9]'; } # STOP or CONT
 late_protection() {
   jobs_of_gitlab STOP
-  timeout 120 tofu -chdir="$here/late" apply -no-color -auto-approve -state="$work/late.tfstate" || { jobs_of_gitlab CONT; return 1; }
-  want "no job waits, so this proves nothing" sidekiq/job_stats '.jobs.enqueued > 0' && main_is_closed || { jobs_of_gitlab CONT; return 1; }
+  local start closed=0
+  if timeout 120 tofu -chdir="$here/late" apply -no-color -auto-approve -state="$work/late.tfstate" &&
+    want "no job waits, so this proves nothing" sidekiq/job_stats '.jobs.enqueued > 0' && main_is_closed; then closed=1; fi
   jobs_of_gitlab CONT
-  local start=$SECONDS
+  [ "$closed" = 1 ] || return 1
+  start=$SECONDS
   # The job that protects main also makes the event of the push.
   until want "a job still waits" sidekiq/job_stats '.jobs.enqueued == 0' 2>/dev/null &&
     want "the push has no event" "projects/late%2Frepository/events?action=pushed" 'length > 0' 2>/dev/null; do
