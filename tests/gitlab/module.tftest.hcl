@@ -294,7 +294,7 @@ run "drift" {
       enable     = { method = "POST", path = "projects/team%2Ftask-control-shop/runners", body = jsonencode({ runner_id = nonsensitive(run.before.value.runners[2]) }) }
       new_runner = { method = "POST", path = "user/runners", body = jsonencode({ runner_type = "project_type", project_id = nonsensitive(run.before.value.demo_id), locked = true }) }
       rule       = { method = "POST", path = "projects/team%2Ftask-control/protected_branches", body = jsonencode({ name = "m*", push_access_level = 30 }) }
-      setting    = { method = "PUT", path = "projects/team%2Fdemo", body = jsonencode({ only_allow_merge_if_pipeline_succeeds = false }) }
+      setting    = { method = "PUT", path = "projects/team%2Fdemo", body = jsonencode({ only_allow_merge_if_pipeline_succeeds = false, ci_pipeline_variables_minimum_override_role = "maintainer" }) }
     }
   }
   assert {
@@ -468,6 +468,10 @@ run "after_the_repair" {
   assert {
     condition     = length(output.body.runners) == 8 && output.body.repository.only_allow_merge_if_pipeline_succeeds
     error_message = "The runner or the setting did not come back."
+  }
+  assert {
+    condition     = output.body.repository.ci_pipeline_variables_minimum_override_role == "no_one_allowed"
+    error_message = "A Maintainer can still set a variable for a pipeline."
   }
   assert {
     condition     = output.status.opt_in == 200
