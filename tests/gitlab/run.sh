@@ -34,12 +34,6 @@ url="http://$(docker port "$container" 80/tcp | head -n 1)"
 tofu -chdir="$here/people" init -no-color -input=false >/dev/null
 tofu -chdir="$here" init -no-color -input=false >/dev/null
 tofu -chdir="$here/late" init -no-color -input=false >/dev/null
-# The consumer that moves gets a copy, because its moved blocks hold the IDs of the people.
-mkdir -p "$work/copy/tests"
-cp -R "$here/../../tofu" "$here/../../pipelines" "$work/copy/"
-cp -R "$here" "$work/copy/tests/gitlab"
-moving="$work/copy/tests/gitlab"
-tofu -chdir="$moving/old" init -no-color -input=false >/dev/null
 
 not_started() { docker logs --tail 30 "$container" >&2; echo "GitLab did not start" >&2; exit 1; }
 started=$SECONDS
@@ -101,76 +95,48 @@ late_protection() {
   done
   main_is_closed
 }
-# From the version for one repo. Every object of the old state must move and stay. New are the runners and the tokens that
-# the old version did not have. An update is allowed only for the place of the CI files.
-move() { # state
-  local old id
-  tofu -chdir="$moving/old" apply -no-color -auto-approve -state="$1" || return 1
-  old="$(jq '[.resources[] | select(.mode == "managed") | .instances[]] | length' "$1")"
-  for id in $(jq -r '."existing-maintainer", ."existing-developer"' <<<"$TF_VAR_user_ids"); do
-    printf 'moved {\n  from = module.tasks.module.repo["demo"].gitlab_project_membership.people["pipelines/%s"]\n  to   = module.tasks.gitlab_project_membership.readers["%s"]\n}\n' "$id" "$id"
-  done >"$moving/people_moved.tf"
-  tofu -chdir="$moving" plan -no-color -state="$1" -out="$work/move.plan" || return 1
-  tofu -chdir="$moving" show -json "$work/move.plan" >"$work/move.json"
-  jq -e --argjson old "$old" '[.resource_changes[] | select(.mode == "managed")]
-    | ([.[] | select(.change.actions == ["no-op"] or .change.actions == ["update"])] | length == $old)
-      and ([.[] | select(.change.actions | index("delete") or index("forget"))] == [])
-      and ([.[] | select(.change.actions == ["update"]).address] | sort == [
-        "module.tasks.gitlab_repository_files.pipelines",
-        "module.tasks.module.repo[\"demo\"].module.project[\"control\"].gitlab_project.this",
-        "module.tasks.module.repo[\"demo\"].module.project[\"repository\"].gitlab_project.this"])
-      and ([.[] | select(.change.actions == ["create"]).address | select(contains("\"shop\"") | not)] | sort == [
-        "module.tasks.module.repo[\"demo\"].gitlab_project_access_token.report[\"control\"]",
-        "module.tasks.module.repo[\"demo\"].gitlab_project_access_token.report[\"repository\"]",
-        "module.tasks.module.repo[\"demo\"].gitlab_user_runner.step[\"fill\"]",
-        "module.tasks.module.repo[\"demo\"].gitlab_user_runner.step[\"resolve\"]"])' "$work/move.json" ||
-    { echo "The move from one repo changes more than it should" >&2; return 1; }
-}
 # The module knows the ID of a bot that it made only after the first apply. `tofu test` cannot expect an error of a module
 # inside the module.
 bot_in_the_wrong_place() { # state
   local id output
   id="$(jq -er '[.resources[] | select(.type == "gitlab_instance_service_account") | .instances[] | select(.attributes.username | endswith("-demo"))][0].attributes.service_account_id' "$1")" || return 1
-  if output="$(TF_VAR_shop_developers="{\"wrong\": $id}" tofu -chdir="$moving" plan -no-color -state="$1" 2>&1)"; then
+  if output="$(TF_VAR_shop_developers="{\"wrong\": $id}" tofu -chdir="$here" plan -no-color -state="$1" 2>&1)"; then
     echo "The bot of one repo can be a developer of another repo" >&2
     return 1
   fi
   grep -q "cannot be a maintainer, a developer" <<<"$output" || { echo "$output" >&2; return 1; }
 }
 # The parts use different groups, so they run at the same time.
-consumer() { # directory, group, archived or kept
-  export TF_VAR_group="$2"
-  local state="$work/$2.tfstate" commit issue
-  commit="$(gitlab "projects/$2%2Fdemo/repository/commits/main" | jq -er .id)" || return 1
-  issue="$(gitlab "projects/$2%2Fdemo/issues" | jq -er '.[] | select(.title == "Work").id')" || return 1
-  if [ "$1" = "$moving" ]; then
-    export TF_VAR_administrator=true
-    move "$state" || return 1
-  fi
-  tofu -chdir="$1" apply -no-color -auto-approve -state="$state" || return 1
+consumer() { # group, archived or kept, administrator or owner
+  export TF_VAR_group="$1"
+  local state="$work/$1.tfstate" commit issue
+  commit="$(gitlab "projects/$1%2Fdemo/repository/commits/main" | jq -er .id)" || return 1
+  issue="$(gitlab "projects/$1%2Fdemo/issues" | jq -er '.[] | select(.title == "Work").id')" || return 1
+  if [ "$3" = administrator ]; then export TF_VAR_administrator=true; fi
+  tofu -chdir="$here" apply -no-color -auto-approve -state="$state" || return 1
   # The exit code is 2 when the plan has a change.
-  tofu -chdir="$1" plan -no-color -detailed-exitcode -state="$state" || { echo "The second plan is not empty" >&2; return 1; }
-  tofu -chdir="$1" output -json -state="$state" reports | jq -e '. == []' || { echo "The reports are not empty" >&2; return 1; }
-  if [ "$1" = "$moving" ]; then bot_in_the_wrong_place "$state" || return 1; fi
-  if [ "$3" = kept ]; then
-    TF_VAR_repos='["demo"]' tofu -chdir="$1" apply -no-color -auto-approve -state="$state" || return 1
-    want "the repo that left is not archived" "projects/$2%2Fshop" .archived &&
-      want "the other repo changed" "projects/$2%2Fdemo" '.archived == false' || return 1
-    tofu -chdir="$1" state rm -state="$state" 'module.tasks.module.repo["demo"].module.project["repository"].gitlab_project.this' || return 1
+  tofu -chdir="$here" plan -no-color -detailed-exitcode -state="$state" || { echo "The second plan is not empty" >&2; return 1; }
+  tofu -chdir="$here" output -json -state="$state" reports | jq -e '. == []' || { echo "The reports are not empty" >&2; return 1; }
+  if [ "$3" = administrator ]; then bot_in_the_wrong_place "$state" || return 1; fi
+  if [ "$2" = kept ]; then
+    TF_VAR_repos='["demo"]' tofu -chdir="$here" apply -no-color -auto-approve -state="$state" || return 1
+    want "the repo that left is not archived" "projects/$1%2Fshop" .archived &&
+      want "the other repo changed" "projects/$1%2Fdemo" '.archived == false' || return 1
+    tofu -chdir="$here" state rm -state="$state" 'module.tasks.module.repo["demo"].module.project["repository"].gitlab_project.this' || return 1
   fi
-  tofu -chdir="$1" destroy -no-color -auto-approve -suppress-forget-errors -state="$state" || return 1
-  work_is_there "$2" "$commit" "$issue" || return 1
-  if [ "$3" = kept ]; then
-    want "the repo is archived" "projects/$2%2Fdemo" '.archived == false and .marked_for_deletion_on == null'
+  tofu -chdir="$here" destroy -no-color -auto-approve -suppress-forget-errors -state="$state" || return 1
+  work_is_there "$1" "$commit" "$issue" || return 1
+  if [ "$2" = kept ]; then
+    want "the repo is archived" "projects/$1%2Fdemo" '.archived == false and .marked_for_deletion_on == null'
   else
-    want "the repo is not archived" "projects/$2%2Fdemo" '.archived and .marked_for_deletion_on == null'
+    want "the repo is not archived" "projects/$1%2Fdemo" '.archived and .marked_for_deletion_on == null'
   fi
 }
 # It stops the jobs of the whole GitLab, so it runs alone.
 if late_protection >"$work/late.log" 2>&1; then echo "late protection: pass"; else cat "$work/late.log" >&2; exit 1; fi
-consumer "$moving" existing archived >"$work/existing.log" 2>&1 &
+consumer existing archived administrator >"$work/existing.log" 2>&1 &
 existing_pid=$!
-consumer "$here" kept kept >"$work/kept.log" 2>&1 &
+consumer kept kept owner >"$work/kept.log" 2>&1 &
 kept_pid=$!
 failed=0
 tofu -chdir="$here" test -no-color || failed=1

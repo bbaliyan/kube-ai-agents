@@ -19,7 +19,7 @@ run "two_repos_cannot_share_a_project" {
   command = plan
   module { source = "../../tofu/gitlab-task-agents" }
   variables {
-    repos = merge(run.users.repos, { shop = merge(run.users.repos.shop, { control_project = "task-control" }) })
+    repos = merge(run.users.repos, { shop = merge(run.users.repos.shop, { repository = "demo" }) })
   }
   expect_failures = [data.gitlab_group.this]
 }
@@ -114,9 +114,9 @@ run "state_of_gitlab" {
   module { source = "./call" }
   variables {
     calls = merge(
-      { for name in ["demo", "shop", "api", "task-control", "task-control-shop", "task-control-api", "task-pipelines"] : name => { path = "projects/team%2F${name}" } },
-      { for name in ["demo", "shop", "api", "task-control", "task-control-shop", "task-control-api"] : "runners/${name}" => { path = "projects/team%2F${name}/runners?type=project_type" } },
-      { for name in ["task-control", "task-control-shop", "task-control-api"] : "schedules/${name}" => { path = "projects/team%2F${name}/pipeline_schedules" } },
+      { for name in ["demo", "shop", "api", "task-control-demo", "task-control-shop", "task-control-api", "task-pipelines"] : name => { path = "projects/team%2F${name}" } },
+      { for name in ["demo", "shop", "api", "task-control-demo", "task-control-shop", "task-control-api"] : "runners/${name}" => { path = "projects/team%2F${name}/runners?type=project_type" } },
+      { for name in ["task-control-demo", "task-control-shop", "task-control-api"] : "schedules/${name}" => { path = "projects/team%2F${name}/pipeline_schedules" } },
       {
         issue         = { path = "projects/team%2Fdemo/issues/${run.apply.repos.demo.audit_issue}" }
         job_tokens    = { path = "projects/team%2Fdemo/job_token_scope" }
@@ -127,7 +127,7 @@ run "state_of_gitlab" {
     )
   }
   assert {
-    condition = alltrue([for name in ["demo", "shop", "api", "task-control", "task-control-shop", "task-control-api", "task-pipelines"] : (
+    condition = alltrue([for name in ["demo", "shop", "api", "task-control-demo", "task-control-shop", "task-control-api", "task-pipelines"] : (
       output.body[name].visibility == "private" &&
       output.body[name].shared_runners_enabled == false && output.body[name].group_runners_enabled == false &&
       output.body[name].keep_latest_artifact == false && output.body[name].public_jobs == false &&
@@ -137,7 +137,7 @@ run "state_of_gitlab" {
     error_message = "A project has a wrong setting."
   }
   assert {
-    condition = alltrue([for name in ["demo", "shop", "api", "task-control", "task-control-shop", "task-control-api", "task-pipelines"] :
+    condition = alltrue([for name in ["demo", "shop", "api", "task-control-demo", "task-control-shop", "task-control-api", "task-pipelines"] :
     output.body[name].ci_pipeline_variables_minimum_override_role == "no_one_allowed"])
     error_message = "A person can set a variable for a pipeline."
   }
@@ -146,7 +146,7 @@ run "state_of_gitlab" {
     error_message = "The repo merges without a pipeline."
   }
   assert {
-    condition = alltrue([for name, bot in { task-control = "task-bot", task-control-shop = "task-bot-shop", task-control-api = "task-bot-api" } :
+    condition = alltrue([for name, bot in { task-control-demo = "task-bot", task-control-shop = "task-bot-shop", task-control-api = "task-bot-api" } :
     length(output.body["schedules/${name}"]) == 1 && output.body["schedules/${name}"][0].owner.username == bot && output.body["schedules/${name}"][0].active])
     error_message = "A clean-up does not run as the bot of its repo."
   }
@@ -168,7 +168,7 @@ run "state_of_gitlab" {
   }
   assert {
     condition = alltrue([for name in ["demo", "shop", "api"] : length(output.body["runners/${name}"]) == 1]) && alltrue([
-    for name in ["task-control", "task-control-shop", "task-control-api"] : length(output.body["runners/${name}"]) == 8])
+    for name in ["task-control-demo", "task-control-shop", "task-control-api"] : length(output.body["runners/${name}"]) == 8])
     error_message = "A project does not have its runners."
   }
 }
@@ -180,7 +180,7 @@ run "before" {
       step_tokens   = run.apply.step_tokens
       deploy_tokens = run.apply.deploy_tokens
       demo_id       = run.state_of_gitlab.body.demo.id
-      runners       = [for runner in run.state_of_gitlab.body["runners/task-control"] : runner.id]
+      runners       = [for runner in run.state_of_gitlab.body["runners/task-control-demo"] : runner.id]
     }
   }
 }
@@ -262,10 +262,10 @@ run "a_repo_does_not_reach_another_repo" {
   module { source = "./call" }
   variables {
     token = run.before.value.step_tokens.shop.push
-    calls = { for name in ["shop", "task-control-shop", "demo", "task-control", "api", "task-control-api"] : name => { path = "projects/team%2F${name}" } }
+    calls = { for name in ["shop", "task-control-shop", "demo", "task-control-demo", "api", "task-control-api"] : name => { path = "projects/team%2F${name}" } }
   }
   assert {
-    condition     = output.status == { shop = 200, task-control-shop = 200, demo = 404, task-control = 404, api = 404, task-control-api = 404 }
+    condition     = output.status == { shop = 200, task-control-shop = 200, demo = 404, task-control-demo = 404, api = 404, task-control-api = 404 }
     error_message = "The bot of a repo reaches another repo: ${jsonencode(output.status)}"
   }
 }
@@ -278,7 +278,7 @@ run "what_people_can_do" {
       maintainer_merge = { sudo = "team-maintainer", method = "PUT", path = "projects/team%2Fdemo/merge_requests/1/merge" }
       developer_merge  = { sudo = "team-developer", method = "PUT", path = "projects/team%2Fdemo/merge_requests/1/merge" }
       developer_push = {
-        sudo = "team-developer", method = "POST", path = "projects/team%2Ftask-control/repository/commits"
+        sudo = "team-developer", method = "POST", path = "projects/team%2Ftask-control-demo/repository/commits"
         body = jsonencode({
           branch  = "main", commit_message = "feat: change"
           actions = [{ action = "create", file_path = "change.txt", content = "change" }]
@@ -330,7 +330,7 @@ run "drift" {
       # An administrator can do this with a locked runner too. A Maintainer must unlock it first.
       enable     = { method = "POST", path = "projects/team%2Ftask-control-shop/runners", body = jsonencode({ runner_id = nonsensitive(run.before.value.runners[2]) }) }
       new_runner = { method = "POST", path = "user/runners", body = jsonencode({ runner_type = "project_type", project_id = nonsensitive(run.before.value.demo_id), locked = true }) }
-      rule       = { method = "POST", path = "projects/team%2Ftask-control/protected_branches", body = jsonencode({ name = "m*", push_access_level = 30 }) }
+      rule       = { method = "POST", path = "projects/team%2Ftask-control-demo/protected_branches", body = jsonencode({ name = "m*", push_access_level = 30 }) }
       setting    = { method = "PUT", path = "projects/team%2Fdemo", body = jsonencode({ only_allow_merge_if_pipeline_succeeds = false, ci_pipeline_variables_minimum_override_role = "maintainer" }) }
     }
   }
@@ -387,7 +387,7 @@ run "repair" {
     error_message = "The output does not name the right people: ${jsonencode(output.other_members)}"
   }
   assert {
-    condition     = join(",", output.other_rules) == "task-control: m*"
+    condition     = join(",", output.other_rules) == "task-control-demo: m*"
     error_message = "The output does not name the other rule: ${jsonencode(output.other_rules)}"
   }
   assert {
@@ -395,8 +395,8 @@ run "repair" {
       "demo: runner N is not of this module",
       "task-control-shop: runner N is in several projects",
       "task-control-shop: runner N is not of this module",
-      "task-control: runner N is in several projects",
-      "task-control: runner N is not locked",
+      "task-control-demo: runner N is in several projects",
+      "task-control-demo: runner N is not locked",
     ])
     error_message = "The output does not name the right runners: ${jsonencode(output.other_runners)}"
   }
@@ -410,7 +410,7 @@ run "the_manual_steps" {
       manager    = { method = "DELETE", path = "groups/team/members/${run.users.ids["team-manager"]}" }
       developer  = { method = "DELETE", path = "groups/team/members/${run.users.ids["team-developer"]}" }
       member     = { method = "DELETE", path = "projects/team%2Fdemo/members/${run.users.ids["team-stranger"]}" }
-      other_rule = { method = "DELETE", path = "projects/team%2Ftask-control/protected_branches/m%2A" }
+      other_rule = { method = "DELETE", path = "projects/team%2Ftask-control-demo/protected_branches/m%2A" }
       enabled    = { method = "DELETE", path = "projects/team%2Ftask-control-shop/runners/${nonsensitive(run.before.value.runners[2])}" }
       new_runner = { method = "DELETE", path = "runners/${regex("demo: runner ([0-9]+)", join(", ", run.repair.other_runners))[0]}" }
       raised     = { method = "DELETE", path = "projects/team%2Fdemo/members/${run.users.ids["team-accepted"]}" }
@@ -461,9 +461,9 @@ run "after_the_repair" {
   module { source = "./call" }
   variables {
     calls = {
-      role       = { path = "projects/team%2Ftask-control/members/all/${run.users.ids["team-developer"]}" }
+      role       = { path = "projects/team%2Ftask-control-demo/members/all/${run.users.ids["team-developer"]}" }
       rule       = { path = "projects/team%2Fdemo/protected_branches/main" }
-      runners    = { path = "projects/team%2Ftask-control/runners?type=project_type" }
+      runners    = { path = "projects/team%2Ftask-control-demo/runners?type=project_type" }
       repository = { path = "projects/team%2Fdemo" }
       opt_in     = { path = "projects/team%2Fdemo/repository/files/.gitlab%2Ftask-agents.yml?ref=main" }
       leaver     = { sudo = "team-leaver", path = "projects/team%2Fdemo" }
@@ -471,7 +471,7 @@ run "after_the_repair" {
       developer_run = {
         sudo = "team-developer", method = "POST", path = "/api/graphql"
         body = jsonencode({ operationName = "internalPipelineCreate", query = <<-Q
-          mutation internalPipelineCreate { pipelineCreate(input: {projectPath: "team/task-control", ref: "main",
+          mutation internalPipelineCreate { pipelineCreate(input: {projectPath: "team/task-control-demo", ref: "main",
             inputs: [{name: "action", value: "start"}, {name: "ticket", value: "1"}]}) { errors pipeline { id } } }
           Q
         })
@@ -479,7 +479,7 @@ run "after_the_repair" {
       developer_variable = {
         sudo = "team-developer", method = "POST", path = "/api/graphql"
         body = jsonencode({ operationName = "internalPipelineCreate", query = <<-Q
-          mutation internalPipelineCreate { pipelineCreate(input: {projectPath: "team/task-control", ref: "main",
+          mutation internalPipelineCreate { pipelineCreate(input: {projectPath: "team/task-control-demo", ref: "main",
             inputs: [{name: "action", value: "start"}, {name: "ticket", value: "1"}], variables: [{key: "TASK_ID", value: "x"}]}) { errors pipeline { id } } }
           Q
         })

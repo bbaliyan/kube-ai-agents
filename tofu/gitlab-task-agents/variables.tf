@@ -23,15 +23,13 @@ variable "repos" {
     - maintainers: the people who can merge into main of the repo: user name to user ID. Only the ID counts, because a user name can move to another person. Leave out a person who has the role from the group, and accept them in group_members.
     - developers: the people who start and publish tasks: user name to user ID.
     - first_files: the first files of a new repo, in one commit: path to content. Later changes belong to the people of the repo. Leave it out for a repo that exists.
-    - control_project: the name of the control project. The default is task-control-<key>.
     - bot: the user that pushes, cleans up and owns the schedule. Without a user_id the module makes a service account with this username (the default is task-bot-<key>) and its tokens, which needs an administrator. With the user_id of a user that exists, you make its tokens.
   D
   type = map(object({
-    repository      = string
-    maintainers     = map(number)
-    developers      = optional(map(number), {})
-    first_files     = optional(map(string), {})
-    control_project = optional(string)
+    repository  = string
+    maintainers = map(number)
+    developers  = optional(map(number), {})
+    first_files = optional(map(string), {})
     bot = optional(object({
       username = optional(string)
       user_id  = optional(number)

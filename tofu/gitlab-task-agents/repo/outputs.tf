@@ -39,7 +39,7 @@ output "deploy_token" {
 
 output "projects" {
   description = "What GitLab must show for each project, for the reports."
-  value = { for project, name in { repository = var.repository, control = var.control_project } : project => {
+  value = { for project, name in { repository = var.repository, control = "task-control-${var.key}" } : project => {
     id   = module.project[project].id
     name = name
     members = concat(

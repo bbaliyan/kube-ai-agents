@@ -7,8 +7,6 @@ variable "pipelines_project_id" { type = string }
 
 variable "repository" { type = string }
 
-variable "control_project" { type = string }
-
 variable "first_files" { type = map(string) }
 
 variable "maintainers" { type = map(number) }

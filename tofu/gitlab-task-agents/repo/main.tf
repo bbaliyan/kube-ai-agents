@@ -8,7 +8,7 @@ module "project" {
       main        = { push = "no one", merge = "maintainer" }
     }
     control = {
-      name        = var.control_project
+      name        = "task-control-${var.key}"
       builds      = "private"
       first_files = { "ABOUT.md" = "Start and publish the tasks of the agents here: Build > Pipelines > New pipeline.\n" }
       # It holds nothing that a run changes. A Developer who can merge into main can run a pipeline on it.

@@ -1,6 +1,5 @@
 # A consumer whose first repo exists. It is an administrator, and the module makes the bots, or it is an Owner of the
-# group who supplies them. run.sh applies it, and asserts what `tofu test` cannot: the move from the version for one repo,
-# an empty second plan, a bot in the wrong place, a repo that leaves, and what is left after the destroy.
+# group who supplies them. run.sh applies it, and asserts what `tofu test` cannot: an empty second plan, a bot in the wrong place, a repo that leaves, and what is left after the destroy.
 terraform {
   required_providers {
     gitlab = {
@@ -68,17 +67,6 @@ data "gitlab_project" "existing" {
   path_with_namespace = "${var.group}/demo"
 }
 
-# From old/main.tf. run.sh adds a block for each person, because their addresses hold an ID.
-moved {
-  from = module.tasks.module.single
-  to   = module.tasks.module.repo["demo"]
-}
-
-moved {
-  from = module.tasks.gitlab_pipeline_schedule.clean_up
-  to   = module.clean_up["demo"].gitlab_pipeline_schedule.this
-}
-
 module "tasks" {
   source = "../../tofu/gitlab-task-agents"
 
@@ -87,12 +75,10 @@ module "tasks" {
   group_members = { root = { id = 1, role = "owner" }, existing-owner = { id = var.user_ids["existing-owner"], role = "owner" } }
   repos = { for key, repo in {
     demo = {
-      repository      = "demo"
-      control_project = "task-control"
-      maintainers     = { existing-maintainer = var.user_ids["existing-maintainer"] }
-      developers      = { existing-developer = var.user_ids["existing-developer"] }
-      bot             = var.administrator ? { username = "${var.group}-bot-demo" } : { user_id = var.user_ids["supplied-bot-demo"] }
-      first_files     = { "FIRST.md" = "first\n" }
+      repository  = "demo"
+      maintainers = { existing-maintainer = var.user_ids["existing-maintainer"] }
+      developers  = { existing-developer = var.user_ids["existing-developer"] }
+      bot         = var.administrator ? { username = "${var.group}-bot-demo" } : { user_id = var.user_ids["supplied-bot-demo"] }
     }
     shop = {
       repository = "shop"

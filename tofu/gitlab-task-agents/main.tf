@@ -40,7 +40,6 @@ module "repo" {
   group                = { id = data.gitlab_group.this.id, full_path = data.gitlab_group.this.full_path }
   pipelines_project_id = module.pipelines.id
   repository           = each.value.repository
-  control_project      = local.control_projects[each.key]
   first_files          = each.value.first_files
   maintainers          = each.value.maintainers
   developers           = each.value.developers
@@ -51,10 +50,9 @@ module "repo" {
 }
 
 locals {
-  control_projects = { for key, repo in var.repos : key => coalesce(repo.control_project, "task-control-${key}") }
-  project_names    = concat(["task-pipelines"], [for repo in values(var.repos) : repo.repository], values(local.control_projects))
-  bot_names        = { for key, repo in var.repos : key => coalesce(repo.bot.username, "task-bot-${key}") }
-  bot_ids          = [for repo in values(var.repos) : repo.bot.user_id if repo.bot.user_id != null]
+  project_names = concat(["task-pipelines"], [for repo in values(var.repos) : repo.repository], [for key in keys(var.repos) : "task-control-${key}"])
+  bot_names     = { for key, repo in var.repos : key => coalesce(repo.bot.username, "task-bot-${key}") }
+  bot_ids       = [for repo in values(var.repos) : repo.bot.user_id if repo.bot.user_id != null]
 
   people = toset(flatten([for repo in values(var.repos) : [
     for id in concat(values(repo.maintainers), values(repo.developers)) : tostring(id)

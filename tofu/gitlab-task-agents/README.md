@@ -93,7 +93,7 @@ module "clean_up" {
 | `deploy_tokens[<key>]` | `username` and `token` |
 | `other_members`, `other_rules`, `other_runners` | What a person added, see [What the provider cannot do](#what-the-provider-cannot-do) |
 
-> **Warning:** do not change a key, `repository`, `control_project`, `bot.username` or `group` later. A new key makes a new
+> **Warning:** do not change a key, `repository`, `bot.username` or `group` later. A new key makes a new
 > repo and archives the old one. A new `bot.username` renames the bot, and the provider `gitlab.bot` then acts as a user that is gone. A new name renames the real project, and a new `group` moves all projects.
 
 ### A repo that exists
@@ -130,46 +130,6 @@ The default branch of the repo must be `main`. The module does not cover another
 
 The module refuses an empty `repos`, because that is mostly a mistake. To take the last repo out on purpose, see
 [Remove the module](#remove-the-module).
-
-### From one repo to several
-
-The first version of this module took one repo. To keep all its objects, do the steps below.
-
-> **Warning:** put the new revision, the new inputs and all `moved` blocks in one commit. An apply of the new revision without
-> the blocks archives the repo and replaces every token. If your pipeline applies by itself, turn that off until step 7.
-
-1. Write the inputs in the new form. Keep the old names in the entry of the repo: `control_project = "task-control"` and
-   `bot = { username = "task-bot" }`, or your `user_id`. Use the old name of the bot in `bots` too.
-   `repository_files` is now `first_files`. `clean_up_cron` is now the input `cron` of the module `clean-up`.
-2. Add these blocks, with the key of your repo:
-
-   ```hcl
-   moved {
-     from = module.tasks.module.single
-     to   = module.tasks.module.repo["demo"]
-   }
-
-   moved {
-     from = module.tasks.gitlab_pipeline_schedule.clean_up
-     to   = module.clean_up["demo"].gitlab_pipeline_schedule.this
-   }
-   ```
-3. Add one more block for each user ID in `maintainers` and `developers`:
-
-   ```hcl
-   moved {
-     from = module.tasks.module.repo["demo"].gitlab_project_membership.people["pipelines/12"]
-     to   = module.tasks.gitlab_project_membership.readers["12"]
-   }
-   ```
-4. Change the addresses of your import blocks to the ones above.
-5. Run `tofu init`, and commit the changed `.terraform.lock.hcl`. The module needs the provider `hashicorp/http` now, so
-   `tofu init -lockfile=readonly` stops until you do this. If your pipeline runs on another platform, run
-   `tofu providers lock` with a `-platform` for each one.
-6. Read the plan. **It must destroy nothing.** It updates three objects of the old repo: the CI file path of the repo and of
-   `task-control`, and the files in `task-pipelines`. It adds two runners and two tokens.
-7. Apply when no pipeline starts. A pipeline that starts in the seconds between the new path and the new file fails. Start it again.
-8. Remove the moved blocks.
 
 ## The state holds secrets
 

@@ -15,15 +15,14 @@ output "ids" {
 }
 
 output "repos" {
-  description = "The input repos of the module. The first one has the names of a consumer that had one repo."
+  description = "The input repos of the module. The first one names its bot."
   value = {
     demo = {
-      repository      = "demo"
-      control_project = "task-control"
-      bot             = { username = "task-bot" }
-      first_files     = { ".gitlab/task-agents.yml" = "# The agents can work on this repo.\n" }
-      maintainers     = { team-maintainer = tonumber(data.gitlab_user.this["team-maintainer"].id) }
-      developers      = { for name in ["team-developer", "team-leaver"] : name => tonumber(data.gitlab_user.this[name].id) }
+      repository  = "demo"
+      bot         = { username = "task-bot" }
+      first_files = { ".gitlab/task-agents.yml" = "# The agents can work on this repo.\n" }
+      maintainers = { team-maintainer = tonumber(data.gitlab_user.this["team-maintainer"].id) }
+      developers  = { for name in ["team-developer", "team-leaver"] : name => tonumber(data.gitlab_user.this[name].id) }
     }
     # Its people also have the first repo.
     shop = {
