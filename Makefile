@@ -85,7 +85,7 @@ lint-pipelines:
 lint-tofu:
 	tofu fmt -check -recursive -diff tofu
 	tofu fmt -check -recursive -diff tests/gitlab
-	for root in tests/gitlab tests/gitlab/people; do \
+	for root in tests/gitlab tests/gitlab/old tests/gitlab/people; do \
 		tofu -chdir=$$root init -backend=false -input=false >/dev/null; \
 		tofu -chdir=$$root validate; \
 	done

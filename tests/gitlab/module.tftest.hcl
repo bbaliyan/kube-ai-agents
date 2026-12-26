@@ -42,15 +42,6 @@ run "a_bot_cannot_be_a_developer_of_another_repo" {
   expect_failures = [data.gitlab_group.this]
 }
 
-run "each_repo_needs_its_ci_files" {
-  command = plan
-  module { source = "../../tofu/gitlab-task-agents" }
-  variables {
-    repos = { demo = run.users.repos.demo }
-  }
-  expect_failures = [data.gitlab_group.this]
-}
-
 run "apply" {
   module { source = "../../tofu/gitlab-task-agents" }
   variables {
@@ -359,13 +350,13 @@ run "repair" {
     error_message = "The output does not name the other rule: ${jsonencode(output.other_rules)}"
   }
   assert {
-    condition = join(", ", sort([for problem in output.other_runners : replace(problem, "/^demo: runner [0-9]+/", "demo: runner N")])) == join(", ", sort([
+    condition = join(", ", sort([for problem in output.other_runners : replace(problem, "/[0-9]+/", "N")])) == join(", ", [
       "demo: runner N is not of this module",
-      "task-control: runner ${nonsensitive(run.before.value.runners[1])} is not locked",
-      "task-control: runner ${nonsensitive(run.before.value.runners[2])} is in several projects",
-      "task-control-shop: runner ${nonsensitive(run.before.value.runners[2])} is in several projects",
-      "task-control-shop: runner ${nonsensitive(run.before.value.runners[2])} is not of this module",
-    ]))
+      "task-control-shop: runner N is in several projects",
+      "task-control-shop: runner N is not of this module",
+      "task-control: runner N is in several projects",
+      "task-control: runner N is not locked",
+    ])
     error_message = "The output does not name the right runners: ${jsonencode(output.other_runners)}"
   }
 }

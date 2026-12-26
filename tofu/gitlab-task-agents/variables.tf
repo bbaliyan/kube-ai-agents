@@ -45,7 +45,7 @@ variable "repos" {
 }
 
 variable "ci_files" {
-  description = "The CI files of each repo, with the keys of repos. They are stored in task-pipelines, where the bots and the developers cannot change them. repository is the CI file of the repo. control is the one of its control project: it includes task.gitlab-ci.yml, and can use the output repos of this module."
+  description = "The CI files of each repo. Each key of repos needs an entry. They are stored in task-pipelines, where the bots and the developers cannot change them. repository is the CI file of the repo. control is the one of its control project: it includes task.gitlab-ci.yml, and can use the output repos of this module."
   type        = map(object({ repository = string, control = string }))
 }
 

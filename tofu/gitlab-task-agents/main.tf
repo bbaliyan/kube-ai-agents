@@ -1,7 +1,7 @@
 data "gitlab_group" "this" {
   full_path = var.group
 
-  # The rules of the inputs. A validation of a variable cannot use a local value that comes from it.
+  # The rules of the input repos. A validation of a variable cannot use a local value that comes from it.
   lifecycle {
     precondition {
       condition     = alltrue([for name in local.project_names : can(regex("^[a-z0-9][a-z0-9_-]*$", name))])
@@ -18,10 +18,6 @@ data "gitlab_group" "this" {
     precondition {
       condition     = length(setintersection(local.people, [for id in local.bot_ids : tostring(id)])) == 0
       error_message = "A bot cannot be a maintainer or a developer. It has its own role, and its tokens are in job pods."
-    }
-    precondition {
-      condition     = join(",", keys(var.ci_files)) == join(",", keys(var.repos))
-      error_message = "The inputs ci_files and repos must have the same keys."
     }
   }
 }
@@ -77,8 +73,8 @@ resource "gitlab_repository_files" "pipelines" {
   commit_message = "chore: set the CI files"
   file = [for path, content in merge(
     { "task.gitlab-ci.yml" = file("${path.module}/../../pipelines/task.gitlab-ci.yml") },
-    { for key, files in var.ci_files : "${key}/control.gitlab-ci.yml" => files.control },
-    { for key, files in var.ci_files : "${key}/repository.gitlab-ci.yml" => files.repository },
+    { for key in keys(var.repos) : "${key}/control.gitlab-ci.yml" => var.ci_files[key].control },
+    { for key in keys(var.repos) : "${key}/repository.gitlab-ci.yml" => var.ci_files[key].repository },
   ) : { file_path = path, content = content, encoding = "text" }]
 
   # Nobody can push while the provider makes the rule of main.
