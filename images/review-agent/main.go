@@ -78,24 +78,62 @@ Return one JSON object with exactly binding (copy it), coverage (each reviewed c
 Omit paths you could not review. Do not invent evidence or claim that you executed anything.
 `
 
-func instructionsFor(p prompt) (string, error) {
+// typed reports whether the snapshot has an assessment. Its role must match the prompt.
+func typed(p prompt) (bool, error) {
 	var snapshot map[string]jsontext.Value
 	if err := json.Unmarshal(p.Snapshot, &snapshot); err != nil || snapshot == nil {
-		return "", errors.New("invalid snapshot")
+		return false, errors.New("invalid snapshot")
 	}
-	prefix := "Perform the " + p.Role + " review. "
 	raw, ok := snapshot["assessment"]
 	if !ok {
-		return prefix + instructions, nil
+		return false, nil
 	}
 	var assessment struct {
 		Role string `json:"role"`
 	}
-	if json.Unmarshal(raw, &assessment) != nil || assessment.Role != p.Role {
-		return "", errors.New("wrong assessment")
+	if json.Unmarshal(raw, &assessment) != nil || !validRole(p.Role) || assessment.Role != p.Role {
+		return false, errors.New("wrong assessment")
+	}
+	return true, nil
+}
+
+func instructionsFor(p prompt) (string, error) {
+	assessed, err := typed(p)
+	if err != nil {
+		return "", err
+	}
+	prefix := "Perform the " + p.Role + " review. "
+	if !assessed {
+		return prefix + instructions, nil
 	}
 	roles := map[string]string{"code": codeInstructions, "security": securityInstructions, "privacy": privacyInstructions}
 	return prefix + assessmentInstructions + roles[p.Role], nil
+}
+
+// responseFormat returns nil for a generic review. The schemas are constants, so no snapshot
+// value reaches them. They fix the shape only: the caller checks binding, coverage and counts.
+// Raw JSON keeps the property order, which is the order in which a model writes the fields.
+func responseFormat(p prompt) (map[string]any, error) {
+	assessed, err := typed(p)
+	if err != nil || !assessed {
+		return nil, err
+	}
+	findings := map[string]string{"code": codeFindings, "security": securityFindings, "privacy": privacyFindings}[p.Role]
+	schema := `{"type":"object","properties":{"binding":{"type":"string"},
+"coverage":{"type":"array","items":{"type":"string"}},
+"findings":{"type":"array","items":` + findings + `}},
+"required":["binding","coverage","findings"],"additionalProperties":false}`
+	return map[string]any{"type": "json_schema", "json_schema": map[string]any{
+		"name": p.Role + "_review", "strict": true, "schema": jsontext.Value(schema),
+	}}, nil
+}
+
+func parsePrompt(data []byte) (p prompt, err error) {
+	err = json.Unmarshal(data, &p, json.RejectUnknownMembers(true))
+	if err == nil && (!validRole(p.Role) || p.Binding == "" || len(p.Snapshot) == 0) {
+		err = errors.New("invalid prompt")
+	}
+	return p, err
 }
 
 func actor(proxy string) http.HandlerFunc {
@@ -109,8 +147,12 @@ func actor(proxy string) http.HandlerFunc {
 			return
 		}
 		body, err := bounded(r.Body, maxInput)
-		var p prompt
-		if err != nil || json.Unmarshal(body, &p, json.RejectUnknownMembers(true)) != nil || !validRole(p.Role) || p.Binding == "" || len(p.Snapshot) == 0 {
+		if err != nil {
+			w.WriteHeader(400)
+			return
+		}
+		p, err := parsePrompt(body)
+		if err != nil {
 			w.WriteHeader(400)
 			return
 		}
@@ -187,12 +229,29 @@ func gateway(policy, key string) http.HandlerFunc {
 			w.WriteHeader(400)
 			return
 		}
-		data, _ := json.Marshal(map[string]any{"model": target.Model, "messages": messages, "max_tokens": 4096, "stream": false, "store": false})
+		p, err := parsePrompt([]byte(messages[1].Content))
+		if err != nil {
+			w.WriteHeader(400)
+			return
+		}
+		format, err := responseFormat(p)
+		if err != nil {
+			w.WriteHeader(400)
+			return
+		}
+		request := map[string]any{"model": target.Model, "messages": messages, "max_tokens": 4096, "stream": false, "store": false}
+		if format != nil {
+			request["response_format"] = format
+		}
+		data, _ := json.Marshal(request)
 		answer, err := post(ctx, target.URL+"/chat/completions", os.Getenv("REVIEW_KEY_"+class), data, 256<<10)
 		var completion struct {
 			Choices []struct {
-				Message message `json:"message"`
-				Finish  string  `json:"finish_reason"`
+				Message struct {
+					message
+					Refusal *string `json:"refusal"`
+				} `json:"message"`
+				Finish string `json:"finish_reason"`
 			} `json:"choices"`
 		}
 		if err != nil || json.Unmarshal(answer, &completion) != nil || len(completion.Choices) != 1 || completion.Choices[0].Finish != "stop" {
@@ -200,7 +259,7 @@ func gateway(policy, key string) http.HandlerFunc {
 			return
 		}
 		result := completion.Choices[0].Message
-		if result.Role != "assistant" || len(result.Content) > maxAnswer || !jsontext.Value(result.Content).IsValid() {
+		if result.Role != "assistant" || result.Refusal != nil || len(result.Content) > maxAnswer || !jsontext.Value(result.Content).IsValid() {
 			w.WriteHeader(502)
 			return
 		}
