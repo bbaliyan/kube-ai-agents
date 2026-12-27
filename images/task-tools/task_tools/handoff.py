@@ -23,29 +23,19 @@ def read_document(folder, name):
 
 def save(folder, name, document):
     target = os.path.join(folder, f"{name}.json")
-    fd, tmp = tempfile.mkstemp(dir=folder, suffix=".tmp")
     try:
-        with os.fdopen(fd, "wb") as file:
-            os.chmod(file.fileno(), 0o600)
-            file.write(written(document))
+        with tempfile.NamedTemporaryFile(dir=folder, mode="wb", delete=True) as tmp:
+            os.chmod(tmp.fileno(), 0o600)
+            tmp.write(written(document))
+            tmp.flush()
+            try:
+                os.link(tmp.name, target)
+            except OSError:
+                raise Refused(f"{name}.json exists or cannot be written") from None
+    except Refused:
+        raise
     except OSError:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
         raise Refused(f"{name}.json cannot be written") from None
-    try:
-        os.link(tmp, target)
-    except OSError:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise Refused(f"{name}.json exists or cannot be written") from None
-    try:
-        os.unlink(tmp)
-    except OSError:
-        pass
 
 
 def assembled(folder):

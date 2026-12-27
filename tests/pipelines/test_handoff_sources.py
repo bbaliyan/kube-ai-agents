@@ -277,6 +277,26 @@ class ContentsCaching(unittest.TestCase):
         self.assertEqual(calls, [blob], f"expected one fetch, got {len(calls)}")
         self.assertEqual(result["a.py"], result["b.py"])
 
+    def test_duplicate_blobs_are_counted_per_path_for_size(self):
+        """The size limit must sum per selected path so that two paths sharing a blob both count."""
+        from unittest.mock import MagicMock
+        from task_tools.errors import Refused
+        from task_tools.handoff_sources import Sources
+        from task_tools.review import MAX_INPUT
+
+        blob = "a" * 40
+        # One copy fits; two copies of the same blob exceed the limit.
+        half_plus = MAX_INPUT // 2 + 1
+        files = {"a.py": blob, "b.py": blob}
+
+        sources = object.__new__(Sources)
+        sources.repo = MagicMock()
+        sources.repo.describe.return_value = {blob: ("blob", half_plus)}
+        sources.text_of = lambda b: "x"
+
+        with self.assertRaisesRegex(Refused, "too large"):
+            sources.contents(files)
+
 
 class Trusted(unittest.TestCase):
     def test_paths(self):

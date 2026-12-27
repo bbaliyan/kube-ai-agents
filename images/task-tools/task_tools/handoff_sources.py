@@ -159,7 +159,7 @@ class Sources:
         """The text of each file of `current`, by its blob ID. None for a file that does not exist yet."""
         blobs = {blob for blob in files.values() if blob}
         found = self.repo.describe(blobs)
-        need(sum(size for _, size in found.values()) <= MAX_INPUT, "the selected files are too large")
+        need(sum(found[blob][1] for blob in files.values() if blob) <= MAX_INPUT, "the selected files are too large")
         text = {blob: self.text_of(blob) for blob in blobs}
         return {path: blob and text[blob] for path, blob in files.items()}
 

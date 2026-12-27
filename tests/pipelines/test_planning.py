@@ -319,6 +319,38 @@ class Planning(WorldCase):
 
         self.stopped("answers: it changed during execution", "architect", answer_and_replace, actors=1)
 
+    def test_revoked_owner_records_between_attempts_stop_the_architect(self):
+        """Revoked answer approval records between attempts must block the retry."""
+        def bad_then_revoke():
+            self.gitlab.notes = {}
+            return {"status": SECRET}
+
+        self.stopped("no current record", "architect", bad_then_revoke, actors=1)
+
+    def test_route_change_between_attempts_stops_the_job(self):
+        """An instance route change between attempts must block the retry."""
+        for role in FIELDS:
+            with self.subTest(role):
+                def bad_then_change_route():
+                    self.set_routes(handoffs.ROUTE, handoffs.ROUTE | {"model": "example-2"})
+                    return {"status": SECRET}
+
+                self.stopped("another model route", role, bad_then_change_route, actors=1)
+                self.set_routes(handoffs.ROUTE)
+
+    def test_on_disk_plan_edit_between_attempts_stops_the_architect(self):
+        """An on-disk plan edit between attempts must block the retry."""
+        def bad_then_edit():
+            with open(self.file("job/plan.json")) as f:
+                plan = json.load(f)
+            plan["goal"] = "Changed goal."
+            with open(self.file("job/plan.json"), "w") as f:
+                json.dump(plan, f)
+            return {"status": SECRET}
+
+        self.stopped("plan: it changed during execution", "architect", bad_then_edit, actors=1)
+        self.save("plan")
+
     def test_the_selected_files(self):
         for label, content, message in (
             ("binary", b"\xff\xfe", "not UTF-8 text"), ("null", "a\0b", "not UTF-8 text"), ("large", "x" * (512 << 10), "too large"),

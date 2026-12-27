@@ -52,6 +52,9 @@ class Planner:
     def verify_inputs(self, folder):
         pass
 
+    def recheck(self, folder, current):
+        pass
+
 
 class Architect:
     kind, fields = "decision", DECISION
@@ -78,6 +81,10 @@ class Architect:
     def verify_inputs(self, folder):
         need(digest(read_document(folder, "plan")) == digest(self.plan), "plan: it changed during execution")
         need(digest(read_document(folder, "answers")) == digest(self.answers), "answers: it changed during execution")
+
+    def recheck(self, folder, current):
+        self.verify_inputs(folder)
+        check_answers(self.answers, self.plan, current)
 
 
 ROLES = {"planner": Planner, "architect": Architect}
@@ -155,14 +162,21 @@ def run(name, folder, seconds):
         document = None
         for number in range(1, MAX_ATTEMPTS + 1):
             if number > 1:
-                need(sources.current().identity == current.identity,
+                latest = sources.current()
+                need(latest.identity == current.identity,
                      f"{role.kind}: the sources changed between attempts")
+                need(approved_instance(cluster, latest) == config,
+                     f"{role.kind}: the instance configuration changed between attempts")
+                role.recheck(folder, latest)
             document = attempts.attempt(number)
             if document is not None:
                 break
         need(document, f"{role.kind}: no attempt gave a valid document. A person must write it or change the request")
         # Again, because a person can change the ticket, merge or answer while the role runs.
-        role.check(document, sources.current())
+        latest = sources.current()
+        role.check(document, latest)
+        need(approved_instance(cluster, latest) == config,
+             f"{role.kind}: the instance configuration changed during execution")
         role.verify_inputs(folder)
     save(folder, role.kind, document)
     say(f"The {role.kind} is ready: {document['status']}, {digest(document)}")

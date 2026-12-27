@@ -228,22 +228,24 @@ class Save(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir)
 
     def test_a_failed_write_does_not_block_the_next_save(self):
-        """A write error on the temp file must not leave the target blocking a retry."""
+        """A write failure mid-temp-file must not leave a path that blocks a retry."""
         from task_tools.handoff import save
 
         document = {"version": 1, "kind": "test"}
         target = os.path.join(self.dir, "test_save.json")
-        call_count = [0]
-        original_fdopen = os.fdopen
+        real_ntf = tempfile.NamedTemporaryFile
+        fail = [True]
 
-        def fail_once(fd, *args, **kwargs):
-            call_count[0] += 1
-            if call_count[0] == 1:
-                os.close(fd)
-                raise OSError("disk full")
-            return original_fdopen(fd, *args, **kwargs)
+        def patched_ntf(*args, **kwargs):
+            ntf = real_ntf(*args, **kwargs)
+            if fail[0]:
+                fail[0] = False
+                def fail_write(data):
+                    raise OSError("disk full")
+                ntf.write = fail_write
+            return ntf
 
-        with patch("os.fdopen", fail_once):
+        with patch("task_tools.handoff.tempfile.NamedTemporaryFile", patched_ntf):
             with self.assertRaises(Exception):
                 save(self.dir, "test_save", document)
 
