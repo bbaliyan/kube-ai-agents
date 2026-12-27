@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "kind": "plan",
+  "identity": {
+    "project_id": 101,
+    "ticket": 12,
+    "request_digest": "sha256:239304385723f6e33252eac44033caf51856bf4e458e82b3eb86ed22f835240b",
+    "base_commit": "1111111111111111111111111111111111111111",
+    "policy_revision": "4444444444444444444444444444444444444444",
+    "files_digest": "sha256:22a7a6ff54043e14066a44dd5902c64e23149797ec1510c42d12ea85318c9444",
+    "attempt": 1
+  },
+  "classification": "internal",
+  "status": "needs_human",
+  "goal": "No order gets a discount above 30 percent.",
+  "acceptance": [
+    {
+      "id": "A1",
+      "text": "A discount of 30 percent works as before."
+    },
+    {
+      "id": "A2",
+      "text": "A discount above 30 percent is handled as the answer to Q1 states."
+    }
+  ],
+  "out_of_scope": [
+    "Changes of stored orders",
+    "A limit for each customer"
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Add the discount limit",
+      "acceptance": [
+        "A1",
+        "A2"
+      ],
+      "depends_on": []
+    }
+  ],
+  "questions": [
+    {
+      "id": "Q1",
+      "text": "Must a discount above the limit be refused or reduced to the limit?",
+      "blocking": true,
+      "owner": "product owner"
+    }
+  ]
+}

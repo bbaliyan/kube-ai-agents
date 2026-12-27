@@ -42,7 +42,7 @@ class GitLab:
     def send(self, what, *path, method="GET", body=None, **query):
         address = "/".join(quote(str(part), safe="") for part in path)
         status, answer = request(
-            f"{self.url}/api/v4/{address}" + (f"?{urlencode(query)}" if query else ""), method=method,
+            f"{self.url}/api/v4/{address}" + (f"?{urlencode(query, doseq=True)}" if query else ""), method=method,
             headers={"PRIVATE-TOKEN": self.token, "Content-Type": "application/json"},
             data=None if body is None else json.dumps(body).encode(), ca_file=self.ca_file, max_bytes=MAX_BYTES, seconds=60,
         )

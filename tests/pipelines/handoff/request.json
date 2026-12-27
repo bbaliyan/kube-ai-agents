@@ -1,0 +1,22 @@
+{
+  "project_id": 101,
+  "ticket": 12,
+  "title": "Limit the order discount",
+  "description": "A discount above 30 percent must not be possible.",
+  "base_commit": "1111111111111111111111111111111111111111",
+  "policy_revision": "4444444444444444444444444444444444444444",
+  "classification": "internal",
+  "files": {
+    "src/orders/discount.py": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "src/orders/total.py": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "tests/test_discount.py": null
+  },
+  "owners": {
+    "product owner": [
+      "example-owner"
+    ],
+    "module owner": [
+      "example-developer"
+    ]
+  }
+}

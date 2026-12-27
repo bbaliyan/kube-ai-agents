@@ -6,7 +6,7 @@ from .errors import Refused
 from .log import say
 
 STEPS = ("start", "base", "fetch", "rebuild", "push", "clean-up", "list", "approve", "resolve", "fill",
-         "review", "assess", "review-evidence")
+         "review", "assess", "review-evidence", "handoff", "handoff-verify")
 
 
 def main():

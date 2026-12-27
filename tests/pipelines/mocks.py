@@ -104,6 +104,7 @@ class GitLabMock:
         self.tickets = {7: {"state": "opened", "title": "Fix it", "description": "Please"}, 1: {"state": "opened", "confidential": True}}
         self.notes, self.removed_notes, self.merge_requests, self.calls = {}, [], [], []
         self.fail = {}
+        self.policies = {}  # (project, file, commit) -> bytes
         self.git_redirect, self.git_is_public = None, False
         self.on_call = lambda method, path: None
         self.on_fetch = self.before_push = self.on_push = lambda: None
@@ -154,7 +155,15 @@ class GitLabMock:
             return 200, {"id": 900}
         match [method, *path]:
             case ["GET"]:
-                return 200, {"default_branch": "main"}
+                return 200, {"id": 101, "default_branch": "main"}
+            case ["GET", "repository", "merge_base"]:
+                try:
+                    return 200, {"id": git("merge-base", *query["refs[]"])}
+                except AssertionError:
+                    return 404, {}
+            case ["GET", "repository", "files", path] if (raw_path[1], path, query["ref"][0]) in self.policies:
+                content = self.policies[raw_path[1], path, query["ref"][0]]
+                return 200, {"commit_id": query["ref"][0], "content": base64.b64encode(content).decode()}
             case ["GET", "members", "all", person]:
                 return (200, self.members[person]) if person in self.members else (404, {})
             case ["GET", "issues", number]:

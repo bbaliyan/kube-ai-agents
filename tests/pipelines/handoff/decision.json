@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "kind": "decision",
+  "identity": {
+    "project_id": 101,
+    "ticket": 12,
+    "request_digest": "sha256:239304385723f6e33252eac44033caf51856bf4e458e82b3eb86ed22f835240b",
+    "base_commit": "1111111111111111111111111111111111111111",
+    "policy_revision": "4444444444444444444444444444444444444444",
+    "files_digest": "sha256:22a7a6ff54043e14066a44dd5902c64e23149797ec1510c42d12ea85318c9444",
+    "attempt": 1,
+    "plan_digest": "sha256:c2ca675ea6e7212929e321c1b1652e65e3960942c8427bc6e3584779b46f13b6",
+    "answers_digest": "sha256:5c60f3fc9c1d8477be0eebcec8fb77ccfe42e11577824f0751a61c56f5dbf5f5"
+  },
+  "classification": "internal",
+  "status": "needs_human",
+  "task": "T1",
+  "choices": [
+    {
+      "id": "C1",
+      "topic": "Place of the check",
+      "choice": "In the function that applies a discount",
+      "reason": "Each caller passes through it",
+      "rejected": [
+        "In each request handler"
+      ],
+      "needs_human": false,
+      "owner": "module owner"
+    },
+    {
+      "id": "C2",
+      "topic": "Which error do callers see for a refused discount?",
+      "choice": "Raise a ValueError",
+      "reason": "The module already uses it",
+      "rejected": [
+        "A new error type"
+      ],
+      "needs_human": true,
+      "owner": "module owner"
+    }
+  ],
+  "constraints": [
+    "Keep the signature of the function"
+  ],
+  "paths": [
+    "src/orders/discount.py",
+    "tests/test_discount.py"
+  ],
+  "context_paths": [
+    "src/orders/total.py"
+  ],
+  "tests": [
+    "python3 -m pytest tests/test_discount.py"
+  ],
+  "questions": []
+}
