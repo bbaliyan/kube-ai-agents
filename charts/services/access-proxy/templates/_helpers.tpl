@@ -4,6 +4,9 @@
 {{- $upstreams := dict
       "git" (dict "url" $v.git.url "secret" $v.git.secret "scheme" "Basic ")
       "model" (dict "url" $v.model.url "secret" $v.model.secret "scheme" "Bearer ") -}}
+{{- if $v.reviews -}}
+{{- $_ := set $upstreams "review" (dict "url" "http://model-gateway:4001" "secret" $v.model.secret "scheme" "Bearer ") -}}
+{{- end -}}
 {{- if $v.packages.url -}}
 {{- $_ := set $upstreams "packages" (dict "url" $v.packages.url "secret" $v.packages.secret "scheme" "Basic ") -}}
 {{- end -}}
@@ -85,6 +88,16 @@ static_resources:
                         - name: healthz
                           match: {path: /healthz}
                           direct_response: {status: 200}
+                        {{- if $v.reviews }}
+                        - name: review
+                          match:
+                            {{- include "access-proxy.match" (dict "method" (include "access-proxy.exact" "POST") "path" (include "access-proxy.exact" "/v1/review")) | nindent 28 }}
+                          route:
+                            {{- include "access-proxy.route" (dict "name" "review" "url" $upstreams.review.url) | nindent 28 }}
+                          request_headers_to_add:
+                            - header: {key: x-review-actor, value: "%DYNAMIC_METADATA(envoy.filters.http.jwt_authn:actor:sub)%"}
+                              append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                        {{- end }}
                         - name: git
                           match:
                             {{- include "access-proxy.match" (dict "method" (include "access-proxy.exact" "GET") "path" (include "access-proxy.exact" (printf "%s/info/refs?service=git-upload-pack" $repo))) | nindent 28 }}
@@ -122,10 +135,11 @@ static_resources:
                     typed_config:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication
                       providers:
-                        actor:
+                        {{- range $provider := ternary (list "actor" "review") (list "actor") ($v.reviews | default false) }}
+                        {{ $provider }}:
                           issuer: {{ $v.identity.issuer | quote }}
-                          audiences: [{{ $v.identity.audience | quote }}]
-                          subjects: {prefix: {{ printf "actor/%s/" $v.atespace | quote }}}
+                          audiences: [{{ printf "%s%s" $v.identity.audience (ternary "/review" "" (eq $provider "review")) | quote }}]
+                          subjects: {prefix: {{ printf "actor/%s/%s" $v.atespace (ternary "r-" "" (eq $provider "review")) | quote }}}
                           require_expiration: true
                           from_headers: [{name: Authorization, value_prefix: "Bearer "}]
                           forward: false
@@ -134,8 +148,13 @@ static_resources:
                             http_uri: {uri: {{ printf "https://%s/openid/v1/jwks" $v.identity.keyServer | quote }}, cluster: keys, timeout: 5s}
                             cache_duration: 60s
                             async_fetch: {failed_refetch_duration: 10s}
+                        {{- end }}
                       rules:
                         - match: {path: /healthz}
+                        {{- if $v.reviews }}
+                        - match: {path: /v1/review}
+                          requires: {provider_name: review}
+                        {{- end }}
                         - match: {prefix: /}
                           requires: {provider_name: actor}
                   # A credential of a third party can be in any header, so only the headers that the clients need stay. Envoy has

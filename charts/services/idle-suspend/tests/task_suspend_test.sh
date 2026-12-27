@@ -26,6 +26,7 @@ case "$1 $2" in
     [ ! -e "$STATE/gone" ] || { echo "Error: failed to get actor: rpc error: code = NotFound desc = no such actor" >&2; exit 1; }
     # $STATE/changed is a jq change of the actor since the list.
     jq -e --arg name "$3" '.actors[] | select(.metadata.name == $name)' "$STATE/actors" | jq "$(cat "$STATE/changed" 2>/dev/null || echo .)" ;;
+  "delete actor") echo "$3" >>"$STATE/deleted" ;;
   "suspend actor") [ ! -e "$STATE/fail.suspend.$3" ] || { echo "rpc error: code = Internal" >&2; exit 1; }; echo "$3 $4 $5 $6 $7" >>"$STATE/suspended" ;;
   *) echo "stub: unexpected $*" >&2; exit 2 ;;
 esac
@@ -174,3 +175,12 @@ for answer in '{"kind":"Status","status":"Failure"}' '{"kind":"AgentTaskList"}' 
 done
 reset; add 1 . empty; touch "$STATE/fail.list"
 expect "a read error of the actors fails the run" 1 ""
+
+reset
+expired=r-1000000000-public-0123456789abcdef-0123456789abcdefabcd
+live=r-4102444800-public-0123456789abcdef-0123456789abcdefabcd
+jq -n --arg expired "$expired" --arg live "$live" '{actors:[
+  {metadata:{name:$expired,uid:"one"},status:{state:"ACTOR_STATE_SUSPENDED"}},
+  {metadata:{name:$live,uid:"two"},status:{state:"ACTOR_STATE_RUNNING"}}]}' >"$STATE/actors"
+expect "an active review stays and a suspended expired review is deleted" 0 ""
+[ "$(cat "$STATE/deleted")" = "$expired" ] || fail "wrong review deleted"

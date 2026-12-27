@@ -220,6 +220,10 @@ reads a resolved value. The chart of an instance checks the rules that read two 
 {{- end -}}
 {{- end -}}
 {{- if eq $a.type "task" -}}
+{{- if ne (hasKey $a.task "review") (hasKey $a.task.accounts "review") }}{{ fail "task.review and task.accounts.review must be set together" }}{{ end -}}
+{{- if $a.task.review -}}
+{{- if not (and $images.reviewAgent (hasKey $.Values.images "sessionGate") $a.task.modelTo) }}{{ fail "reviews need images.reviewAgent, images.sessionGate and task.modelTo" }}{{ end -}}
+{{- end -}}
 {{- /* The pin of the stack that the instance selects. python has the pin taskAgent. */ -}}
 {{- $language := $a.task.stack | default "python" -}}
 {{- $pin := printf "taskAgent%s" (ternary "" (title $language) (eq $language "python")) -}}
@@ -241,9 +245,15 @@ start, read or delete the tasks of both.
 {{- $reserved := dict "argocd" "of Argo CD" .controlPlane "of the control plane" -}}
 {{- range .agents }}{{ $_ := set $reserved .namespace (printf "of agents.%s" .name) }}{{ end -}}
 {{- $owners := dict -}}
+{{- $reviewNamespaces := dict -}}
+{{- range .agents }}{{ if eq .type "task" }}{{ with .task.accounts.review }}
+{{- if hasKey $reviewNamespaces .namespace }}{{ fail "a review runner needs a dedicated namespace" }}{{ end -}}
+{{- $_ := set $reviewNamespaces .namespace true -}}
+{{- end }}{{ end }}{{ end -}}
 {{- range $a := .agents -}}
 {{- if eq $a.type "task" -}}
 {{- range $use, $account := $a.task.accounts -}}
+{{- if and (ne $use "review") (hasKey $reviewNamespaces $account.namespace) }}{{ fail "a review runner needs a dedicated namespace" }}{{ end -}}
 {{- if hasKey $reserved $account.namespace }}{{ fail (printf "agents.%s.task.accounts.%s is in the namespace %q %s. Use a namespace of the runner" $a.name $use $account.namespace (get $reserved $account.namespace)) }}{{ end -}}
 {{- $id := printf "%s/%s" $account.namespace $account.name -}}
 {{- $owner := get $owners $id | default $a.name -}}

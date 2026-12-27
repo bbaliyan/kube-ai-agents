@@ -32,6 +32,35 @@ spec:
             - {name: ca, mountPath: /ca}
       {{- end }}
       containers:
+        {{- with .Values.review }}
+        {{- if not (and $.Values.untrustedClients $.Values.allowFrom $.Values.allowTo) }}{{ fail "reviews require a restricted gateway" }}{{ end }}
+        {{- if and .policy.routes.restricted (ne .policy.routes.restricted.location "local") }}{{ fail "restricted reviews require a local model" }}{{ end }}
+        - name: review
+          image: {{ .image | quote }}
+          args: [gateway]
+          securityContext: {{ toYaml $security | nindent 12 }}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 128Mi}
+          ports: [{name: review, containerPort: 4001}]
+          env:
+            - {name: REVIEW_POLICY, value: {{ toJson .policy | quote }}}
+            - name: GATEWAY_KEY
+              valueFrom:
+                secretKeyRef: {{ toJson $.Values.key }}
+            {{- range $class, $route := .policy.routes }}
+            {{- with $route.apiKeySecret }}
+            - name: REVIEW_KEY_{{ $class }}
+              valueFrom:
+                secretKeyRef: {{ toJson . }}
+            {{- end }}
+            {{- end }}
+            {{- if $.Values.trustedCaPem }}
+            - {name: SSL_CERT_FILE, value: /ca/ca-bundle.pem}
+          volumeMounts:
+            - {name: ca, mountPath: /ca, readOnly: true}
+            {{- end }}
+        {{- end }}
         - name: litellm
           image: {{ .Values.image }}
           args: [--config, /config/config.yaml, --port, "4000", --num_workers, "1"]
@@ -87,6 +116,9 @@ spec:
   selector: {app.kubernetes.io/name: {{ $name }}}
   ports:
     - {name: http, port: 4000, targetPort: http}
+    {{- if .Values.review }}
+    - {name: review, port: 4001, targetPort: review}
+    {{- end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -98,7 +130,11 @@ spec:
   policyTypes: [Ingress{{ if .Values.allowTo }}, Egress{{ end }}]
   ingress:
     - from: {{ toYaml (default $egressGateway .Values.allowFrom) | nindent 8 }}
-      ports: [{port: 4000, protocol: TCP}]
+      ports:
+        - {port: 4000, protocol: TCP}
+        {{- if .Values.review }}
+        - {port: 4001, protocol: TCP}
+        {{- end }}
   {{- if .Values.allowTo }}
   egress:
     - to: {{ toYaml .Values.allowTo | nindent 8 }}

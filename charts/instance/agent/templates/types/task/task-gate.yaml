@@ -27,6 +27,7 @@ kind: Application
           "access" (omit $t.access "ingressFrom")
           "allowFrom" (dict "web" $t.access.ingressFrom "publish" $t.publishFrom "probe" (list $probe))
           "nodeSelector" .Values.substrate.nodeSelector -}}
+        {{- with $t.accounts.review }}{{ $_ := set $given.allowFrom "review" (list (dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" .namespace)))) }}{{ end -}}
         {{- toYaml $given | nindent 8 }}
   destination:
     {{- include "agent.destination" $a | nindent 4 }}

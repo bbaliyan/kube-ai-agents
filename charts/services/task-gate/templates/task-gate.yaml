@@ -50,6 +50,9 @@ spec:
           image: {{ .Values.image }}
           args:
             - task
+            {{- if .Values.allowFrom.review }}
+            - -reviews
+            {{- end }}
             - -router={{ .Values.router }}
             - -api={{ .Values.api }}
             - -namespace={{ .Release.Namespace }}
@@ -61,6 +64,9 @@ spec:
             - {name: web, containerPort: 8080}
             - {name: publish, containerPort: 8081}
             - {name: probe, containerPort: 8082}
+            {{- if .Values.allowFrom.review }}
+            - {name: review, containerPort: 8084}
+            {{- end }}
             - {name: ready, containerPort: 8083}
           readinessProbe:
             httpGet: {path: /, port: ready}
@@ -107,6 +113,9 @@ spec:
     - {name: web, port: 8080, targetPort: web}
     - {name: publish, port: 8081, targetPort: publish}
     - {name: probe, port: 8082, targetPort: probe}
+    {{- if .Values.allowFrom.review }}
+    - {name: review, port: 8084, targetPort: review}
+    {{- end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -119,7 +128,7 @@ spec:
   policyTypes: [Ingress]
   {{- /* An empty `from` admits every sender, so a port with no peers gets no rule. */}}
   {{- $rules := list }}
-  {{- range list (list "web" 8080) (list "publish" 8081) (list "probe" 8082) }}
+  {{- range list (list "web" 8080) (list "publish" 8081) (list "probe" 8082) (list "review" 8084) }}
   {{- $peers := index $.Values.allowFrom (first .) }}
   {{- if $peers }}{{ $rules = append $rules (dict "from" $peers "ports" (list (dict "port" (last .) "protocol" "TCP"))) }}{{ end }}
   {{- end }}

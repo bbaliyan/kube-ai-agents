@@ -20,6 +20,7 @@ kind: Application
         {{- $proxy := list (dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "access-proxy"))) -}}
         {{- if and $g.routes (not $a.task.modelTo) }}{{ fail (printf "agents.%s.task.modelTo must name the model server: the model gateway of a task reaches nothing else" $a.name) }}{{ end -}}
         {{- $given = merge (dict "untrustedClients" true "allowFrom" $proxy "allowTo" ($a.task.modelTo | default $proxy)) $given -}}
+        {{- with $a.task.review }}{{ $_ := set $given "review" (dict "policy" . "image" $.Values.images.reviewAgent) }}{{ end -}}
         {{- end -}}
         {{- toYaml $given | nindent 8 }}
   destination:

@@ -72,12 +72,12 @@ chmod -R a+rX "$work"
 docker run -d --name "$net-gateway" --network "$net" --network-alias gateway.test -v "$work/gateway:/config:ro" -p 127.0.0.1::4000 \
   -e LITELLM_MASTER_KEY=sk-model-key -e ROUTE_KEY_0=server-key -e LITELLM_LOCAL_MODEL_COST_MAP=True "$(image_of model-gateway)" --config /config/config.yaml --port 4000 --num_workers 1 >/dev/null
 docker build -q --tag "$net-servers" "$here" >/dev/null
-docker run -d --name "$net-servers" --network "$net" --network-alias idp.test --network-alias gitlab.test --network-alias nexus.test --network-alias model.test \
+docker run -d --name "$net-servers" --network "$net" --network-alias idp.test --network-alias gitlab.test --network-alias nexus.test --network-alias model.test --network-alias model-gateway \
   -v "$work/data:/data:ro" -v "$net-secrets:/secrets" "$net-servers" >/dev/null
 servers() { docker exec -i "$net-servers" sh -euc "$1"; }
 # The way of the kubelet: the file is a link into a directory, and one rename of the link changes all files.
 set_credentials() {
-  servers "for name in git model packages; do
+  servers "for name in git model packages review; do
     mkdir -p /secrets/\$name/$1; cd /secrets/\$name
     printf '%s' \"$2-\$name\" >$1/credential
     ln -s $1 ..new; mv -T ..new ..data; [ -L credential ] || ln -s ..data/credential credential
@@ -95,7 +95,7 @@ start_proxy() { # container, model URL, volume options
   local name="$1" model="$2"
   shift 2
   helm template proxy "$charts/access-proxy" --show-only templates/access-proxy.yaml \
-    --set atespace=shop --set "identity.audience=$audience" --set identity.issuer=https://idp.test --set "identity.keyServer=${key_server:-idp.test}" \
+    --set reviews=true --set atespace=shop --set "identity.audience=$audience" --set identity.issuer=https://idp.test --set "identity.keyServer=${key_server:-idp.test}" \
     --set git.url=https://gitlab.test --set git.project=group/shop --set git.secret.name=x --set git.secret.key=x --set "model.url=$model" \
     --set packages.url=https://nexus.test --set "packages.paths={/repository/shop-npm/,/moved/}" --set packages.secret.name=x --set packages.secret.key=x \
     --set-file "trustedCaPem=$work/keys-ca/ca.pem" | config_files "$work/$name"
@@ -219,6 +219,17 @@ refused 403 "a token for another audience" -H "Authorization: Bearer $(sign_toke
 for subject in actor/other/task-1 actor/shop-2/task-1 worker-for-actor/shop/task-1 actor/shop; do
   refused 401 "the subject $subject" -H "Authorization: Bearer $(sign_token issuer "$subject" "$audience" 600)" "$models"
 done
+review_actor=actor/shop/r-2000000000-restricted-aaaaaaaaaaaaaaaa-aaaaaaaaaaaaaaaaaaaa
+review_auth=(-H "Authorization: Bearer $(sign_token issuer "$review_actor" "$audience/review" 600)")
+refused 403 "a review token on git" "${review_auth[@]}" "$proxy/group/shop.git/$refs"
+refused 403 "a review token on packages" "${review_auth[@]}" "$proxy/repository/shop-npm/file"
+refused 403 "a review token on the author model" "${review_auth[@]}" -d '{}' "$proxy/v1/chat/completions"
+refused 403 "a task token on reviews" "${auth[@]}" -d '{}' "$proxy/v1/review"
+refused 403 "a query on reviews" "${review_auth[@]}" -d '{}' "$proxy/v1/review?extra"
+is_status 200 "${review_auth[@]}" -H "X-Review-Actor: planted" -d '{}' "$proxy/v1/review" || fail "review route"
+requests | tail -1 | jq -e --arg actor "$review_actor" '
+  .host == "model-gateway:4001" and .path == "/v1/review" and
+  [.headers[] | select((.[0] | ascii_downcase) == "x-review-actor")[1]] == [$actor]' >/dev/null || fail "review subject"
 no_keys="$(address no-keys-proxy 8080)"
 wait_for 30 "the proxy starts without the key server" is_status 200 "$no_keys/healthz"
 refused 401 "a valid token without the key server" "${auth[@]}" "$no_keys/v1/models"

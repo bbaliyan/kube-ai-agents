@@ -48,7 +48,12 @@ jq -nr --slurpfile actors "$WORK/actors" --slurpfile records "$WORK/records" --a
   | ($records | one("records"; .kind == "AgentTaskList" and (.items | type) == "array" and (.metadata.continue // "") == "")) as $recordList
   | ([$recordList.items[] | {key: .metadata.name, value: .}] | from_entries) as $byName
   | now as $now
-  | $actorList.actors[]? | select(.status.state == "ACTOR_STATE_RUNNING") | .metadata as $actor
+  | $actorList.actors[]? | .metadata as $actor
+  # A killed review job leaves no task record. Its unique name carries the deadline, even while suspended.
+  | if ($actor.name | test("^r-[0-9]{10}-(public|internal|restricted)-[a-f0-9]{16}-[0-9a-f]{20}$")) then
+      select(($actor.name | split("-")[1] | tonumber) <= $now) | [$actor.name, "expired-review", $actor.uid]
+    else
+  select(.status.state == "ACTOR_STATE_RUNNING")
   | $byName[$actor.name | split("-")[0]] as $record
   | [$actor.updateTime | seconds] as $updated
   | [$record.spec.expiresAt | seconds] as $expires
@@ -61,12 +66,15 @@ jq -nr --slurpfile actors "$WORK/actors" --slurpfile records "$WORK/records" --a
       elif ($expires[0] // 0) <= $now then ["its task record is expired", $seen]
       elif $updated == [] then ["error"]
       elif $now - $updated[0] >= $limit * 60 then ["it is running for \($limit) minutes or more", $seen + $actor.updateTime]
-      else ["ok"] end) | @tsv' >"$WORK/plan" || stop "the actors or the task records are not valid"
+      else ["ok"] end) end | @tsv' >"$WORK/plan" || stop "the actors or the task records are not valid"
 
 failed=0
 mkdir "$WORK/config"
 while IFS=$'\t' read -r -u 3 name reason seen; do
   case "$reason" in
+    expired-review)
+      ate delete actor "$name" -a "$ATESPACE" || failed=1
+      ;;
     ok) printf '%s/%s\n' "$ATESPACE" "$name" >>"$WORK/config/actors" ;;
     error)
       printf 'ERROR: actor %s/%s has no valid metadata.updateTime\n' "$ATESPACE" "$name" >&2

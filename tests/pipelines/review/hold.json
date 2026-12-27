@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "identity": {
+    "project_id": 101,
+    "mr_iid": 7,
+    "head_sha": "1111111111111111111111111111111111111111",
+    "target_sha": "2222222222222222222222222222222222222222",
+    "pipeline_id": 301,
+    "attempt": 1,
+    "input_digest": "sha256:87049c5d8adf0f81ab805737440d861cbe7afa82bc8dc576d2b617f0b798e4a6",
+    "policy_revision": "4444444444444444444444444444444444444444"
+  },
+  "role": "code",
+  "classification": "restricted",
+  "job_id": 501,
+  "started_at": 1800000000,
+  "finished_at": 1800000001,
+  "model": "example-local-v1",
+  "coverage": [
+    "src/order.py"
+  ],
+  "findings": [
+    {
+      "path": "src/order.py",
+      "line": 1,
+      "severity": "high",
+      "reason": "The order count changed from one to two.",
+      "action": "Verify the count for a single order.",
+      "id": "sha256:f81275e9d37dce5deae5205c83f8ff9b339fb97f319a2bfc635d98b65cc7fa95"
+    }
+  ],
+  "status": "hold"
+}

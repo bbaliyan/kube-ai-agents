@@ -54,8 +54,8 @@ class Cluster:
         client = ["kubectl-ate", "--preview", f"--endpoint={ATE_ENDPOINT}", f"--token-file={self.token_file}"]
         return _run([*client, *args, f"--atespace={self.atespace}"], what, data)
 
-    def instance_config(self):
-        name = f"{self.atespace}-task"
+    def instance_config(self, purpose="task"):
+        name = f"{self.atespace}-{purpose}"
         return json.loads(self.kubectl("the settings of the instance", "get", "configmap", name, "--output=json"))["data"]
 
     def tasks(self):
