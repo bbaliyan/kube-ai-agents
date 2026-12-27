@@ -7,6 +7,8 @@ document can state its own ticket text, blob ID, owner or classification. This m
 import base64
 import hashlib
 import re
+from collections import Counter
+from itertools import accumulate
 
 from . import settings
 from .changes import Rules, is_file
@@ -15,7 +17,7 @@ from .gitlab import GitLab
 from .handoff_contract import Current, is_text, load, need
 from .review import CLASSES, digest
 from .start import check_audit_issue, ticket_text
-from .trees import EXECUTABLE, FILE, TREE, TreeReader, same_mode
+from .trees import ABSENT, EXECUTABLE, FILE, TREE, TreeReader, same_mode
 
 LOGIN = re.compile(r"[A-Za-z0-9_.-]{1,255}")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
@@ -36,32 +38,39 @@ def selected_paths(text, rules):
     return paths
 
 
+def names_of(path):
+    """The path after each of its parts: a, a/b and a/b/c."""
+    return list(accumulate(path.split("/"), "{}/{}".format))
+
+
 def entry_of(reader, tree, path):
-    """The mode and the blob ID, or None when the file does not exist yet."""
+    """The mode and the blob ID. For a file that does not exist yet, ABSENT and the first name that is missing."""
     mode, item = TREE, tree
-    for part in path.split("/"):
+    for part, name in zip(path.split("/"), names_of(path)):
         need(mode == TREE, "a selected path goes through a file")
         entries = reader.read(item)
         if part not in entries:
             need(part.casefold() not in map(str.casefold, entries), "a selected path differs from another one only in upper and lower case")
-            return None
+            return ABSENT, name
         mode, item = entries[part]
     need(is_file(mode), "a selected path is not a regular file")
     # As the publisher does: old versions of Git wrote other permission bits for the same mode.
     return EXECUTABLE if same_mode(mode, EXECUTABLE) else FILE, item
 
 
-def check_new_names(files):
+def check_new_names(entries):
     """The publisher refuses a new name that differs from another one only in upper and lower case, also of a directory."""
-    names = {}
-    for path in files:
-        parts = path.split("/")
-        for end in range(1, len(parts) + 1):
-            name = "/".join(parts[:end])
-            names.setdefault(name.casefold(), {}).setdefault(name, []).append(files[path])
-    # A pair that is in the base already is no problem. entry_of compares a new name with the names of the base.
-    need(not any(len(found) > 1 and any(None in entries for entries in found.values()) for found in names.values()),
-         "two selected paths differ only in upper and lower case")
+    def folded(name):
+        directory, _, last = name.rpartition("/")
+        return directory, last.casefold()
+
+    spellings = Counter(map(folded, {name for path in entries for name in names_of(path)}))
+    for path, (mode, first) in entries.items():
+        if mode == ABSENT:
+            # The directories above the first missing name are in the base, where such a pair is no problem.
+            new = [name for name in names_of(path) if len(name) >= len(first)]
+            need(all(spellings[folded(name)] == 1 for name in new), "two selected paths differ only in upper and lower case")
+            need(not any(other.startswith(f"{path}/") for other in entries), "a selected path goes through another one that is a new file")
 
 
 def check_policy(policy, project_id):
@@ -132,7 +141,10 @@ class Sources:
             self.fetched.add(commit)
         with TreeReader(self.repo) as reader:
             tree = self.repo.tree(commit)
-            return {path: entry_of(reader, tree, path) for path in self.paths}
+            entries = {path: entry_of(reader, tree, path) for path in self.paths}
+        check_new_names(entries)
+        # A new directory next to a missing file is no change of that file.
+        return {path: None if entry[0] == ABSENT else entry for path, entry in entries.items()}
 
     def read_files(self):
         head = self.gitlab.default_commit()
@@ -141,7 +153,6 @@ class Sources:
             need(common["id"] == self.base, "the base commit is not on the default branch")
         files = self.files_at(self.base)
         need(files == self.files_at(head), "a selected file changed on the default branch")
-        check_new_names(files)
         return {path: entry and entry[1] for path, entry in files.items()}
 
     def current(self):

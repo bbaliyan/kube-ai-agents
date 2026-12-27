@@ -188,8 +188,39 @@ class Steps(WorldCase):
         self.add_owner_record(kind="answer", document=digest(self.documents["plan"]), item=digest("Q2"), content=digest("No."), by="example-owner")
         self.stopped("answer: a recorded one is missing")
 
-    def test_two_new_names(self):
-        self.stopped("two selected paths differ only", TASK_SELECTED_PATHS="src/New/a.py src/new/b.py")
+    def test_new_names(self):
+        for paths, message in (
+            ("src/New/a.py src/new/b.py", "two selected paths differ only"),
+            ("src/new.py src/New.py", "two selected paths differ only"),
+            ("src/new src/new/a.py", "goes through another one that is a new file"),
+        ):
+            with self.subTest(paths):
+                self.stopped(message, TASK_SELECTED_PATHS=paths)
+
+    def select(self, *paths):
+        """Binds the example to another selection at the present base."""
+        def blob(path):
+            return self.project.git("ls-tree", "--format=%(objectname)", self.base, path) or None
+
+        self.request |= {"base_commit": self.base, "files": {path: blob(path) for path in paths}}
+        self.identity = handoffs.identity_of(self.request)
+        self.documents["decision"].update(paths=[paths[0]], context_paths=[])
+        handoffs.bind(self.documents, self.identity)
+        self.save()
+        self.add_owner_records()
+
+    def test_directories_of_the_base_can_differ_only_in_case(self):
+        self.base = self.move(self.project.files | {"src/Foo/b.py": "b\n", "src/foo/a.py": "a\n"})
+        self.select("src/Foo/new.py", "src/foo/a.py", "src/foo/new.py")
+        self.ok("handoff")
+        os.remove(self.result())
+        self.stopped("two selected paths differ only", TASK_SELECTED_PATHS="src/Foo/Sub/a.py src/Foo/sub/b.py")
+
+    def test_a_new_directory_on_the_default_branch(self):
+        """Another file made the directory of a file that is still missing."""
+        self.select("src/new/a.py", "src/app.py")
+        self.move(self.project.files | {"src/new/b.py": "b\n"}, self.base)
+        self.ok("handoff")
 
     def test_a_source_that_changes_during_the_run(self):
         self.on_second_read(lambda: self.gitlab.tickets[7].update(description="Another text."))
