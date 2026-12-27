@@ -32,6 +32,38 @@ Use an OpenAI-compatible server with `/chat/completions`. Set `apiKeySecret` to 
 The gateway sends text only and requests no storage.
 For a role assessment, the server must support `response_format` with a strict `json_schema`. Verify the provider's retention policy separately.
 
+## Change a model or endpoint
+
+You can replace a model with configuration only if its server is compatible. The role instructions, schemas, request
+settings and checks do not change. A compatible server must meet these conditions:
+
+- It has an OpenAI-compatible `/chat/completions` below the base `url`. If it needs a key, it accepts a bearer key.
+- It accepts `max_tokens`, `stream`, `store` and a strict `json_schema` in `response_format`.
+- It returns one choice with `finish_reason` set to `stop` and the JSON answer as text.
+
+A server with another API needs an adapter that you supply and verify. The gateway does not convert between APIs.
+
+1. Verify the conditions, the location and the retention policy of the new server. For `restricted`, use a local server.
+2. Measure the quality of the exact model version on synthetic input.
+3. Wait for active reviews to finish.
+4. Change `model`, `url` and `location` of the route. If the key differs, set `apiKeySecret` to a new Secret.
+5. If the server is new, add it to `task.modelTo`.
+6. If the trusted policy changed, set `task.review.policyRevision` to its new commit and use it in new requests.
+7. Deploy the values and wait for the gateway rollout to finish.
+8. Run one synthetic review for each role that uses the route. Inspect the private result.
+
+The policy fingerprint covers the project, the policy revision and all routes. A change to any of them gives a new one.
+The gateway refuses an actor with another fingerprint, so a review that overlaps the rollout can be incomplete.
+Run it again as a new attempt. A new value in the same Secret does not change the fingerprint or restart the gateway.
+
+After a swap, the caller still checks the binding, coverage, references and values. A refusal, an unsupported schema or
+an invalid answer stays incomplete. There is no fallback to another route. A person still reviews each change.
+
+Protocol and quality are separate. The gateway tests use synthetic servers and show only that a swap keeps the protocol.
+The [review benchmark](../tests/review-benchmark/README.md) measures decisions. Its named adapters translate for specific
+providers and are not part of the deployed gateway. A result through an adapter does not prove that the provider's own
+endpoint is compatible.
+
 ## Run one review
 
 1. Verify the project, merge request, pipeline, source and target against trusted records.
