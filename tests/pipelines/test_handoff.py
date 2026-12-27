@@ -1,8 +1,13 @@
 """The contracts of a handoff, on the example of the design. test_handoff_sources.py covers the approved sources."""
 
 import json
+import os
+import shutil
+import tempfile
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
+from unittest.mock import patch
 
 import handoffs
 from task_tools.errors import Refused
@@ -216,3 +221,39 @@ class Handoff(unittest.TestCase):
         }.items():
             with self.subTest(label), self.assertRaisesRegex(Refused, "not valid JSON"):
                 load("x", data)
+
+
+class Save(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+
+    def test_io_errors_leave_no_output_and_allow_retry(self):
+        from task_tools.handoff import save
+
+        temporary = tempfile.NamedTemporaryFile
+        document = {"version": 1, "kind": "test"}
+
+        @contextmanager
+        def failing_file(*args, **kwargs):
+            with temporary(*args, **kwargs) as tmp:
+                if failure == "write":
+                    with patch.object(tmp, "write", side_effect=OSError("disk full")):
+                        yield tmp
+                else:
+                    yield tmp
+            raise OSError("close failed")
+
+        for name in ("plan", "decision", "handoff"):
+            for failure in ("write", "close"):
+                with self.subTest(name=name, failure=failure), tempfile.TemporaryDirectory(dir=self.dir) as folder:
+                    with patch("task_tools.handoff.tempfile.NamedTemporaryFile", failing_file):
+                        with self.assertRaises(Refused):
+                            save(folder, name, document)
+                    self.assertEqual(os.listdir(folder), [])
+                    save(folder, name, document)
+                    with self.assertRaises(Refused):
+                        save(folder, name, {"replacement": True})
+                    self.assertEqual(os.listdir(folder), [f"{name}.json"])
+                    with open(os.path.join(folder, f"{name}.json"), "rb") as result:
+                        self.assertEqual(result.read(), written(document))

@@ -5,6 +5,7 @@ It calls no model and writes nothing to GitLab. Its one output is handoff.json, 
 
 import os
 import tempfile
+from contextlib import suppress
 
 from . import settings
 from .errors import Refused
@@ -19,6 +20,23 @@ DOCUMENTS = ("plan", "answers", "decision", "confirmations")
 
 def read_document(folder, name):
     return load(name, read_limited(os.path.join(folder, f"{name}.json"), MAX_DOCUMENT_BYTES))
+
+
+def save(folder, name, document):
+    target = os.path.join(folder, f"{name}.json")
+    temporary = None
+    try:
+        # Close may report a delayed write error. Only publish a file that closed successfully.
+        with tempfile.NamedTemporaryFile(dir=folder, mode="wb", delete=False) as tmp:
+            temporary = tmp.name
+            tmp.write(written(document))
+        os.link(temporary, target)
+    except OSError:
+        raise Refused(f"{name}.json exists or cannot be written") from None
+    finally:
+        if temporary is not None:
+            with suppress(OSError):
+                os.unlink(temporary)
 
 
 def assembled(folder):
@@ -39,9 +57,5 @@ def main(*, verify=False):
         if encode(given) != encode(handoff):
             raise Refused("handoff: it is not the assembly of its inputs")
     else:
-        try:
-            with open(os.open(os.path.join(folder, "handoff.json"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as file:
-                file.write(written(handoff))
-        except OSError:
-            raise Refused("handoff.json exists or cannot be written") from None
+        save(folder, "handoff", handoff)
     say(f"The handoff is {'valid' if verify else 'ready'}: {digest(handoff)}")

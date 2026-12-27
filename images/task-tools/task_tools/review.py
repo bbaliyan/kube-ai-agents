@@ -155,6 +155,12 @@ def dispatch(cluster, name, uid, payload, expiry):
         connection.close()
 
 
+def actor_name(expiry, classification, policy):
+    """The gate and the model gateway read the deadline, the class and the policy from this name."""
+    fingerprint = hashlib.sha256(policy.encode()).hexdigest()[:16]
+    return f"r-{expiry}-{classification}-{fingerprint}-{secrets.token_hex(10)}"
+
+
 @contextmanager
 def fresh_actor(cluster, config, name, expiry):
     # A timed-out create may have succeeded. Never delete a name known to belong to another job.
@@ -221,8 +227,7 @@ def run(request, cluster, *, require_assessment=False):
         text(route["model"], 128)
         record["model"] = route["model"]
         record["classification"] = classification
-        fingerprint = hashlib.sha256(policy.encode()).hexdigest()[:16]
-        name = f"r-{expiry}-{classification}-{fingerprint}-{secrets.token_hex(10)}"
+        name = actor_name(expiry, classification, policy)
         binding = digest([expected, role, name, request["job_id"]])
         payload = encode(dict(binding=binding, role=role, snapshot=snapshot))
         require(len(payload) <= MAX_INPUT and time.time() < expiry)

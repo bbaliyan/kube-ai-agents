@@ -336,7 +336,7 @@ if name == "kubectl":
         done(error="Error from server (NotFound): namespace")
     match words:
         case ["get", "configmap", config]:
-            done({"data": state["config"]} if config == "demo-task" else None)
+            done({"data": state[{"demo-task": "config", "demo-review": "review"}[config]]})
         case ["get", "agenttasks.bbaliyan.github.io"]:
             done({"items": list(state["tasks"].values())})
         case ["get", "agenttasks.bbaliyan.github.io", task]:
@@ -388,7 +388,7 @@ class ClusterStub:
             "config": {
                 "template": "demo-template", "egress-policy.yaml": "rules: []\n", "model": "mock",
                 "image": "registry.example.test/task-agent@sha256:" + "0" * 64},
-            "tasks": {}, "actors": {}, "policies": {}, "calls": [], "fail": {}, "lease": None})
+            "review": {}, "tasks": {}, "actors": {}, "policies": {}, "calls": [], "fail": {}, "lease": None})
 
     def read(self):
         with open(self.file) as file:

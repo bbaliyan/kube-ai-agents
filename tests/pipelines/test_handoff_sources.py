@@ -19,7 +19,7 @@ def policy(**changes):
     return {
         "version": 1, "project_id": 101, "classification": "internal", "owners": handoffs.example("request")["owners"],
         "assigners": [handoffs.ASSIGNER],
-        "routes": {"internal": {"model": "example-1", "url": "https://models.example.test/v1", "location": "cloud"}}} | changes
+        "routes": {"internal": handoffs.ROUTE}} | changes
 
 
 class Steps(WorldCase):
@@ -255,6 +255,47 @@ class Steps(WorldCase):
         self.stopped("plan.json is too large")
         os.remove(self.file("job/plan.json"))
         self.stopped("plan.json cannot be read")
+
+
+class ContentsCaching(unittest.TestCase):
+    def test_identical_blobs_are_fetched_once(self):
+        """Two paths sharing a blob must call text_of exactly once, not once per path."""
+        from unittest.mock import MagicMock
+        from task_tools.handoff_sources import Sources
+
+        blob = "a" * 40
+        files = {"a.py": blob, "b.py": blob}
+
+        sources = object.__new__(Sources)
+        sources.repo = MagicMock()
+        sources.repo.describe.return_value = {blob: ("blob", 10)}
+        calls = []
+        sources.text_of = lambda b: (calls.append(b), "content")[1]
+
+        result = sources.contents(files)
+
+        self.assertEqual(calls, [blob], f"expected one fetch, got {len(calls)}")
+        self.assertEqual(result["a.py"], result["b.py"])
+
+    def test_duplicate_blobs_are_counted_per_path_for_size(self):
+        """The size limit must sum per selected path so that two paths sharing a blob both count."""
+        from unittest.mock import MagicMock
+        from task_tools.errors import Refused
+        from task_tools.handoff_sources import Sources
+        from task_tools.review import MAX_INPUT
+
+        blob = "a" * 40
+        # One copy fits; two copies of the same blob exceed the limit.
+        half_plus = MAX_INPUT // 2 + 1
+        files = {"a.py": blob, "b.py": blob}
+
+        sources = object.__new__(Sources)
+        sources.repo = MagicMock()
+        sources.repo.describe.return_value = {blob: ("blob", half_plus)}
+        sources.text_of = lambda b: "x"
+
+        with self.assertRaisesRegex(Refused, "too large"):
+            sources.contents(files)
 
 
 class Trusted(unittest.TestCase):

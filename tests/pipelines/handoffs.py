@@ -36,6 +36,7 @@ def bind(documents, identity):
 
 
 ASSIGNER = "example-assigner"
+ROUTE = {"model": "example-1", "url": "https://models.example.test/v1", "location": "cloud"}
 
 
 def owners_of(document):
@@ -54,4 +55,5 @@ def records(documents):
 
 
 def current(request, documents):
-    return Current(identity_of(request), request["classification"], request["owners"], [ASSIGNER], request["files"], records(documents))
+    return Current(identity_of(request), request["classification"], request["owners"], [ASSIGNER], request["files"],
+                   {name: request[name] for name in ("title", "description")}, ROUTE, records(documents))
