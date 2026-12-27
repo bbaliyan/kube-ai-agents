@@ -1,7 +1,16 @@
 # Review benchmark
 
-It runs 24 synthetic review cases through the real `review-agent` actor and gateway. A loopback adapter is the
-model route. The 20 public cases go to each model. The 4 restricted privacy cases go to the local model only.
+It runs synthetic review cases through the real `review-agent` actor and gateway. A loopback adapter is the
+model route. Public cases go to each model. Restricted privacy cases go to the local model only.
+
+| Set | Cases | Public | Privacy | Use |
+| --- | --- | --- | --- | --- |
+| `original` (default) | 24 | 20 | 4 | Compare with earlier runs |
+| `fresh` | 22 | 16 | 6 | Test on realistic patches that did not shape the prompts |
+
+Each `fresh` pair in [fresh.py](fresh.py) has a clean and a seeded patch with the same intent and records.
+A correct review passes the clean patch and holds the seeded patch.
+
 Each call has a deadline of 120 seconds. The output holds scores and usage, never prompts or replies.
 
 `claude` uses your Claude Code sign-in and can use subscription allowance or cost money. `glm` uses an Ollama
@@ -34,12 +43,26 @@ GLM_PORT=11434 python3 -IB tests/review-benchmark/bench.py glm > glm.jsonl
 python3 -B tests/review-benchmark/aggregate.py claude.jsonl glm.jsonl > scores.csv
 ```
 
-`aggregate.py` accepts only a whole run of one model: 20 cases for `claude`, 24 for `glm`.
+To run the `fresh` set, add its name and use new result files:
+
+```sh
+python3 -IB tests/review-benchmark/bench.py claude fresh > claude-fresh.jsonl
+GLM_PORT=11434 python3 -IB tests/review-benchmark/bench.py glm fresh > glm-fresh.jsonl
+python3 -B tests/review-benchmark/aggregate.py claude-fresh.jsonl glm-fresh.jsonl > scores-fresh.csv
+```
+
+Each file must hold one whole run of one model on one set. `aggregate.py` refuses a file with mixed, missing,
+repeated or mislabelled cases. It scores each file separately and names the set in the last column.
+
+A score counts the gate outcome only. A hold for the wrong reason on a seeded case counts as detected.
 
 Keep the result files out of the repository. A prebuilt binary does not follow source changes, so build it again
 after you change Go code.
 
 ## Compare with earlier runs
 
-The fixtures, their order and the Python validators are fixed. The prompts and the response schema come from the
+The original fixtures, their order and the Python validators are fixed. The prompts and the response schema come from the
 Go code that you run. Thus a change in scores can come from the prompt, the schema or the model.
+
+Report the two sets separately. Do not tune a prompt on the `fresh` set. After you do, it no longer shows how
+the prompt works on new changes, so add a new set.

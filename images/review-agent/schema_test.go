@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -120,6 +121,51 @@ func TestDistinctBranchKeys(t *testing.T) {
 		}
 		if len(keys) < 2 {
 			t.Errorf("%s: expected distinct alternatives", role)
+		}
+	}
+}
+
+// An example in another key order can steer a schema-bound model into the wrong alternative.
+func TestInstructionExamplesFollowSchemaOrder(t *testing.T) {
+	key := regexp.MustCompile(`"(\w+)":`)
+	property := regexp.MustCompile(`"(\w+)":\{`)
+	keys := func(pattern *regexp.Regexp, text string) (names string) {
+		for _, match := range pattern.FindAllStringSubmatch(text, -1) {
+			names += " " + match[1]
+		}
+		return names
+	}
+	for role, findings := range map[string]string{"code": codeFindings, "security": securityFindings, "privacy": privacyFindings} {
+		orders := map[string]bool{}
+		for _, branch := range strings.Split(findings, `"properties":`)[1:] {
+			orders[keys(property, branch)] = false
+		}
+		var schema map[string]any
+		if err := json.Unmarshal([]byte(findings), &schema); err != nil {
+			t.Fatal(err)
+		}
+		system, err := instructionsFor(assessmentPrompt(role))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(system, "\n") {
+			if !strings.HasPrefix(line, "{") {
+				continue
+			}
+			var example any
+			if err := json.Unmarshal([]byte(line), &example); err != nil || !matches(t, schema, example) {
+				t.Errorf("%s: invalid example %s", role, line)
+			}
+			order := keys(key, line)
+			if _, ok := orders[order]; !ok {
+				t.Errorf("%s: example has another key order: %s", role, line)
+			}
+			orders[order] = true
+		}
+		for order, shown := range orders {
+			if !shown {
+				t.Errorf("%s: no example with keys%s", role, order)
+			}
 		}
 	}
 }

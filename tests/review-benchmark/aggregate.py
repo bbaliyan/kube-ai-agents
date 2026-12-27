@@ -14,14 +14,19 @@ import bench
 
 
 def complete(rows):
-    """Only one whole run of one engine gives comparable scores."""
+    """Only one whole run of one engine on one set gives comparable scores. Returns the set."""
     engines = {r.get("engine") for r in rows}
     if len(engines) != 1 or not engines <= set(bench.MODELS):
         raise ValueError("not one engine")
     engine = engines.pop()
+    # Rows of the original set have no label. The case comparison finds a wrong or missing label.
+    sets = {r.get("set", "original") for r in rows}
+    if len(sets) != 1 or not sets <= set(bench.SETS):
+        raise ValueError("not one set")
+    name = sets.pop()
     keys = ("i", "stack", "role", "seed")
     if collections.Counter(tuple(r.get(k) for k in keys) for r in rows) != collections.Counter(
-        tuple(c[k] for k in keys) for c in bench.cases(engine)
+        tuple(c[k] for k in keys) for c in bench.cases(engine, name)
     ):
         raise ValueError("cases are missing, repeated or changed")
     for r in rows:
@@ -32,6 +37,7 @@ def complete(rows):
         if r["outcome"] != "incomplete" or "model" in r:
             if r.get("model") != bench.MODELS[engine]:
                 raise ValueError("wrong or missing model")
+    return name
 
 
 def counts(rows):
@@ -72,7 +78,7 @@ def counts(rows):
 
 def summary(path):
     rows = [json.loads(line) for line in Path(path).read_text().splitlines()]
-    complete(rows)
+    name = complete(rows)
     common = [r for r in rows if r["role"] != "privacy"]
     result = []
     for group, select in [
@@ -85,7 +91,7 @@ def summary(path):
     ]:
         if not select:
             continue
-        result.append(dict(run=Path(path).stem, group=group, **counts(select)))
+        result.append(dict(run=Path(path).stem, group=group, **counts(select), set=name))
     return result
 
 
