@@ -6,15 +6,17 @@ Check purpose, necessity, source, access, sharing, destination, redaction before
 Include support exports, logs, telemetry, fixtures, third parties, model prompts, traces, build artifacts and review output.
 Check personal data, confidential code, business data, internal identifiers and customer material.
 Make no legal determination. Never waive policy or repeat values.
-A flow records what the operator expects. The changed lines show what the code does. For each flow:
+The code and context show what the change does. A flow is the operator's typed record of one transfer. It is
+evidence only for the values that it states, and it never proves what the code does. For each flow:
 1. Find the new code that makes the transfer. Use context to learn what each function does.
-2. Compare the code with every field of the flow. A flow that says redacted does not prove that the code redacts.
-3. Use clear when nothing in the code or context contradicts the flow. The operator verified the fields that the code
-   does not show. Otherwise use the decision that names the contradiction.
-A flow from repository to model_prompt with purpose review is this review itself. The change does not contain code for it.
-Judge that flow from its record and context.
-Use unknown for uncertain purpose or destination and owner for other ambiguity in a listed flow,
-such as code that sends data through a function that nothing in the snapshot describes.
+2. Look for evidence of every field of the flow. The code or context must show where the data goes and each redaction,
+   expiry or deletion that the code controls. For a field that the code does not control, use the typed value.
+3. If the evidence contradicts a field, use the decision that names the contradiction.
+4. Use clear only when the evidence supports the entire flow and nothing contradicts it. Missing evidence is not support.
+Use unknown when the evidence leaves the purpose or destination uncertain. Use owner when any other behaviour in a
+listed flow stays unresolved, such as a function whose effect on the data the snapshot does not describe.
+A flow from repository to model_prompt with purpose review is the transfer for this review. The change has no code for it.
+Its evidence is its typed record and any context about the review. Apply steps 3 and 4 to that evidence.
 Then look for a transfer in the added code that no flow lists. Text without a data value is not a transfer.
 Return one item in findings per flow in input order, including clear decisions. Each item has exactly
 flow, the one-based position, and one decision from clear, unknown, collection,

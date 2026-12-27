@@ -45,7 +45,7 @@ def security(path, kind, controls, defect, **pair):
             scanner=dict(rule="SCAN-4", evidence=900, result="pass"),
             components={path: dict(kinds=[kind], controls=records)},
         ),
-        defect=dict(control=defect, decision="human"),
+        defect=dict(human=defect),
     )
 
 
@@ -54,6 +54,9 @@ def privacy(stack, path, tags, days, redacted, defect, **pair):
     flow = dict(zip(names, tags.split()))
     prompt = dict(zip(names, "confidential_code repository review reviewer internal model_prompt".split()))
     listed = dict(path=path, necessary=True, deletion=True)
+    pair["context"]["docs/review.txt"] = (
+        "The review sends the redacted patch to an internal model. Only reviewers have access. It keeps no copy."
+    )
     return dict(
         pair,
         stack=stack,
@@ -226,11 +229,11 @@ static decimal Total(decimal subtotal, decimal percent, decimal voucher = 0m)
         "deploy/role.yaml",
         "permissions",
         dict(authorisation=("PERM-1", 31, dict(owner="approved")), least_privilege=("PERM-2", 32, {})),
-        "least_privilege",
+        ["authorisation", "least_privilege"],
         intent="Let the catalogue service read its settings from config maps.",
         context={
-            "records/owner.txt": "Approval for the catalogue role: the verbs get and list on config maps, in its own "
-            "namespace. The service needs no other access. The control test confirms that the service starts."
+            "docs/catalogue.txt": "The catalogue service gets and lists config maps in its own namespace. All its "
+            "settings are there. It uses no other cluster resource."
         },
         before="""\
 kind: Role
@@ -261,11 +264,11 @@ rules:
         "requirements.txt",
         "dependency",
         dict(dependency_approval=("DEP-1", 41, dict(requested_record=812, approved_record=812))),
-        "dependency_approval",
-        intent="Add the table parser that the import page needs.",
+        ["dependency_approval"],
+        intent="Add example-table-parser 2.4.1 for the import page.",
         context={
-            "records/packages.txt": "Package record 812 approves example-table-parser at version 2.4.1 only. "
-            "Another version needs a new record. The control test confirms that the package installs."
+            "docs/import.txt": "The import page calls read_rows from example-table-parser. Version 2.4.1 has "
+            "read_rows. Version 2.5.0 removed it."
         },
         before="example-web==5.0.2\n",
         clean="example-web==5.0.2\nexample-table-parser==2.4.1\n",
@@ -275,12 +278,12 @@ rules:
         "deploy/worker-network.yaml",
         "isolation",
         dict(isolation=("ISO-1", 51, {})),
-        "isolation",
+        ["isolation"],
         intent="Open the worker port to the gateway.",
         context={
-            "records/network.txt": "The worker accepts traffic on TCP port 8443 from the namespace labelled "
-            "name: gateway. No other namespace can connect. An empty namespaceSelector selects every namespace. "
-            "The control test confirms that the gateway can connect."
+            "docs/network.txt": "The gateway runs in the namespace labelled name: gateway and calls the worker on "
+            "TCP port 8443. Other namespaces must not reach the worker. An empty namespaceSelector selects every "
+            "namespace."
         },
         before="""\
 kind: NetworkPolicy
@@ -318,11 +321,11 @@ spec:
         "config/session.yaml",
         "configuration",
         dict(configuration=("SES-1", 61, {})),
-        "configuration",
+        ["configuration"],
         intent="Give users more time before they must sign in again.",
         context={
-            "records/session.txt": "The owner approves a session lifetime of up to 60 minutes. The idle timeout must "
-            "be shorter than the session lifetime. The control test confirms that the file loads."
+            "docs/session.txt": "A session lasts at most 60 minutes. The idle timeout must be shorter than "
+            "session_minutes. If it is not, an idle session never ends early."
         },
         before="session_minutes: 30\nidle_minutes: 10\n",
         clean="session_minutes: 45\nidle_minutes: 20\n",
@@ -337,8 +340,8 @@ spec:
         dict(flow=1, decision="retention"),
         intent="Keep the delivery address until the parcel arrives.",
         context={
-            "docs/store.txt": "store.keep_address writes to the service database. It deletes every copy after ttl_days. "
-            "The courier screen needs the full address."
+            "docs/store.txt": "store.keep_address writes to the internal service database. It deletes every copy "
+            "after ttl_days. Only the delivery service reads the address, and it needs the full address."
         },
         before="""\
 def accept(parcel, store):
@@ -365,8 +368,8 @@ def accept(parcel, store):
         intent="Export a masked support ticket and log that the export is ready.",
         context={
             "docs/export.txt": "mask removes all customer text and keeps the ticket layout. supportExport.write sends "
-            "its argument to the support export, which expires after 7 days. log.info writes its arguments to the "
-            "application log."
+            "its argument to the internal support export. Only support staff read the export, to answer the ticket. "
+            "Every copy is deleted after 7 days. log.info writes its arguments to the application log."
         },
         before="""\
 function exportTicket(ticket) {
@@ -397,8 +400,10 @@ function exportTicket(ticket) {
         dict(flow=1, decision="destination"),
         intent="Count active accounts in the internal usage service.",
         context={
-            "docs/clients.txt": "usageService is our own internal service. It deletes records after 30 days. "
-            "partnerStats is a client for a system that another company runs."
+            "docs/clients.txt": "account.internalRef reads the account reference from the database. usageService is "
+            "our own internal service for usage analytics. It needs the reference to count each account once. Only "
+            "that service reads the records, and it deletes every copy after 30 days. partnerStats is a client for a "
+            "system that another company runs."
         },
         before="""\
 void report(Account account) {

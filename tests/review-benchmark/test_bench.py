@@ -62,8 +62,9 @@ def truth(case, defect):
     answer = clear(case["user"])
     changes = json.loads(case["user"])["snapshot"]["changes"][0]
     items = answer["findings"]
-    if "control" in defect:
-        next(x for x in items if x["control"] == defect["control"]).update(defect)
+    if "human" in defect:
+        for item in items:
+            item["decision"] = "human" if item["control"] in defect["human"] else "supported"
     elif "flow" in defect:
         items[defect["flow"] - 1] = defect
     elif "inventory" in defect:
@@ -269,6 +270,31 @@ class Fixtures(unittest.TestCase):
                 a, b = (json.loads(c["user"])["snapshot"] for c in (clean, seeded))
                 self.assertEqual({k for k in a if a[k] != b[k]}, {"head_sha", "changes"})
                 self.assertTrue(all(c["changes"][0]["lines"] for c in (a, b)))
+
+    def test_fresh_inputs_do_not_reveal_the_outcome(self):
+        for c in bench.cases("glm", "fresh"):
+            with self.subTest(c["i"]):
+                data = json.loads(c["user"])
+                snap = data["snapshot"]
+                self.assertEqual(set(data), {"binding", "role", "snapshot"})
+                change = snap["changes"][0]
+                head = bench.review.digest([change["text"], change["lines"]])[7:47]
+                self.assertEqual(snap["head_sha"], head)
+                self.assertNotIn("defect", c["user"])
+
+    def test_fresh_security_text_has_no_approval_records(self):
+        for c in bench.cases("claude", "fresh"):
+            snap = json.loads(c["user"])["snapshot"]
+            if c["role"] == "security":
+                text = " ".join([snap["intent"], *(x["text"] for x in snap["context"])])
+                self.assertNotRegex(text.lower(), r"approv|owner|signed|record|control test|check")
+
+    def test_fresh_permission_defect_holds_both_controls(self):
+        [case] = [c for c in bench.cases("claude", "fresh") if c["seed"] and "least_privilege" in c["user"]]
+        pair = fresh.PAIRS[(case["i"] - 101) // 2]
+        snap = json.loads(case["user"])["snapshot"]
+        items = bench.mods["security"].assess(snap, truth(case, pair["defect"]))
+        self.assertEqual({x["rule"] for x in items if x["severity"] == "high"}, {"PERM-1", "PERM-2"})
 
     def test_fresh_ground_truth(self):
         for case in bench.cases("glm", "fresh"):

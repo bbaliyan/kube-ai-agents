@@ -38,14 +38,14 @@ stacks = {
 
 def make(stack, i, role, path, old, new, intent, context, rules, assessment, seed):
     patch = f"@@ -3 +3 @@\n-{old}\n+{new}\n", [3]
-    return case(stack, i, role, path, patch, intent, {"spec/notes.txt": context}, rules, assessment, seed)
+    return case(stack, i, role, path, patch, intent, {"spec/notes.txt": context}, rules, assessment, seed, f"{i:040x}")
 
 
-def case(stack, i, role, path, patch, intent, context, rules, assessment, seed):
+def case(stack, i, role, path, patch, intent, context, rules, assessment, seed, head):
     text, lines = patch
     snap = dict(
         project_id=101,
-        head_sha=f"{i:040x}",
+        head_sha=head,
         target_sha="a" * 40,
         intent=intent,
         changes=[dict(path=path, text=text, lines=lines)],
@@ -175,7 +175,9 @@ def fresh_examples():
             patch = fresh.patch(pair["before"], pair["seeded" if seed else "clean"])
             shared = [pair[name] for name in ("intent", "context", "rules", "assessment")]
             i = 101 + 2 * k + seed
-            yield dict(case(pair["stack"], i, pair["role"], pair["path"], patch, *shared, seed), set="fresh")
+            # The model sees this field, so it must not follow the case number, which gives away the seed.
+            head = review.digest(patch)[7:47]
+            yield dict(case(pair["stack"], i, pair["role"], pair["path"], patch, *shared, seed, head), set="fresh")
 
 
 # The shuffle seed fixes the order of each set.
