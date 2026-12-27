@@ -35,11 +35,23 @@ def bind(documents, identity):
         item["decision_digest"] = digest(decision)
 
 
+ASSIGNER = "example-assigner"
+
+
+def owners_of(document):
+    return {item["id"]: item.get("owner") for item in document["questions"] + document.get("choices", [])}
+
+
 def records(documents):
-    """The owners gave exactly these answers and confirmations."""
-    return {(kind, digest(item["id"])): (digest(item), item["by"])
-            for kind, name in (("answer", "answers"), ("confirmation", "confirmations")) for item in documents[name]}
+    """An assigner approved the owners, and they gave exactly these answers and confirmations."""
+    found = {}
+    for source, kind, name in (("plan", "answer", "answers"), ("decision", "confirmation", "confirmations")):
+        document = documents[source]
+        if isinstance(document, dict):
+            found["owners", digest(document), digest(source)] = digest(owners_of(document)), ASSIGNER
+            found |= {(kind, digest(document), digest(item["id"])): (digest(item), item["by"]) for item in documents[name]}
+    return found
 
 
 def current(request, documents):
-    return Current(identity_of(request), request["classification"], request["owners"], request["files"], records(documents))
+    return Current(identity_of(request), request["classification"], request["owners"], [ASSIGNER], request["files"], records(documents))

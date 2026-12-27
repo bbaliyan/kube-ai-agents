@@ -58,7 +58,7 @@ class Handoff(unittest.TestCase):
         check_plan(self.plan, self.current())
         check_answers(self.answers, self.plan, self.current())
         with self.assertRaisesRegex(Refused, "blocking question of the plan is open"):
-            check_answers([], self.plan, self.current())
+            check_answers([], self.plan, handoffs.current(self.request, self.documents | {"answers": []}))
 
     def test_stale_documents(self):
         self.each((
@@ -144,7 +144,7 @@ class Handoff(unittest.TestCase):
     def test_a_decision_needs_the_record_of_its_owner(self):
         good = self.current()
         for kind, item in (("answer", self.answers[0]), ("confirmation", self.confirmations[0])):
-            key = (kind, digest(item["id"]))
+            key = (kind, digest(self.plan if kind == "answer" else self.decision), digest(item["id"]))
             others = {name: value for name, value in good.records.items() if name != key}
             for label, changed in (
                 ("none", others), ("other content", others | {key: (digest("x"), item["by"])}),
@@ -152,6 +152,51 @@ class Handoff(unittest.TestCase):
             ):
                 with self.subTest(kind=kind, label=label):
                     self.refused(f"{kind}: there is no current record", replace(good, records=changed))
+
+    def test_a_recorded_answer_cannot_be_left_out(self):
+        self.plan["questions"].append({"id": "Q2", "text": "Log it?", "blocking": False, "owner": "product owner"})
+        self.bind()
+        self.assertEqual([item["id"] for item in self.assemble()["open_questions"]], ["Q2"])
+        answer = {"id": "Q2", "question": "Log it?", "answer": "No.", "by": "example-owner"}
+        recorded = replace(self.current(), records=self.current().records | {
+            ("answer", digest(self.plan), digest("Q2")): (digest(answer), answer["by"])})
+        self.refused("answer: a recorded one is missing", recorded)
+        self.answers.append(answer)
+        self.bind()
+        self.assertEqual(self.assemble()["open_questions"], [])
+
+    def test_a_record_counts_for_one_document_only(self):
+        old = self.current().records
+        self.plan["goal"] = "Another goal."
+        self.bind()
+        new = self.current()
+        for kind in ("owners", "answer"):
+            stale = {key: value for key, value in new.records.items() if key[:2] != (kind, digest(self.plan))} | old
+            with self.subTest(kind):
+                self.refused("there is no current record", replace(new, records=stale))
+        self.assemble(replace(new, records=new.records | old))
+
+    def test_an_assigner_approves_the_owner_of_each_item(self):
+        good = self.current()
+        for document in (self.plan, self.decision):
+            kind = document["kind"]
+            key = "owners", digest(document), digest(kind)
+            owners = handoffs.owners_of(document)
+            for label, value in (
+                ("none", None), ("not an assigner", (digest(owners), "example-owner")),
+                ("another role", (digest(owners | {next(iter(owners)): "another role"}), handoffs.ASSIGNER)),
+                ("an item less", (digest({}), handoffs.ASSIGNER)),
+            ):
+                with self.subTest(kind=kind, label=label):
+                    changed = {name: found for name, found in good.records.items() if name != key} | ({key: value} if value else {})
+                    self.refused(f"{kind}: there is no current record that an assigner", replace(good, records=changed))
+
+    def test_a_plan_without_questions_needs_no_assigner(self):
+        self.plan.update(questions=[], status="complete")
+        self.answers.clear()
+        self.bind()
+        good = self.current()
+        self.assemble(replace(good, records={key: value for key, value in good.records.items() if key[1] != digest(self.plan)}))
 
     def test_size(self):
         self.plan["goal"] = "é" * 25_000

@@ -38,8 +38,9 @@ class Current:
     identity: dict  # the fields that each document repeats
     classification: str
     owners: dict  # role -> logins
+    assigners: list  # logins that approve which role owns each question and choice
     files: dict  # selected path -> blob ID, or None for a file that does not exist
-    records: dict  # (kind, digest of the item ID) -> (digest of the item, login)
+    records: dict  # (kind, digest of the plan or the decision, digest of the item ID) -> (digest of the item, login)
 
 
 def need(condition, reason):
@@ -101,10 +102,9 @@ def check_common(document, kind, fields, bound, current):
     need(encode({name: identity[name] for name in expected}) == encode(expected), f"{kind}: it is stale or bound to other inputs")
     need(type(identity["attempt"]) is int and 1 <= identity["attempt"] <= MAX_ATTEMPTS, f"{kind}: the attempt is not 1 to {MAX_ATTEMPTS}")
     need(document["classification"] == current.classification, f"{kind}: it has another classification than the policy")
-    choices = document.get("choices", [])
-    waits = any(question["blocking"] for question in document["questions"]) or any(choice["needs_human"] for choice in choices)
+    waits = any(item.get("blocking") or item.get("needs_human") for item in owned_items(document))
     need(document["status"] == ("needs_human" if waits else "complete"), f"{kind}: the status does not fit its content")
-    need(all(item["owner"] in current.owners for item in document["questions"] + choices), f"{kind}: the policy has no such owner")
+    need(all(item["owner"] in current.owners for item in owned_items(document)), f"{kind}: the policy has no such owner")
 
 
 def check_plan(plan, current):
@@ -121,24 +121,41 @@ def check_plan(plan, current):
         done |= ready
 
 
-def check_person(kind, item, owner, current):
-    """The login is a claim of the document. The record of the trusted job proves it."""
-    need(item["by"] in current.owners[owner], f"{kind}: the person does not own this decision")
-    need(current.records.get((kind, digest(item["id"]))) == (digest(item), item["by"]),
-         f"{kind}: there is no current record that the owner gave it")
+def owned_items(document):
+    return document["questions"] + document.get("choices", [])
+
+
+def check_owners(document, current):
+    """A role run only proposes the owners. An assigner approves all of them, for exactly this document."""
+    owners = {item["id"]: item["owner"] for item in owned_items(document)}
+    if owners:
+        kind = document["kind"]
+        content, by = current.records.get(("owners", digest(document), digest(kind)), (None, None))
+        need(content == digest(owners) and by in current.assigners, f"{kind}: there is no current record that an assigner approved its owners")
+
+
+def check_records(kind, items, owners, document, current):
+    """`by` is a claim of the file. The records of the trusted job prove it, and none of them can be left out."""
+    bound = digest(document)
+    for item in items:
+        need(item["by"] in current.owners[owners[item["id"]]], f"{kind}: the person does not own this decision")
+        need(current.records.get((kind, bound, digest(item["id"]))) == (digest(item), item["by"]),
+             f"{kind}: there is no current record that the owner gave it")
+    recorded = {item for name, of, item in current.records if (name, of) == (kind, bound)}
+    need(recorded == {digest(item["id"]) for item in items}, f"{kind}: a recorded one is missing from the file")
 
 
 def check_answers(answers, plan, current):
     """The Architect can start after this check."""
     check_plan(plan, current)
+    check_owners(plan, current)
     shape(answers, [ANSWER], "answers")
     answered = ids(answers, "answers")
     questions = {question["id"]: question for question in plan["questions"]}
     need(answered <= set(questions), "answers: the plan has no such question")
     for answer in answers:
-        question = questions[answer["id"]]
-        need(answer["question"] == question["text"], "answers: the question has another text in the plan")
-        check_person("answer", answer, question["owner"], current)
+        need(answer["question"] == questions[answer["id"]]["text"], "answers: the question has another text in the plan")
+    check_records("answer", answers, {name: question["owner"] for name, question in questions.items()}, plan, current)
     need({question["id"] for question in plan["questions"] if question["blocking"]} <= answered,
          "answers: a blocking question of the plan is open")
 
@@ -154,14 +171,14 @@ def check_decision(decision, plan, answers, current):
 
 
 def check_confirmations(confirmations, decision, current):
+    check_owners(decision, current)
     shape(confirmations, [CONFIRMATION], "confirmations")
     waiting = {choice["id"]: choice for choice in decision["choices"] if choice["needs_human"]}
     need(ids(confirmations, "confirmations") == set(waiting), "confirmations: they do not match the choices that wait for a person")
     for confirmation in confirmations:
-        choice = waiting[confirmation["id"]]
         need(confirmation["decision_digest"] == digest(decision), "confirmations: one is for another decision")
-        need(confirmation["answer"] == choice["choice"], "confirmations: one differs from the proposed choice. Change the request")
-        check_person("confirmation", confirmation, choice["owner"], current)
+        need(confirmation["answer"] == waiting[confirmation["id"]]["choice"], "confirmations: one differs from the proposed choice. Change the request")
+    check_records("confirmation", confirmations, {name: choice["owner"] for name, choice in waiting.items()}, decision, current)
     return waiting
 
 

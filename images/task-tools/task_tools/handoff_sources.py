@@ -15,13 +15,13 @@ from .gitlab import GitLab
 from .handoff_contract import Current, is_text, load, need
 from .review import CLASSES, digest
 from .start import check_audit_issue, ticket_text
-from .trees import TREE, TreeReader
+from .trees import EXECUTABLE, FILE, TREE, TreeReader, same_mode
 
 LOGIN = re.compile(r"[A-Za-z0-9_.-]{1,255}")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 MAX_PATH = 1024
 RECORD = "handoff-owner-v1:"
-RECORD_FIELDS = {"version", "kind", "identity", "item", "content", "by"}
+RECORD_FIELDS = {"version", "kind", "document", "item", "content", "by"}
 
 
 def selected_paths(text, rules):
@@ -36,8 +36,8 @@ def selected_paths(text, rules):
     return paths
 
 
-def blob_of(reader, tree, path):
-    """The blob ID, or None when the file does not exist yet."""
+def entry_of(reader, tree, path):
+    """The mode and the blob ID, or None when the file does not exist yet."""
     mode, item = TREE, tree
     for part in path.split("/"):
         need(mode == TREE, "a selected path goes through a file")
@@ -47,21 +47,35 @@ def blob_of(reader, tree, path):
             return None
         mode, item = entries[part]
     need(is_file(mode), "a selected path is not a regular file")
-    return item
+    # As the publisher does: old versions of Git wrote other permission bits for the same mode.
+    return EXECUTABLE if same_mode(mode, EXECUTABLE) else FILE, item
+
+
+def check_new_names(files):
+    """The publisher refuses a new name that differs from another one only in upper and lower case, also of a directory."""
+    names = {}
+    for path in files:
+        parts = path.split("/")
+        for end in range(1, len(parts) + 1):
+            name = "/".join(parts[:end])
+            names.setdefault(name.casefold(), {}).setdefault(name, []).append(files[path])
+    # A pair that is in the base already is no problem. entry_of compares a new name with the names of the base.
+    need(not any(len(found) > 1 and any(None in entries for entries in found.values()) for found in names.values()),
+         "two selected paths differ only in upper and lower case")
 
 
 def check_policy(policy, project_id):
-    """Returns the classification and the owners. The route is for the class, so a missing one means no permission."""
-    need(isinstance(policy, dict) and set(policy) == {"version", "project_id", "classification", "owners", "routes"},
+    """Returns the classification, the owners and the assigners. The route is for the class, so a missing one means no permission."""
+    need(isinstance(policy, dict) and set(policy) == {"version", "project_id", "classification", "owners", "assigners", "routes"},
          "policy: a field is missing or unknown")
     need(type(policy["version"]) is int and policy["version"] == 1, "policy: the version is not 1")
     need(type(policy["project_id"]) is int and policy["project_id"] == project_id, "policy: it is for another project")
     classification, owners, routes = policy["classification"], policy["owners"], policy["routes"]
     need(isinstance(classification, str) and classification in CLASSES, "policy: the classification is unknown")
     need(isinstance(owners, dict) and all(map(is_text, owners)), "policy: the owners are not valid")
-    for logins in owners.values():
+    for logins in (*owners.values(), policy["assigners"]):
         need(isinstance(logins, list) and logins and all(isinstance(login, str) and LOGIN.fullmatch(login) for login in logins),
-             "policy: a role has no valid list of logins")
+             "policy: a role or the assigners have no valid list of logins")
     need(isinstance(routes, dict) and set(routes) <= set(CLASSES), "policy: a route is for an unknown classification")
     for name, route in routes.items():
         need(isinstance(route, dict) and set(route) == {"model", "url", "location"} and all(map(is_text, route.values())),
@@ -69,22 +83,22 @@ def check_policy(policy, project_id):
         need(route["location"] in (("local",) if name == "restricted" else ("local", "cloud")),
              "policy: a route has a location that its classification does not allow")
     need(classification in routes, "policy: the classification has no approved route")
-    return classification, owners
+    return classification, owners, policy["assigners"]
 
 
-def owner_records(gitlab, issue, identity):
-    """The newest record of each answer and confirmation for these inputs. Only the notes of our own token count."""
-    newest, bound = {}, digest(identity)
+def owner_records(gitlab, issue):
+    """The newest record for each item of a document. Only the notes of our own token count."""
+    newest = {}
     for note in gitlab.my_notes(issue):
         if not note["body"].startswith(RECORD):
             continue
         record = load("an owner record", note["body"].removeprefix(RECORD).encode(errors="surrogatepass"))
         need(isinstance(record, dict) and set(record) == RECORD_FIELDS and type(record["version"]) is int and record["version"] == 1
-             and record["kind"] in ("answer", "confirmation") and isinstance(record["by"], str) and LOGIN.fullmatch(record["by"])
-             and all(isinstance(record[name], str) and DIGEST.fullmatch(record[name]) for name in ("identity", "item", "content")),
+             and record["kind"] in ("owners", "answer", "confirmation") and isinstance(record["by"], str) and LOGIN.fullmatch(record["by"])
+             and all(isinstance(record[name], str) and DIGEST.fullmatch(record[name]) for name in ("document", "item", "content")),
              "an owner record is not valid")
-        key = record["kind"], record["item"]
-        if record["identity"] == bound and note["id"] > newest.get(key, (0,))[0]:
+        key = record["kind"], record["document"], record["item"]
+        if note["id"] > newest.get(key, (0,))[0]:
             newest[key] = note["id"], record["content"], record["by"]
     return {key: (content, by) for key, (_, content, by) in newest.items()}
 
@@ -118,7 +132,7 @@ class Sources:
             self.fetched.add(commit)
         with TreeReader(self.repo) as reader:
             tree = self.repo.tree(commit)
-            return {path: blob_of(reader, tree, path) for path in self.paths}
+            return {path: entry_of(reader, tree, path) for path in self.paths}
 
     def read_files(self):
         head = self.gitlab.default_commit()
@@ -127,12 +141,13 @@ class Sources:
             need(common["id"] == self.base, "the base commit is not on the default branch")
         files = self.files_at(self.base)
         need(files == self.files_at(head), "a selected file changed on the default branch")
-        return files
+        check_new_names(files)
+        return {path: entry and entry[1] for path, entry in files.items()}
 
     def current(self):
         project_id = self.gitlab.call("the repo")["id"]
         # First, so an unknown classification stops the job before it reads the request.
-        classification, owners = self.read_policy(project_id)
+        classification, owners, assigners = self.read_policy(project_id)
         files = self.read_files()
         request = ticket_text(self.gitlab, self.ticket)
         identity = {
@@ -141,4 +156,4 @@ class Sources:
             "base_commit": self.base, "files_digest": digest(files), "policy_revision": self.revision,
         }
         check_audit_issue(self.gitlab, self.audit_issue)
-        return Current(identity, classification, owners, files, owner_records(self.gitlab, self.audit_issue, identity))
+        return Current(identity, classification, owners, assigners, files, owner_records(self.gitlab, self.audit_issue))

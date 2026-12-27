@@ -18,6 +18,7 @@ SECRET = "Refuse it."
 def policy(**changes):
     return {
         "version": 1, "project_id": 101, "classification": "internal", "owners": handoffs.example("request")["owners"],
+        "assigners": [handoffs.ASSIGNER],
         "routes": {"internal": {"model": "example-1", "url": "https://models.example.test/v1", "location": "cloud"}}} | changes
 
 
@@ -35,8 +36,7 @@ class Steps(WorldCase):
         self.identity = handoffs.identity_of(self.request)
         handoffs.bind(self.documents, self.identity)
         self.save()
-        for (kind, item), (content, by) in handoffs.records(self.documents).items():
-            self.add_owner_record(kind=kind, item=item, content=content, by=by)
+        self.add_owner_records()
 
     def move(self, files, *parents):
         """A new head of the default branch."""
@@ -52,9 +52,13 @@ class Steps(WorldCase):
             with open(self.file(f"job/{name}.json"), "w") as file:
                 json.dump(document, file)
 
+    def add_owner_records(self):
+        for (kind, document, item), (content, by) in handoffs.records(self.documents).items():
+            self.add_owner_record(kind=kind, document=document, item=item, content=content, by=by)
+
     def add_owner_record(self, author=900, **fields):
         self.gitlab.next_id += 1
-        record = {"version": 1, "identity": digest(self.identity)} | fields
+        record = {"version": 1} | fields
         self.gitlab.notes[self.gitlab.next_id] = {
             "id": self.gitlab.next_id, "issue": 1, "body": RECORD + json.dumps(record), "author": {"id": author}}
 
@@ -108,6 +112,8 @@ class Steps(WorldCase):
         for label, message, change in (
             ("a selected file", "a selected file changed", lambda: self.move(files | {"src/orders/total.py": "new\n"}, self.base)),
             ("a new file", "a selected file changed", lambda: self.move(files | {"tests/test_discount.py": "new\n"}, self.base)),
+            ("another mode", "a selected file changed",
+             lambda: self.move(files | {"src/orders/total.py": ("total\n", "100755")}, self.base)),
             ("another history", "not on the default branch", lambda: self.move(files)),
         ):
             with self.subTest(label):
@@ -147,12 +153,12 @@ class Steps(WorldCase):
     def test_the_owner_records(self):
         notes = dict(self.gitlab.notes)
         answer = self.documents["answers"][0]
-        fields = {"kind": "answer", "item": digest(answer["id"]), "content": digest(answer), "by": answer["by"]}
+        fields = {"kind": "answer", "document": digest(self.documents["plan"]), "item": digest(answer["id"]), "content": digest(answer), "by": answer["by"]}
         with self.subTest("a newer answer"):
             self.add_owner_record(**fields | {"content": digest("another answer")})
             self.stopped("answer: there is no current record")
-        first = min(notes)
-        for label, change in (("another author", {"author": 43}), ("other inputs", {"identity": digest("other")})):
+        first = next(name for name, note in notes.items() if '"answer"' in note["body"])
+        for label, change in (("another author", {"author": 43}), ("another plan", {"document": digest("other")})):
             with self.subTest(label):
                 self.gitlab.notes = {name: note for name, note in notes.items() if name != first}
                 self.add_owner_record(**fields | change)
@@ -166,17 +172,44 @@ class Steps(WorldCase):
             self.gitlab.tickets[1]["confidential"] = False
             self.stopped("not confidential")
 
+    def test_a_revised_plan_needs_new_records(self):
+        self.documents["plan"]["goal"] = "Another goal."
+        handoffs.bind(self.documents, self.identity)
+        self.save()
+        self.stopped("plan: there is no current record that an assigner")
+        self.add_owner_records()
+        self.ok("handoff")
+
+    def test_an_answer_that_only_the_records_hold(self):
+        self.documents["plan"]["questions"].append({"id": "Q2", "text": "Log it?", "blocking": False, "owner": "product owner"})
+        handoffs.bind(self.documents, self.identity)
+        self.save()
+        self.add_owner_records()
+        self.add_owner_record(kind="answer", document=digest(self.documents["plan"]), item=digest("Q2"), content=digest("No."), by="example-owner")
+        self.stopped("answer: a recorded one is missing")
+
+    def test_two_new_names(self):
+        self.stopped("two selected paths differ only", TASK_SELECTED_PATHS="src/New/a.py src/new/b.py")
+
     def test_a_source_that_changes_during_the_run(self):
+        self.on_second_read(lambda: self.gitlab.tickets[7].update(description="Another text."))
+        self.stopped("plan: it is stale")
+
+    def test_a_record_of_another_ticket_during_the_run(self):
+        self.on_second_read(lambda: self.add_owner_record(
+            kind="answer", document=digest("other"), item=digest("Q1"), content=digest("x"), by="example-owner"))
+        self.ok("handoff")
+
+    def on_second_read(self, change):
         reads = []
 
-        def edit(method, path):
+        def call(method, path):
             if path == "issues/7":
                 reads.append(path)
                 if len(reads) == 2:
-                    self.gitlab.tickets[7]["description"] = "Another text."
+                    change()
 
-        self.gitlab.on_call = edit
-        self.stopped("an approved source changed")
+        self.gitlab.on_call = call
 
     def test_the_documents_cannot_state_a_source(self):
         """An owner, a file or a class that only the documents know has no effect."""
@@ -208,7 +241,7 @@ class Trusted(unittest.TestCase):
         self.assertEqual(check_policy(policy(classification="restricted", routes=local), 101)[0], "restricted")
         for label, value in {
             "list": [], "extra field": policy(approved=True), "version": policy(version=True), "project": policy(project_id=101.0),
-            "class": policy(classification=[]), "owners": policy(owners=[]), "no login": policy(owners={"a": []}),
+            "class": policy(classification=[]), "owners": policy(owners=[]), "no login": policy(owners={"a": []}), "no assigner": policy(assigners=[]),
             "bad login": policy(owners={"a": ["x y"]}), "routes": policy(routes=[]), "unknown class": policy(routes={"secret": route}),
             "restricted cloud": policy(classification="restricted", routes={"restricted": route}),
             "other restricted cloud": policy(routes={"internal": route, "restricted": route}),

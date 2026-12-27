@@ -25,12 +25,9 @@ def assembled(folder):
     documents = [read_document(folder, name) for name in DOCUMENTS]
     with tempfile.TemporaryDirectory() as work:
         sources = Sources(os.path.join(work, "repo"))
-        current = sources.current()
-        handoff = assemble(current, *documents)
-        # A person can change the ticket or merge while this runs.
-        if sources.current() != current:
-            raise Refused("an approved source changed while this ran")
-    return handoff
+        assemble(sources.current(), *documents)
+        # Again, because a person can change the ticket, merge or answer while this runs.
+        return assemble(sources.current(), *documents)
 
 
 def main(*, verify=False):
