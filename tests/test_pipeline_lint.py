@@ -69,6 +69,12 @@ class PipelineLint(unittest.TestCase):
             with self.subTest(message=message):
                 self.assertIn(message, self.problems(old, new))
 
+    def test_start_forwards_path_rules_to_match_publisher(self):
+        header, body = lint.load(ROOT / "pipelines/task.gitlab-ci.yml")
+        start_vars = body["start"]["variables"]
+        self.assertIn("TASK_ALLOWED_PATHS", start_vars, "start does not forward TASK_ALLOWED_PATHS")
+        self.assertIn("TASK_PROTECTED_PATHS", start_vars, "start does not forward TASK_PROTECTED_PATHS")
+
 
 if __name__ == "__main__":
     unittest.main()

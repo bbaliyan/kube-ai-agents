@@ -16,7 +16,7 @@ from .git import Repo
 from .gitlab import GitLab
 from .handoff_contract import Current, is_text, load, need
 from .review import CLASSES, MAX_INPUT, digest
-from .start import check_audit_issue, ticket_text
+from .tickets import check_audit_issue, ticket_text
 from .trees import ABSENT, EXECUTABLE, FILE, TREE, TreeReader, same_mode
 
 LOGIN = re.compile(r"[A-Za-z0-9_.-]{1,255}")
@@ -146,8 +146,7 @@ class Sources:
         # A new directory next to a missing file is no change of that file.
         return {path: None if entry[0] == ABSENT else entry for path, entry in entries.items()}
 
-    def read_files(self):
-        head = self.gitlab.default_commit()
+    def read_files(self, head):
         if head != self.base:
             common = self.gitlab.call("the history of the base commit", "repository", "merge_base", **{"refs[]": [self.base, head]})
             need(common["id"] == self.base, "the base commit is not on the default branch")
@@ -173,10 +172,15 @@ class Sources:
         return text
 
     def current(self):
+        return self.current_with_head()[0]
+
+    def current_with_head(self):
+        """Return the inputs and the exact default-branch commit compared with the approved base."""
         project_id = self.gitlab.call("the repo")["id"]
         # First, so an unknown classification stops the job before it reads the request.
         classification, owners, assigners, route = self.read_policy(project_id)
-        files = self.read_files()
+        head = self.gitlab.default_commit()
+        files = self.read_files(head)
         request = ticket_text(self.gitlab, self.ticket)
         identity = {
             "project_id": project_id, "ticket": self.ticket,
@@ -186,4 +190,4 @@ class Sources:
         check_audit_issue(self.gitlab, self.audit_issue)
         title, _, description = request.partition("\n")
         return Current(identity, classification, owners, assigners, files, {"title": title, "description": description}, route,
-                       owner_records(self.gitlab, self.audit_issue))
+                       owner_records(self.gitlab, self.audit_issue)), head

@@ -35,6 +35,24 @@ probes / and a client must retry an answer 503 with Retry-After, which OpenCode 
   "OPENCODE_OUTPUT_LENGTH" ($t.outputLength | int64 | toString)
   "OPENCODE_SERVER_PASSWORD" (include "agent.serverPassword" .) -}}
 {{- $credential := dict "header" "Authorization" "prefix" "Bearer " "actorJwt" (dict "audiences" (list $url) "expirationSeconds" 300) -}}
+{{- $clientData := dict "model" $model -}}
+{{- with $t.handoff -}}
+{{- if not $p.modelGateway.routes }}{{ fail (printf "agents.%s.task.handoff requires a real route in modelGateway.routes; a mock-only gateway is not allowed" $p.name) }}{{ end -}}
+{{- $route := index $p.modelGateway.routes 0 -}}
+{{- if and (eq .location "cloud") (not (hasPrefix "https://" $route.url)) }}{{ fail (printf "agents.%s.task.handoff.location is cloud but modelGateway.routes[0].url is not https" $p.name) }}{{ end -}}
+{{- if contains "@" $route.url }}{{ fail (printf "agents.%s.modelGateway.routes[0].url must not contain credentials" $p.name) }}{{ end -}}
+{{- if or (contains "?" $route.url) (contains "#" $route.url) }}{{ fail (printf "agents.%s.modelGateway.routes[0].url must not contain a query string or fragment" $p.name) }}{{ end -}}
+{{- $routeModel := $route.model | default $route.name -}}
+{{- $handoffData := dict
+    "projectId" .projectId
+    "auditAuthorId" .auditAuthorId
+    "policyProject" .policyProject
+    "policyRevision" .policyRevision
+    "policyFile" (.policyFile | default "handoff-policy.json")
+    "alias" $model
+    "route" (dict "model" $routeModel "url" $route.url "location" .location) -}}
+{{- $clientData = set $clientData "handoff" (toJson $handoffData) -}}
+{{- end -}}
 {{- $actors := list (dict
   "name" "task"
   "atespace" $p.atespace
@@ -46,7 +64,7 @@ probes / and a client must retry an answer 503 with Retry-After, which OpenCode 
   "resources" (dict "cpuMillicores" $p.cpuMillicores "memoryBytes" $p.memoryBytes)
   "wakeupProbe" (dict "path" "/" "port" 80 "timeoutSeconds" 120)
   "egress" (list (dict "protocol" "http" "hostnames" (list $host) "ports" (list 80) "credential" $credential))
-  "client" (dict "configMap" (printf "%s-task" $p.name) "data" (dict "model" $model))) -}}
+  "client" (dict "configMap" (printf "%s-task" $p.name) "data" $clientData)) -}}
 {{- with $t.review -}}
 {{- $jwt := dict "audiences" (list (printf "%s/review" $url)) "expirationSeconds" 300 -}}
 {{- $headers := dict "header" "Authorization" "prefix" "Bearer " "actorJwt" $jwt -}}

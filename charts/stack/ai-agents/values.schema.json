@@ -410,11 +410,25 @@
         }
       }
     },
+    "taskHandoff": {
+      "type": "object",
+      "required": ["projectId", "auditAuthorId", "policyProject", "policyRevision", "location"],
+      "additionalProperties": false,
+      "properties": {
+        "projectId": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "auditAuthorId": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "policyProject": {"type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)+$"},
+        "policyRevision": {"$ref": "#/$defs/revision"},
+        "policyFile": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*\\.json$"},
+        "location": {"enum": ["local", "cloud"]}
+      }
+    },
     "task": {
       "type": "object",
       "required": ["git", "baseHost", "access", "contextLength", "outputLength", "accounts"],
       "properties": {
         "review": {"$ref": "#/$defs/review"},
+        "handoff": {"$ref": "#/$defs/taskHandoff"},
         "stack": {"enum": ["python", "dotnet", "node", "java"], "description": "The tools of the workspace. It selects the image pin."},
         "git": {
           "type": "object",

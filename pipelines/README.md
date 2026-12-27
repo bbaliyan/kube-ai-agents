@@ -63,6 +63,7 @@ Use one runner for each step, with its own tag. Make each one protected, locked 
 
 - Mount the GitLab token as the file `/var/run/task/gitlab/token`. Use the token of a bot. Do not use a CI/CD variable: every job of the project gets it.
 - `task-start` and `task-clean-up` need a token for Agent Substrate, with the audience `api.ate-system.svc`, as the file `/var/run/ate/token`. Use a projected service account token. See [The way to Agent Substrate](#the-way-to-agent-substrate).
+- When `task.handoff` is set in the instance, `task-start` also needs a read-only token for the policy repo. Mount it as the file `/var/run/task/policy/token`. Use a token with `read_api` and the role Reporter on the policy repo. The IDs in `task.handoff` are set at deployment and do not come from the pipeline. See [task.handoff](../docs/agent-values.md#task-only).
 - Mount the upload token of the store as the file `/var/run/task/store/token`, for `task-fill` only.
 - `task-resolve` starts as root with the capabilities that your sandbox needs, and has no secret and no service account token.
 - Limit the CPU, the memory and the ephemeral storage of every pod.
