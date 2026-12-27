@@ -80,11 +80,15 @@ Return one JSON object with exactly binding (copy it), coverage (each reviewed c
 Omit paths you could not review. Do not invent evidence or claim that you executed anything.
 `
 
-// typed reports whether the snapshot has an assessment. Its role must match the prompt.
+// typed reports whether the snapshot triggers role-specific instructions and schema.
+// Planning roles always do; review roles require a matching assessment field.
 func typed(p prompt) (bool, error) {
 	var snapshot map[string]jsontext.Value
 	if err := json.Unmarshal(p.Snapshot, &snapshot); err != nil || snapshot == nil {
 		return false, errors.New("invalid snapshot")
+	}
+	if p.Role == "planner" || p.Role == "architect" {
+		return true, nil
 	}
 	raw, ok := snapshot["assessment"]
 	if !ok {
@@ -104,6 +108,12 @@ func instructionsFor(p prompt) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	switch p.Role {
+	case "planner":
+		return plannerInstructions, nil
+	case "architect":
+		return architectInstructions, nil
+	}
 	prefix := "Perform the " + p.Role + " review. "
 	if !assessed {
 		return prefix + instructions, nil
@@ -119,6 +129,12 @@ func responseFormat(p prompt) (map[string]any, error) {
 	assessed, err := typed(p)
 	if err != nil || !assessed {
 		return nil, err
+	}
+	switch p.Role {
+	case "planner":
+		return planningSchema("planner_plan", plannerSchema), nil
+	case "architect":
+		return planningSchema("architect_decision", architectSchema), nil
 	}
 	findings := map[string]string{"code": codeFindings, "security": securityFindings, "privacy": privacyFindings}[p.Role]
 	schema := `{"type":"object","properties":{"binding":{"type":"string"},
@@ -175,7 +191,9 @@ func actor(proxy string) http.HandlerFunc {
 	}
 }
 
-func validRole(role string) bool { return role == "code" || role == "security" || role == "privacy" }
+func validRole(role string) bool {
+	return role == "code" || role == "security" || role == "privacy" || role == "planner" || role == "architect"
+}
 
 func main() {
 	addr, handler := ":80", actor(os.Getenv("ACCESS_PROXY"))
