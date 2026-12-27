@@ -32,6 +32,11 @@ It returns one item per pair in `findings`. For example, a missed boundary on ch
 A satisfied pair uses `ok` without a line. Other observations require a changed line.
 Missing evidence, uncertain observations or an incomplete response leave the review incomplete.
 
+For `wrong_result`, include the observed return category in `actual`.
+Allowed strings are `true`, `false`, `null`, `empty`, `zero`, `too_small`, `too_large` and `unchanged`.
+They distinguish incorrect values without reproducing private data. If none fits, return `incomplete`.
+Failed tests remain separate for each rule and path. The private reason identifies the path by its one-based position and prefix.
+
 The caller uses the criterion and observation to explain a mismatch and suggest a focused test.
 Incorrect results, side effects, boundaries, error handling and compatibility regressions hold the change.
 A missing regression test alone produces medium advice. Model prose and model-reported test outcomes are rejected.

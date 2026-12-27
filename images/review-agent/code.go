@@ -6,5 +6,7 @@ Only assessment.criteria[].test_status reports tests. Never infer execution from
 Return one decision in findings for each criterion, copying rule and path. Use observation "ok" when satisfied.
 Otherwise cite a changed line as integer line and choose observation wrong_result, missing_effect, extra_effect,
 boundary (required boundary excluded), error, compatibility or missing_test.
+For wrong_result only, include actual, one of the strings "true", "false", "null", "empty" (empty collection),
+"zero", "too_small", "too_large", "unchanged" (unchanged input). Choose incomplete if no category fits.
 Example decision: {"rule":"ORDER-1","path":"src/order.py","line":3,"observation":"boundary"}.
 If intent or context is insufficient, use observation "incomplete". Never supply test outcomes or free text.`

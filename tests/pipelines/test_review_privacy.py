@@ -18,13 +18,17 @@ def privacy_request(**flow_changes):
     snapshot["intent"] = "Record only a redacted diagnostic event."
     snapshot["changes"][0]["text"] = "@@ -1 +1 @@\n-emit(field)\n+emit(redact(field))\n"
     snapshot["context"][0]["text"] = "assert event() == '[removed]'"
-    snapshot["rules"] = ["PRIVACY-1"]
+    snapshot["rules"] = ["PRIVACY-1", "PRIVACY-2", "PRIVACY-INVENTORY"]
     tags = dict(data_class="personal", source="request", purpose="diagnostics", access="service",
                 sharing="internal", destination="telemetry")
     rule = tags | dict(max_days=7, require_redaction=True)
     flow = tags | dict(path=snapshot["changes"][0]["path"], rule="PRIVACY-1", necessary=True,
                        redacted=True, retention_days=7, deletion=True)
-    snapshot["assessment"] = dict(role="privacy", policy={"PRIVACY-1": rule}, flows=[flow | flow_changes])
+    prompt = dict(source="repository", data_class="confidential_code", purpose="review", destination="model_prompt",
+                  sharing="internal", access="reviewer")
+    policy = {"PRIVACY-1": rule, "PRIVACY-2": prompt | dict(max_days=0, require_redaction=True)}
+    transfer = flow | prompt | dict(rule="PRIVACY-2", retention_days=0)
+    snapshot["assessment"] = dict(role="privacy", policy=policy, flows=[flow | flow_changes, transfer])
     request["identity"]["input_digest"] = review.digest(snapshot)
     return request
 
@@ -33,7 +37,8 @@ def privacy_answer(snapshot, binding):
     return {
         "binding": binding,
         "coverage": [change["path"] for change in snapshot["changes"]],
-        "findings": [dict(flow=index, decision="clear") for index in range(1, len(snapshot["assessment"]["flows"]) + 1)],
+        "findings": [dict(flow=index, decision="clear") for index in range(1, len(snapshot["assessment"]["flows"]) + 1)]
+                    + [dict(inventory="complete")],
     }
 
 
@@ -152,14 +157,32 @@ class Privacy(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.validate()
         self.assessment["flows"].append(self.flow | {"path": "src/event.py"})
+        with self.assertRaises(ValueError):
+            self.validate()
+        self.assessment["flows"].append(self.assessment["flows"][1] | {"path": "src/event.py"})
         self.assertEqual(self.validate(), [])
         with self.assertRaises(ValueError):
             review_privacy.assess(self.snapshot, self.answer | {"findings": privacy_answer(self.snapshot, "bound")["findings"]})
 
+    def test_prompt_and_unlisted_transfer(self):
+        prompt = self.assessment["flows"].pop()
+        with self.assertRaises(ValueError):
+            self.validate()
+        self.assessment["flows"].append(prompt)
+        prompt["retention_days"] = 1
+        item, = self.validate()
+        self.assertIn("model_prompt", item["reason"])
+        prompt["retention_days"] = 0
+        self.answer["findings"][-1]["inventory"] = "unlisted"
+        item, = self.normalized(review_privacy.assess(self.snapshot, self.answer))
+        self.assertEqual(item["rule"], "PRIVACY-INVENTORY")
+        self.assertIn("data owner", item["action"])
+
     def test_exact_bounded_decisions(self):
-        self.assessment["flows"] = [deepcopy(self.flow) for _ in range(32)]
+        self.assessment["flows"].extend(deepcopy(self.flow) for _ in range(29))
         self.answer = privacy_answer(self.snapshot, "bound")
-        for item in self.answer["findings"]:
+        self.answer["findings"][-1]["inventory"] = "unlisted"
+        for item in self.answer["findings"][:-1]:
             item["decision"] = "retention"
         items = self.normalized(review_privacy.assess(self.snapshot, self.answer))
         self.assertEqual(len({item["id"] for item in items}), 32)
@@ -168,9 +191,11 @@ class Privacy(unittest.TestCase):
             review_privacy.assess(self.snapshot, self.answer)
 
     def test_malformed_model_answer(self):
-        item, = self.answer["findings"]
-        for findings in (None, [], [item, item], [{}], [item | {"flow": True}], [item | {"flow": 2}],
-                         [item | {"decision": ["clear"]}], [item | {"severity": "low"}]):
+        item, other, inventory = self.answer["findings"]
+        for findings in (None, [], [item, item, inventory], [{}, other, inventory],
+                         [item | {"flow": True}, other, inventory], [item | {"flow": 2}, other, inventory],
+                         [item | {"decision": ["clear"]}, other, inventory], [item, other],
+                         [item, other, {"inventory": "maybe"}], [item | {"severity": "low"}, other, inventory]):
             with self.assertRaises(ValueError):
                 review_privacy.assess(self.snapshot, self.answer | {"findings": findings})
         for change in ({"status": "pass"}, {"coverage": "src/order.py"}, {"binding": None}):
@@ -191,7 +216,7 @@ class Privacy(unittest.TestCase):
             self.assertNotIn(seed, json.dumps(items))
             for extra in ({"reason": seed}, {"decision": seed}):
                 with self.assertRaises(ValueError) as error:
-                    review_privacy.assess(self.snapshot, self.answer | {"findings": [dict(flow=1) | extra]})
+                    review_privacy.assess(self.snapshot, self.answer | {"findings": [dict(flow=1) | extra, *self.answer["findings"][1:]]})
                 self.assertNotIn(seed, str(error.exception))
             self.snapshot["rules"] = [seed]
             self.assessment["policy"] = {seed: self.policy}

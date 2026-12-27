@@ -9,14 +9,16 @@ completed inventory from the change under review.
 
 Resolve the applicable rules from the operator's pinned policy revision. Give them opaque aliases
 `PRIVACY-1` through `PRIVACY-9999` without leading zeros. Keep the alias mapping and the actual field
-names in the trusted inventory outside the repository. Set `snapshot.rules` to exactly the used aliases.
+names in the trusted inventory outside the repository. Set `snapshot.rules` to the used aliases plus `PRIVACY-INVENTORY`.
 Include `snapshot.assessment` before hashing the snapshot.
 
 For each changed path, follow every relevant field from collection to each subsequent use or copy.
 Include the data sent for review itself, including source code in prompts. Record each transfer as a
 separate flow. Its one-based position identifies the observation in the trusted inventory. Include
 the approved policy tuple and the observed tuple separately. The following synthetic assessment
-covers one redacted event.
+covers one redacted event and the source sent to the local reviewer.
+For every changed path, include a `confidential_code` transfer from `repository` to `model_prompt` for purpose `review`.
+Verify actual prompt redaction and retention before submitting the snapshot.
 
 ```json
 {
@@ -26,6 +28,11 @@ covers one redacted event.
       "data_class": "personal", "source": "request", "purpose": "diagnostics",
       "access": "service", "sharing": "internal", "destination": "telemetry",
       "max_days": 7, "require_redaction": true
+    },
+    "PRIVACY-2": {
+      "data_class": "confidential_code", "source": "repository", "purpose": "review",
+      "access": "reviewer", "sharing": "internal", "destination": "model_prompt",
+      "max_days": 0, "require_redaction": true
     }
   },
   "flows": [{
@@ -33,6 +40,11 @@ covers one redacted event.
     "data_class": "personal", "source": "request", "purpose": "diagnostics",
     "access": "service", "sharing": "internal", "destination": "telemetry",
     "necessary": true, "redacted": true, "retention_days": 7, "deletion": true
+  }, {
+    "path": "src/order.py", "rule": "PRIVACY-2",
+    "data_class": "confidential_code", "source": "repository", "purpose": "review",
+    "access": "reviewer", "sharing": "internal", "destination": "model_prompt",
+    "necessary": true, "redacted": true, "retention_days": 0, "deletion": true
   }]
 }
 ```
@@ -55,7 +67,7 @@ expiry and causes a hold. If the observation is missing, leave the review incomp
 ## Interpret the result
 
 The runner checks the entire inventory before dispatch. Missing evidence, extra fields, uncovered
-paths, unused rules, an inventory outside 1–32 flows or a disallowed route prevent model review.
+paths, unused rules, an inventory outside 1–31 flows or a disallowed route prevent model review.
 A complete inventory with a policy violation produces a high finding for the first violation per
 affected flow and skips the model. Correct the issues and rerun all checks.
 
@@ -64,6 +76,8 @@ For a clean inventory the actor checks the patch and context against the observa
 `{"flow":1,"decision":"clear"}`. Supported decisions are `clear`, `unknown`, `collection`, `scope`,
 `purpose`, `destination`, `access`, `sharing`, `redaction`, `retention`, `deletion` and `owner`.
 Only `clear` yields no finding. Trusted code supplies the reason, action and rule reference.
+After the flow decisions, append one item with `{"inventory":"complete"}` or `{"inventory":"unlisted"}`.
+An unlisted transfer triggers a separate hold under `PRIVACY-INVENTORY`. Refer that rule to the inventory owner.
 Keep raw input, model text, paths and field values out of comments, logs and metrics. Use status
 counts for metrics. The shared review receipt expires after 24 hours independently of flow retention.
 

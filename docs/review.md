@@ -99,7 +99,8 @@ Incomplete assessments cannot authorise handoff. Treat absent, invalid or mismat
 The receipt contains the identity, role, job ID, status, finish and expiry times and the digest of the private result.
 The digest uses the same canonical encoding as the snapshot. It excludes the trailing newline.
 Use `task-tools review-evidence` with `TASK_REVIEW_EVIDENCE` in the trusted collector to check the receipt clock.
-It prints only the status. It rejects future records and removes the receipt on the first read at or after 24 hours.
+It prints a comment and a metric sample from the role and status alone. Neither line contains the revision or findings.
+It rejects future records and removes the receipt on the first read at or after 24 hours.
 
 The receipt alone cannot establish provenance or readiness. Verify it against the protected job record and the actual result.
 Delete private inputs and results immediately after collection. Configure storage to delete unread receipts within 24 hours.

@@ -46,9 +46,17 @@ def read(path):
     return receipt
 
 
+def publication(receipt):
+    """Expose only two validated labels. The gate owns publication and aggregation."""
+    validate(receipt)
+    role, status = receipt["role"], receipt["status"]
+    return f"Review receipt for {role} is {status}.", f"review_receipt_{role}_{status} 1"
+
+
 def main():
     try:
         receipt = read(Path(os.environ["TASK_REVIEW_EVIDENCE"]))
     except (KeyError, OSError, TypeError, ValueError, RecursionError):
         raise Refused("invalid or missing review receipt") from None
-    say("Review receipt " + receipt["status"])
+    for line in publication(receipt):
+        say(line)

@@ -86,12 +86,44 @@ class TypedReview(unittest.TestCase):
                 self.assertEqual(advice["findings"][0]["severity"], "medium")
 
     def test_regression(self):
+        for stack, source in STACKS.items():
+            request = code_request(stack)
+            snapshot = request["snapshot"]
+            snapshot["assessment"]["criteria"][0].update(expected="two items are still accepted", test_case="a two-item order")
+            before = source.replace(">= 1", ">= 2")
+            after = source.replace("n >= 1", "False" if stack == "py" else "false")
+            snapshot["changes"][0]["text"] = f"@@ -3 +3 @@\n-{before}\n+{after}\n"
+            request["identity"]["input_digest"] = review.digest(snapshot)
+            self.change = lambda a: a["findings"][0].update(observation="wrong_result", line=3, actual="false")
+            result = self.run_one(request)
+            self.assertEqual(result["status"], "hold")
+            item, = result["findings"]
+            self.assertIn("two items are still accepted", item["reason"])
+            self.assertIn("returns false", item["reason"])
+            self.assertIn("two-item order", item["action"])
         request = code_request()
         snapshot = request["snapshot"]
-        snapshot["changes"][0]["text"] = "@@ -3 +3 @@\n-def accepts(n): return n >= 2\n+def accepts(n): return False\n"
+        snapshot["changes"][0]["text"] = "@@ -3 +3 @@\n-def accepts(n): return n >= 2\n+def accepts(n): return None\n"
         request["identity"]["input_digest"] = review.digest(snapshot)
-        self.change = lambda a: a["findings"][0].update(observation="wrong_result", line=3)
-        self.assertEqual(self.run_one(request)["status"], "hold")
+        self.change = lambda a: a["findings"][0].update(observation="wrong_result", line=3, actual="null")
+        item, = self.run_one(request)["findings"]
+        self.assertIn("returns no value", item["reason"])
+
+    def test_failed_tests_on_two_paths(self):
+        request = code_request()
+        snapshot = request["snapshot"]
+        cases = snapshot["assessment"]["criteria"]
+        cases[0]["test_status"] = "failed"
+        cases.append(cases[0] | dict(path="src/cart.py", test_case="adding a single item to the cart"))
+        snapshot["changes"].append(snapshot["changes"][0] | {"path": cases[1]["path"]})
+        request["identity"]["input_digest"] = review.digest(snapshot)
+        result = self.run_one(request)
+        self.assertEqual(result["status"], "hold")
+        self.assertEqual(len(result["findings"]), 2)
+        for item, case in zip(result["findings"], cases):
+            self.assertIn(case["path"], item["reason"])
+            self.assertIn(case["test_case"], item["action"])
+        self.cluster.create_actor.assert_not_called()
 
     def test_no_fabricated_or_out_of_scope_claims(self):
         for change in ({"test_status": "passed"}, {"observation": "incomplete"}, {"rule": "OTHER"},
@@ -154,6 +186,12 @@ class TypedReview(unittest.TestCase):
                 assess.main()
                 review_evidence.main()
             receipt = review_evidence.read(path)
+            comment, metric = review_evidence.publication(receipt)
+            self.assertEqual(comment, "Review receipt for privacy is pass.")
+            self.assertEqual(metric, "review_receipt_privacy_pass 1")
+            self.assertNotIn(marker, comment + metric)
+            self.assertIn(comment, log.getvalue())
+            self.assertIn(metric, log.getvalue())
             self.assertEqual(receipt["result_digest"], review.digest(json.loads(private.read_bytes())))
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             self.assertNotIn(marker, private.read_text() + path.read_text() + log.getvalue())

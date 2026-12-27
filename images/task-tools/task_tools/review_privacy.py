@@ -48,7 +48,7 @@ def _inventory(snapshot):
     _fields(assessment, "role policy flows")
     _require(assessment["role"] == "privacy")
     policy, flows = assessment["policy"], assessment["flows"]
-    _require(isinstance(flows, list) and 1 <= len(flows) <= 32)
+    _require(isinstance(flows, list) and 1 <= len(flows) <= 31)
     _require(isinstance(policy, dict) and 1 <= len(policy) <= len(flows))
     changes = snapshot.get("changes")
     _require(isinstance(changes, list) and changes)
@@ -72,8 +72,12 @@ def _inventory(snapshot):
             _require(type(flow[key]) is bool)
         if flow["retention_days"] is not None:
             _days(flow["retention_days"])
-    _require(paths == {flow["path"] for flow in flows})
-    _require(set(policy) == {flow["rule"] for flow in flows} and len(policy) == len(snapshot["rules"]))
+    prompts = {flow["path"] for flow in flows if flow["source"] == "repository"
+               and flow["data_class"] == "confidential_code" and flow["destination"] == "model_prompt"
+               and flow["purpose"] == "review"}
+    _require(paths == prompts)
+    _require(set(policy) == {flow["rule"] for flow in flows})
+    _require(set(snapshot["rules"]) == set(policy) | {"PRIVACY-INVENTORY"})
     return policy, flows
 
 
@@ -122,7 +126,9 @@ def assess(snapshot, answer):
     _require(isinstance(answer["coverage"], list) and all(isinstance(path, str) for path in answer["coverage"]))
     _require(sorted(answer["coverage"]) == sorted(change["path"] for change in snapshot["changes"]))
     items = answer["findings"]
-    _require(isinstance(items, list) and len(items) == len(flows))
+    _require(isinstance(items, list) and len(items) == len(flows) + 1)
+    _fields(items[-1], "inventory")
+    _require(items[-1]["inventory"] in ("complete", "unlisted"))
     result = []
     for index, (flow, item) in enumerate(zip(flows, items), 1):
         _fields(item, "flow decision")
@@ -132,4 +138,8 @@ def assess(snapshot, answer):
         violation = _violation(flow, policy[flow["rule"]])
         if violation or decision != "clear":
             result.append(_finding(index, flow, violation or decision))
+    if items[-1]["inventory"] == "unlisted":
+        result.append(dict(rule="PRIVACY-INVENTORY", severity="high",
+                           reason="A transfer in this change is missing from the inventory.",
+                           action="Ask the data owner to identify the transfer and supply its policy and retention rules."))
     return result
