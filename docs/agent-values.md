@@ -137,6 +137,7 @@ A credential has `secretName` and `key`, and optionally `header` (`Authorization
 | `accounts.start`, `accounts.publish`, `accounts.cleanUp` | required | `namespace` and `name` of three different ServiceAccounts of your runners. They cannot be in the namespace of an agent, of Argo CD or of the control plane. No other task agent can use them. |
 | `accounts.review` | none | The ServiceAccount of a trusted runner in its own namespace. Required with `review`. |
 | `review` | none | The project ID, policy revision and allowed model routes for [read-only reviews](review.md). |
+| `handoff` | none | Opt-in config for handoff approval verification in `task-tools start`. Set `projectId` (the GitLab numeric ID of the task project), `auditAuthorId` (the GitLab user ID of the audit bot), `policyProject` (the path of the policy repo, such as `group/policy`), `policyRevision` (the full commit of the approved policy), `location` (`local` or `cloud`), and optionally `policyFile` (default `handoff-policy.json`). The chart adds these plus the route alias and the upstream model URL to the `handoff` key of the task ConfigMap. When `location` is `cloud`, `modelGateway.routes[0].url` must be https. `task-start` needs a read-only policy token at `/var/run/task/policy/token`; see the [pipelines README](../pipelines/README.md). All IDs are set at deployment. |
 | `publishFrom` | `[]` | The NetworkPolicy senders that can read a bundle. With no entry, nobody can. |
 | `modelTo` | `[]` | The NetworkPolicy receivers of the model server. Required with a route. |
 

@@ -1267,6 +1267,95 @@ task_fails "a task agent without its limits fails" '/agents/shop/idleSuspend/ena
 task_fails "a base host of another agent fails" 'is also the baseHost of agents.coder' 'shop["task"]["baseHost"] = "agents.example.test"'
 task_fails "a webhook on a host of a task fails" 'is also a host of a task of agents.shop' 'agents["reviewer"]["webhook"]["ingressRoute"]["host"] = "t0123456789ab.tasks.example.test"'
 task_fails "a task agent beside an agent with the name of the kind of the records fails" 'which the stack makes' 'agents["substrate-agent-task"] = agents.pop("reviewer")'
+# ---- handoff opt-in -------------------------------------------------------------------------
+handoff_values="$work/handoff.yaml"
+python3 - "$repo/tests/values/ai-agents/task.yaml" "$handoff_values" <<'PY'
+import sys, yaml
+values = yaml.safe_load(open(sys.argv[1]))
+values["agents"]["shop"]["task"]["handoff"] = {
+    "projectId": 42, "auditAuthorId": 7,
+    "policyProject": "platform/handoff-policy",
+    "policyRevision": "a" * 40,
+    "location": "cloud",
+}
+# cloud location requires https; the fixture route is https already
+yaml.safe_dump(values, open(sys.argv[2], "w"))
+PY
+render_chain handoff "$handoff_values"
+py_check "$work" <<'PY'
+import sys, json, yaml
+work = sys.argv[1]
+docs = yaml.safe_load_all(open(work + "/handoff/shop.yaml"))
+apps = {d["metadata"]["name"]: d["spec"]["source"]["helm"]["valuesObject"] for d in docs if d and d["kind"] == "Application"}
+(actor,) = apps["shop-actor"]["actors"]
+assert "handoff" in actor["client"]["data"], actor["client"]["data"]
+h = json.loads(actor["client"]["data"]["handoff"])
+assert h["projectId"] == 42 and h["auditAuthorId"] == 7, h
+assert h["policyProject"] == "platform/handoff-policy", h
+assert h["policyRevision"] == "a" * 40, h
+assert h["policyFile"] == "handoff-policy.json", h
+assert h["alias"] == actor["client"]["data"]["model"] == "large", h
+assert h["route"]["model"] == "large" and h["route"]["url"] == "https://llm.example.test/v1" and h["route"]["location"] == "cloud", h
+# no handoff key when the field is absent
+docs2 = yaml.safe_load_all(open(work + "/stack-task/shop.yaml"))
+apps2 = {d["metadata"]["name"]: d["spec"]["source"]["helm"]["valuesObject"] for d in docs2 if d and d["kind"] == "Application"}
+(actor2,) = apps2["shop-actor"]["actors"]
+assert "handoff" not in actor2["client"]["data"], actor2["client"]["data"]
+PY
+is "a task agent with handoff opt-in has the handoff key; without it the key is absent" "$?" "$out"
+handoff_custom_file="$work/handoff-custom-file.yaml"
+python3 - "$repo/tests/values/ai-agents/task.yaml" "$handoff_custom_file" <<'PY'
+import sys, yaml
+values = yaml.safe_load(open(sys.argv[1]))
+values["agents"]["shop"]["task"]["handoff"] = {
+    "projectId": 1, "auditAuthorId": 2,
+    "policyProject": "group/policy",
+    "policyRevision": "b" * 40,
+    "policyFile": "my-policy.json",
+    "location": "local",
+}
+yaml.safe_dump(values, open(sys.argv[2], "w"))
+PY
+render_chain handoff-custom-file "$handoff_custom_file"
+py_check "$work" <<'PY'
+import sys, json, yaml
+work = sys.argv[1]
+docs = yaml.safe_load_all(open(work + "/handoff-custom-file/shop.yaml"))
+apps = {d["metadata"]["name"]: d["spec"]["source"]["helm"]["valuesObject"] for d in docs if d and d["kind"] == "Application"}
+(actor,) = apps["shop-actor"]["actors"]
+h = json.loads(actor["client"]["data"]["handoff"])
+assert h["policyFile"] == "my-policy.json" and h["route"]["location"] == "local", h
+PY
+is "a custom policyFile and local location are reflected in the handoff key" "$?" "$out"
+task_fails "a cloud handoff with an http route url fails" 'task.handoff.location is cloud but' '
+shop["task"]["handoff"] = {
+    "projectId": 1, "auditAuthorId": 2, "policyProject": "group/policy",
+    "policyRevision": "a" * 40, "location": "cloud",
+}
+shop["modelGateway"]["routes"][0]["url"] = "http://insecure.example.test/v1"
+'
+task_fails "a handoff with an unknown field fails the schema" '/agents/shop/task/handoff' '
+shop["task"]["handoff"] = {
+    "projectId": 1, "auditAuthorId": 2, "policyProject": "group/policy",
+    "policyRevision": "a" * 40, "location": "local", "extra": "bad",
+}
+'
+task_fails "a handoff with a mock-only gateway fails" 'requires a real route' '
+shop["task"]["handoff"] = {
+    "projectId": 1, "auditAuthorId": 2, "policyProject": "group/policy",
+    "policyRevision": "a" * 40, "location": "local",
+}
+shop["modelGateway"]["routes"] = []
+shop["modelGateway"]["mock"] = {"enabled": True}
+shop["model"] = "openai/mock"
+'
+task_fails "a handoff with credentials in the route url fails" 'must not contain credentials' '
+shop["task"]["handoff"] = {
+    "projectId": 1, "auditAuthorId": 2, "policyProject": "group/policy",
+    "policyRevision": "a" * 40, "location": "local",
+}
+shop["modelGateway"]["routes"][0]["url"] = "https://user:pass@llm.example.test/v1"
+'
 # What only a task agent takes is free in a stack without one.
 free="$work/no-task.yaml"
 python3 - "$repo/tests/values/ai-agents/mixed.yaml" "$free" <<'PY'

@@ -235,6 +235,8 @@ start:
     TASK_MAX_OPEN: "$[[ inputs.max-open-tasks ]]"
     TASK_MAX_DAYS: "$[[ inputs.max-days ]]"
     TASK_OPT_IN_FILE: $[[ inputs.opt-in-file ]]
+    TASK_ALLOWED_PATHS: "$[[ inputs.allowed-paths ]]"
+    TASK_PROTECTED_PATHS: "$[[ inputs.protected-paths ]]"
   script: [task-tools start]
 
 base:
