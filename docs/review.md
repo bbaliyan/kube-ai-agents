@@ -35,7 +35,7 @@ For a role assessment, the server must support `response_format` with a strict `
 ## Change a model or endpoint
 
 You can replace a model with configuration only if its server is compatible. The role instructions, schemas, request
-settings and checks do not change. A compatible server must meet these conditions:
+settings and checks do not change. A compatible server must meet the following conditions.
 
 - It has an OpenAI-compatible `/chat/completions` below the base `url`. If it needs a key, it accepts a bearer key.
 - It accepts `max_tokens`, `stream`, `store` and a strict `json_schema` in `response_format`.
@@ -50,7 +50,11 @@ A server with another API needs an adapter that you supply and verify. The gatew
 5. If the server is new, add it to `task.modelTo`.
 6. If the trusted policy changed, set `task.review.policyRevision` to its new commit and use it in new requests.
 7. Deploy the values and wait for the gateway rollout to finish.
-8. Run one synthetic review for each role that uses the route. Inspect the private result.
+8. Use a fresh synthetic change for each role that uses the route. Check the model in each private result.
+
+The CI gate can reuse a completed review of the same change under the same policy revision. A route change alone
+does not invalidate that result. If a new assessment is required, publish a new policy revision and update the
+matching policy pins and evidence in the gate and the task instance.
 
 The policy fingerprint covers the project, the policy revision and all routes. A change to any of them gives a new one.
 The gateway refuses an actor with another fingerprint, so a review that overlaps the rollout can be incomplete.
