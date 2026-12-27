@@ -69,3 +69,38 @@ Each finding references a supplied changed line or rule. The limits for reason a
 High or critical severity produces `hold`. Complete results with no serious findings produce `pass`.
 Unknown classifications, route failures, cancellation, partial coverage and malformed answers produce `incomplete`.
 Only the trusted collector can decide whether the evidence is current and sufficient for handoff.
+
+## Run a role assessment
+
+Use `task-tools assess` for each required role. The original `task-tools review` command still accepts
+generic requests for compatibility. A generic review cannot establish completion of a role assessment.
+
+1. Confirm the project, revision, policy, local scan results and classification before selecting any model.
+2. Use a separate job, snapshot and attempt for each role.
+3. Add the appropriate `assessment` object to the snapshot before computing its digest.
+4. Match the assessment role to the request role.
+5. Set `TASK_REVIEW_RESULT` and `TASK_REVIEW_EVIDENCE` to separate new files in a private job directory.
+6. Pipe the request to `task-tools assess` in the trusted job.
+7. Check the job, current identity, receipt and private result together before using any decision.
+
+| Role | Trusted caller supplies |
+| --- | --- |
+| [Code](review-code.md) | Acceptance criteria, relevant cases and verified test outcomes |
+| [Security](review-security.md) | Applicable controls, owner decisions, scanner and test records |
+| [Privacy](review-privacy.md) | Approved rules and a data flow inventory for a local review |
+
+Each model receives only its own role instructions and snapshot. Only the caller renders findings.
+The decision source is `actor` for a completed model review. A deterministic blocker returns
+`hold` with source `policy`, no model and empty coverage. No actor reviewed those paths.
+Incomplete assessments cannot authorise handoff. Treat absent, invalid or mismatched records as incomplete.
+
+## Receipt lifetime
+
+The receipt contains the identity, role, job ID, status, finish and expiry times and the digest of the private result.
+The digest uses the same canonical encoding as the snapshot. It excludes the trailing newline.
+Use `task-tools review-evidence` with `TASK_REVIEW_EVIDENCE` in the trusted collector to check the receipt clock.
+It prints only the status. It rejects future records and removes the receipt on the first read at or after 24 hours.
+
+The receipt alone cannot establish provenance or readiness. Verify it against the protected job record and the actual result.
+Delete private inputs and results immediately after collection. Configure storage to delete unread receipts within 24 hours.
+The reader cannot remove files that it never opens. Never publish raw results, paths, prompts or model replies.

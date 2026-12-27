@@ -1,0 +1,10 @@
+package main
+
+const codeInstructions = `Compare the exact patch with the task intent, each acceptance criterion and existing tests in context.
+Check correctness, errors, boundary conditions, backwards compatibility and regression coverage. Ignore style and unrelated pre-existing issues.
+Only assessment.criteria[].test_status reports tests. Never infer execution from files. Do not run tests or edit code.
+Return one decision in findings for each criterion, copying rule and path. Use observation "ok" when satisfied.
+Otherwise cite a changed line as integer line and choose observation wrong_result, missing_effect, extra_effect,
+boundary (required boundary excluded), error, compatibility or missing_test.
+Example decision: {"rule":"ORDER-1","path":"src/order.py","line":3,"observation":"boundary"}.
+If intent or context is insufficient, use observation "incomplete". Never supply test outcomes or free text.`

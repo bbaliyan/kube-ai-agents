@@ -93,3 +93,36 @@ func TestFreshActorsAndPinnedProviders(t *testing.T) {
 		t.Fatal("unexpected provider call")
 	}
 }
+
+func TestRoleInstructions(t *testing.T) {
+	for role, marker := range map[string]string{"code": "criteria", "security": "least_privilege", "privacy": "retention"} {
+		t.Run(role, func(t *testing.T) {
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var messages []message
+				if json.NewDecoder(r.Body).Decode(&messages) != nil || len(messages) != 2 {
+					t.Error("expected exactly two messages")
+					return
+				}
+				if messages[0].Role != "system" || !strings.Contains(messages[0].Content, marker) ||
+					strings.Contains(messages[0].Content, "synthetic-seed") ||
+					messages[1].Role != "user" || !strings.Contains(messages[1].Content, "synthetic-seed") {
+					t.Error("role or snapshot in wrong message")
+				}
+				io.WriteString(w, "{}")
+			}))
+			defer proxy.Close()
+			for _, match := range []bool{true, false} {
+				selected, expected := role, 200
+				if !match {
+					selected, expected = "mismatch", 400
+				}
+				body := fmt.Sprintf(`{"binding":"nonce","role":%q,"snapshot":{"intent":"synthetic-seed","assessment":{"role":%q}}}`, role, selected)
+				w := httptest.NewRecorder()
+				actor(proxy.URL)(w, httptest.NewRequest("POST", "/review", strings.NewReader(body)))
+				if w.Code != expected {
+					t.Errorf("got %d, expected %d", w.Code, expected)
+				}
+			}
+		})
+	}
+}
