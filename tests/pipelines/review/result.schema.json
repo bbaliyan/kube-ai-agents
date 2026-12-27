@@ -27,6 +27,7 @@
     "role": {"enum": ["code", "security", "privacy"]},
     "status": {"enum": ["pass", "hold", "incomplete"]},
     "model": {"type": "string", "minLength": 1, "maxLength": 128},
+    "decision_source": {"enum": ["actor", "policy"]},
     "classification": {"enum": ["public", "internal", "restricted"]},
     "coverage": {"type": "array", "uniqueItems": true, "maxItems": 128, "items": {"$ref": "#/$defs/text"}},
     "findings": {"type": "array", "uniqueItems": true, "maxItems": 32, "items": {"$ref": "#/$defs/finding"}}
@@ -34,8 +35,13 @@
   "if": {"properties": {"status": {"const": "incomplete"}}},
   "then": {"properties": {"coverage": {"maxItems": 0}, "findings": {"maxItems": 0}}},
   "else": {
-    "required": ["model", "classification"],
-    "properties": {"identity": {"required": ["mr_iid", "target_sha"]}, "coverage": {"minItems": 1}},
+    "required": ["classification"],
+    "allOf": [{
+      "if": {"required": ["decision_source"], "properties": {"decision_source": {"const": "policy"}}},
+      "then": {"properties": {"status": {"const": "hold"}, "coverage": {"maxItems": 0}}, "not": {"required": ["model"]}},
+      "else": {"required": ["model"], "properties": {"coverage": {"minItems": 1}}}
+    }],
+    "properties": {"identity": {"required": ["mr_iid", "target_sha"]}},
     "if": {"properties": {"status": {"const": "hold"}}},
     "then": {"properties": {"findings": {"contains": {"$ref": "#/$defs/serious"}}}},
     "else": {"properties": {"findings": {"not": {"contains": {"$ref": "#/$defs/serious"}}}}}

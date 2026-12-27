@@ -79,7 +79,8 @@ def identity(obj, *, confirmed):
 
 
 def scope(snapshot, expected):
-    fields(snapshot, "project_id head_sha target_sha intent changes context rules")
+    fields(snapshot, "project_id head_sha target_sha intent changes context rules" +
+           (" assessment" if "assessment" in snapshot else ""))
     number(snapshot["project_id"])
     for key in ("project_id", "head_sha", "target_sha"):
         require(snapshot[key] == expected[key])
@@ -96,7 +97,7 @@ def scope(snapshot, expected):
             text(path, 512)
             require(path not in paths and "\\" not in path and not {"", ".", ".."}.intersection(path.split("/")))
             paths.add(path)
-            require(isinstance(item["text"], str) and item["text"])
+            require(isinstance(item["text"], str) and item["text"].strip())
             if kind == "changes":
                 lines = item["lines"]
                 require(isinstance(lines, list))
@@ -110,12 +111,19 @@ def scope(snapshot, expected):
     return changed
 
 
-def findings(answer, binding, changed, rules):
+def validate_answer(answer, binding, changed):
     fields(answer, "binding coverage findings")
     require(answer["binding"] == binding)
     coverage = answer["coverage"]
     require(isinstance(coverage, list) and sorted(coverage) == sorted(changed))
-    items = answer["findings"]
+
+
+def findings(answer, binding, changed, rules):
+    validate_answer(answer, binding, changed)
+    return normalize(answer["findings"], changed, rules)
+
+
+def normalize(items, changed, rules):
     require(isinstance(items, list) and len(items) <= 32)
     result = []
     for item in items:
@@ -172,7 +180,7 @@ def interrupt(*_):
     raise TimeoutError
 
 
-def run(request, cluster):
+def run(request, cluster, *, require_assessment=False):
     expected, role = request["identity"], request["role"]
     identity(expected, confirmed=request.get("confirmed") is True)
     require(role in ROLES and type(request["version"]) is int and request["version"] == 1)
@@ -191,10 +199,23 @@ def run(request, cluster):
         require(classification in CLASSES)
         snapshot = request["snapshot"]
         changed = scope(snapshot, expected)
+        reviewer = None
+        if require_assessment or "assessment" in snapshot:
+            from . import review_code, review_privacy, review_security
+            require(snapshot["assessment"]["role"] == role)
+            reviewer = {"code": review_code, "privacy": review_privacy, "security": review_security}[role]
         config = cluster.instance_config("review")
         policy = config["policy"]
         settings = json.loads(policy)
         require(settings["projectId"] == expected["project_id"] and settings["policyRevision"] == expected["policy_revision"])
+        if reviewer:
+            record["classification"] = classification
+            blockers = reviewer.validate(snapshot, classification)
+            if blockers:
+                items = normalize(blockers, changed, snapshot["rules"])
+                require(any(item["severity"] in ("high", "critical") for item in items))
+                record.update(status="hold", findings=items, decision_source="policy")
+                return dict(record, finished_at=int(time.time()))
         route = settings["routes"][classification]
         require(route["location"] == "local" or (route["location"] == "cloud" and classification != "restricted"))
         text(route["model"], 128)
@@ -207,10 +228,16 @@ def run(request, cluster):
         require(len(payload) <= MAX_INPUT and time.time() < expiry)
         with fresh_actor(cluster, config, name, expiry) as uid:
             answer = dispatch(cluster, name, uid, payload, expiry)
-            items = findings(answer, binding, changed, snapshot["rules"])
+            if reviewer:
+                validate_answer(answer, binding, changed)
+                items = normalize(reviewer.assess(snapshot, answer), changed, snapshot["rules"])
+            else:
+                items = findings(answer, binding, changed, snapshot["rules"])
         require(time.time() < expiry)
         status = "hold" if any(item["severity"] in ("high", "critical") for item in items) else "pass"
         record.update(status=status, coverage=sorted(changed), findings=items)
+        if reviewer:
+            record["decision_source"] = "actor"
     except (KeyError, TypeError, ValueError, RecursionError, OSError, http.client.HTTPException, Refused):
         pass
     finally:
@@ -218,15 +245,18 @@ def run(request, cluster):
     return dict(record, finished_at=int(time.time()))
 
 
-def main():
+def main(*, require_assessment=False):
     signal.signal(signal.SIGTERM, interrupt)
     signal.signal(signal.SIGINT, interrupt)
     signal.signal(signal.SIGALRM, interrupt)
     try:
         request = decode(sys.stdin.buffer.read(MAX_INPUT + 1), MAX_INPUT)
         with os.fdopen(os.open(os.environ["TASK_REVIEW_RESULT"], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as output:
-            record = run(request, Cluster.from_environment())
+            record = run(request, Cluster.from_environment(), require_assessment=require_assessment)
             output.write(encode(record) + b"\n")
+        if require_assessment:
+            from .review_evidence import save
+            save(record)
     except (KeyError, TypeError, ValueError, RecursionError, OSError):
         raise Refused("invalid review request or private result destination") from None
     say("Review " + record["status"])

@@ -5,7 +5,8 @@ import traceback
 from .errors import Refused
 from .log import say
 
-STEPS = ("start", "base", "fetch", "rebuild", "push", "clean-up", "list", "approve", "resolve", "fill", "review")
+STEPS = ("start", "base", "fetch", "rebuild", "push", "clean-up", "list", "approve", "resolve", "fill",
+         "review", "assess", "review-evidence")
 
 
 def main():
