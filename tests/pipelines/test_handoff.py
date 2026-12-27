@@ -5,6 +5,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
 from unittest.mock import patch
 
@@ -227,28 +228,32 @@ class Save(unittest.TestCase):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir)
 
-    def test_a_failed_write_does_not_block_the_next_save(self):
-        """A write failure mid-temp-file must not leave a path that blocks a retry."""
+    def test_io_errors_leave_no_output_and_allow_retry(self):
         from task_tools.handoff import save
 
+        temporary = tempfile.NamedTemporaryFile
         document = {"version": 1, "kind": "test"}
-        target = os.path.join(self.dir, "test_save.json")
-        real_ntf = tempfile.NamedTemporaryFile
-        fail = [True]
 
-        def patched_ntf(*args, **kwargs):
-            ntf = real_ntf(*args, **kwargs)
-            if fail[0]:
-                fail[0] = False
-                def fail_write(data):
-                    raise OSError("disk full")
-                ntf.write = fail_write
-            return ntf
+        @contextmanager
+        def failing_file(*args, **kwargs):
+            with temporary(*args, **kwargs) as tmp:
+                if failure == "write":
+                    with patch.object(tmp, "write", side_effect=OSError("disk full")):
+                        yield tmp
+                else:
+                    yield tmp
+            raise OSError("close failed")
 
-        with patch("task_tools.handoff.tempfile.NamedTemporaryFile", patched_ntf):
-            with self.assertRaises(Exception):
-                save(self.dir, "test_save", document)
-
-        self.assertFalse(os.path.exists(target), "failed save left a file blocking retry")
-        save(self.dir, "test_save", document)
-        self.assertTrue(os.path.exists(target))
+        for name in ("plan", "decision", "handoff"):
+            for failure in ("write", "close"):
+                with self.subTest(name=name, failure=failure), tempfile.TemporaryDirectory(dir=self.dir) as folder:
+                    with patch("task_tools.handoff.tempfile.NamedTemporaryFile", failing_file):
+                        with self.assertRaises(Refused):
+                            save(folder, name, document)
+                    self.assertEqual(os.listdir(folder), [])
+                    save(folder, name, document)
+                    with self.assertRaises(Refused):
+                        save(folder, name, {"replacement": True})
+                    self.assertEqual(os.listdir(folder), [f"{name}.json"])
+                    with open(os.path.join(folder, f"{name}.json"), "rb") as result:
+                        self.assertEqual(result.read(), written(document))

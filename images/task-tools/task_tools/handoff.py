@@ -5,6 +5,7 @@ It calls no model and writes nothing to GitLab. Its one output is handoff.json, 
 
 import os
 import tempfile
+from contextlib import suppress
 
 from . import settings
 from .errors import Refused
@@ -23,19 +24,19 @@ def read_document(folder, name):
 
 def save(folder, name, document):
     target = os.path.join(folder, f"{name}.json")
+    temporary = None
     try:
-        with tempfile.NamedTemporaryFile(dir=folder, mode="wb", delete=True) as tmp:
-            os.chmod(tmp.fileno(), 0o600)
+        # Close may report a delayed write error. Only publish a file that closed successfully.
+        with tempfile.NamedTemporaryFile(dir=folder, mode="wb", delete=False) as tmp:
+            temporary = tmp.name
             tmp.write(written(document))
-            tmp.flush()
-            try:
-                os.link(tmp.name, target)
-            except OSError:
-                raise Refused(f"{name}.json exists or cannot be written") from None
-    except Refused:
-        raise
+        os.link(temporary, target)
     except OSError:
-        raise Refused(f"{name}.json cannot be written") from None
+        raise Refused(f"{name}.json exists or cannot be written") from None
+    finally:
+        if temporary is not None:
+            with suppress(OSError):
+                os.unlink(temporary)
 
 
 def assembled(folder):
