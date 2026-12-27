@@ -15,11 +15,11 @@ ATE_ENDPOINT = "dns:///api.ate-system.svc:443"
 CERTAIN = {"AlreadyExists", "BadRequest", "Forbidden", "Invalid", "NotFound", "Unauthorized"}
 
 
-def _run(command, what, data=None):
+def _run(command, what, data=None, timeout=120):
     try:
-        result = subprocess.run(command, input=data, capture_output=True, timeout=120, check=False)
+        result = subprocess.run(command, input=data, capture_output=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
-        raise Refused(f"{what}: it took too long") from None
+        raise ClusterError(what, "it took too long") from None
     if result.returncode != 0:
         # The rest of the message can hold a value of the record.
         errors = result.stderr.decode(errors="replace")
@@ -46,7 +46,8 @@ class Cluster:
         )
 
     def kubectl(self, what, *args, data=None):
-        return _run(["kubectl", f"--namespace={self.namespace}", "--request-timeout=60s", *args], what, data)
+        # No --request-timeout: with it, kubectl ignores the configuration of the pod and calls localhost:8080.
+        return _run(["kubectl", f"--namespace={self.namespace}", *args], what, data, timeout=60)
 
     def ate(self, what, *args, data=None):
         # Without --endpoint, kubectl-ate forwards a port to a pod. That right also opens the gateway that gives out the
