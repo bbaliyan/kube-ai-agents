@@ -295,6 +295,30 @@ class Planning(WorldCase):
                 self.stopped("it is stale", role, answer, actors=1)
                 self.gitlab.tickets[7] |= self.text
 
+    def test_a_source_change_between_attempts_stops_the_job(self):
+        """Sources changed during a failed attempt must block the retry, not reuse the stale snapshot."""
+        for role in FIELDS:
+            with self.subTest(role):
+                def bad_then_change():
+                    self.gitlab.tickets[7]["description"] = "Another text."
+                    return {"status": SECRET}
+
+                self.stopped("the sources changed between attempts", role, bad_then_change, actors=1)
+                self.gitlab.tickets[7] |= self.text
+
+    def test_answers_replaced_during_architect_execution_stops_the_job(self):
+        """Replaced answers.json after the role runs must be caught before the decision is saved."""
+        old_answers = self.documents["answers"]
+
+        def answer_and_replace():
+            new_answers = copy.deepcopy(old_answers)
+            new_answers[0]["answer"] = "Changed answer."
+            with open(self.file("job/answers.json"), "w") as f:
+                json.dump(new_answers, f)
+            return self.body("architect")
+
+        self.stopped("answers: it changed during execution", "architect", answer_and_replace, actors=1)
+
     def test_the_selected_files(self):
         for label, content, message in (
             ("binary", b"\xff\xfe", "not UTF-8 text"), ("null", "a\0b", "not UTF-8 text"), ("large", "x" * (512 << 10), "too large"),

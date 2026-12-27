@@ -1,8 +1,12 @@
 """The contracts of a handoff, on the example of the design. test_handoff_sources.py covers the approved sources."""
 
 import json
+import os
+import shutil
+import tempfile
 import unittest
 from dataclasses import replace
+from unittest.mock import patch
 
 import handoffs
 from task_tools.errors import Refused
@@ -216,3 +220,33 @@ class Handoff(unittest.TestCase):
         }.items():
             with self.subTest(label), self.assertRaisesRegex(Refused, "not valid JSON"):
                 load("x", data)
+
+
+class Save(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+
+    def test_a_failed_write_does_not_block_the_next_save(self):
+        """A write error on the temp file must not leave the target blocking a retry."""
+        from task_tools.handoff import save
+
+        document = {"version": 1, "kind": "test"}
+        target = os.path.join(self.dir, "test_save.json")
+        call_count = [0]
+        original_fdopen = os.fdopen
+
+        def fail_once(fd, *args, **kwargs):
+            call_count[0] += 1
+            if call_count[0] == 1:
+                os.close(fd)
+                raise OSError("disk full")
+            return original_fdopen(fd, *args, **kwargs)
+
+        with patch("os.fdopen", fail_once):
+            with self.assertRaises(Exception):
+                save(self.dir, "test_save", document)
+
+        self.assertFalse(os.path.exists(target), "failed save left a file blocking retry")
+        save(self.dir, "test_save", document)
+        self.assertTrue(os.path.exists(target))

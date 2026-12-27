@@ -49,6 +49,9 @@ class Planner:
     def check(self, document, current):
         check_plan(document, current)
 
+    def verify_inputs(self, folder):
+        pass
+
 
 class Architect:
     kind, fields = "decision", DECISION
@@ -71,6 +74,10 @@ class Architect:
     def check(self, document, current):
         check_decision(document, self.plan, self.answers, current)
         need(document["task"] == self.task, "decision: it is for another task")
+
+    def verify_inputs(self, folder):
+        need(digest(read_document(folder, "plan")) == digest(self.plan), "plan: it changed during execution")
+        need(digest(read_document(folder, "answers")) == digest(self.answers), "answers: it changed during execution")
 
 
 ROLES = {"planner": Planner, "architect": Architect}
@@ -145,10 +152,18 @@ def run(name, folder, seconds):
         config = approved_instance(cluster, current)
         snapshot = {"request": current.request, "files": sources.contents(current.files), "owners": sorted(current.owners)} | context
         attempts = Run(name, role, cluster, current, config, snapshot, seconds)
-        document = next(filter(None, map(attempts.attempt, range(1, MAX_ATTEMPTS + 1))), None)
+        document = None
+        for number in range(1, MAX_ATTEMPTS + 1):
+            if number > 1:
+                need(sources.current().identity == current.identity,
+                     f"{role.kind}: the sources changed between attempts")
+            document = attempts.attempt(number)
+            if document is not None:
+                break
         need(document, f"{role.kind}: no attempt gave a valid document. A person must write it or change the request")
         # Again, because a person can change the ticket, merge or answer while the role runs.
         role.check(document, sources.current())
+        role.verify_inputs(folder)
     save(folder, role.kind, document)
     say(f"The {role.kind} is ready: {document['status']}, {digest(document)}")
 

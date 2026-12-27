@@ -257,6 +257,27 @@ class Steps(WorldCase):
         self.stopped("plan.json cannot be read")
 
 
+class ContentsCaching(unittest.TestCase):
+    def test_identical_blobs_are_fetched_once(self):
+        """Two paths sharing a blob must call text_of exactly once, not once per path."""
+        from unittest.mock import MagicMock
+        from task_tools.handoff_sources import Sources
+
+        blob = "a" * 40
+        files = {"a.py": blob, "b.py": blob}
+
+        sources = object.__new__(Sources)
+        sources.repo = MagicMock()
+        sources.repo.describe.return_value = {blob: ("blob", 10)}
+        calls = []
+        sources.text_of = lambda b: (calls.append(b), "content")[1]
+
+        result = sources.contents(files)
+
+        self.assertEqual(calls, [blob], f"expected one fetch, got {len(calls)}")
+        self.assertEqual(result["a.py"], result["b.py"])
+
+
 class Trusted(unittest.TestCase):
     def test_paths(self):
         everything = Rules("** *")

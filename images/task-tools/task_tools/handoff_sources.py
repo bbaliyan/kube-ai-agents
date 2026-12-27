@@ -157,9 +157,11 @@ class Sources:
 
     def contents(self, files):
         """The text of each file of `current`, by its blob ID. None for a file that does not exist yet."""
-        found = self.repo.describe({blob for blob in files.values() if blob})
+        blobs = {blob for blob in files.values() if blob}
+        found = self.repo.describe(blobs)
         need(sum(size for _, size in found.values()) <= MAX_INPUT, "the selected files are too large")
-        return {path: blob and self.text_of(blob) for path, blob in files.items()}
+        text = {blob: self.text_of(blob) for blob in blobs}
+        return {path: blob and text[blob] for path, blob in files.items()}
 
     def text_of(self, blob):
         data = self.repo.run("cat-file", "blob", blob, failure="a selected file cannot be read")
