@@ -94,9 +94,13 @@ Each model receives only its own role instructions and snapshot. Only the caller
 The gateway adds a fixed JSON schema for the role to the provider request. A generic review has no schema.
 The schema fixes the shape of the reply only. The caller still checks the binding, coverage, references and values.
 If the server rejects the schema, refuses or returns invalid JSON, the review is incomplete. The gateway does not retry or repair a reply.
+Some servers select the shape of a finding from its first key. The role instructions show the keys in schema order for this reason.
 The decision source is `actor` for a completed model review. A deterministic blocker returns
 `hold` with source `policy`, no model and empty coverage. No actor reviewed those paths.
 Incomplete assessments cannot authorise handoff. Treat absent, invalid or mismatched records as incomplete.
+
+A model can miss a defect or hold a correct change. Keep a manual review of each change.
+The [review benchmark](../tests/review-benchmark/README.md) measures this on two separate synthetic sets. Run it before you change a model or a role instruction.
 
 ## Receipt lifetime
 

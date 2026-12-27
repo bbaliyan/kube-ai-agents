@@ -18,9 +18,11 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import aggregate  # noqa: E402
 import bench  # noqa: E402
+import fresh  # noqa: E402
 
 # Order, IDs, classification and payload of the #422 run.
 FIXTURES = "a583106532f85e749e7263d4d8acc3fcdee76fbac3012492ba5b37dbccffb663"
+SIZES = (("original", "claude", 20), ("original", "glm", 24), ("fresh", "claude", 16), ("fresh", "glm", 22))
 
 FAKE_CLAUDE = """#!%s
 import json, sys
@@ -53,6 +55,26 @@ def clear(user):
         findings = [dict(flow=n, decision="clear") for n in range(1, len(snap["assessment"]["flows"]) + 1)]
         findings.append(dict(inventory="complete"))
     return dict(binding=data["binding"], coverage=[path], findings=findings)
+
+
+def truth(case, defect):
+    """The correct reply to a seeded fresh case."""
+    answer = clear(case["user"])
+    changes = json.loads(case["user"])["snapshot"]["changes"][0]
+    items = answer["findings"]
+    if "human" in defect:
+        for item in items:
+            item["decision"] = "human" if item["control"] in defect["human"] else "supported"
+    elif "flow" in defect:
+        items[defect["flow"] - 1] = defect
+    elif "inventory" in defect:
+        items[-1] = defect
+    else:
+        pair = fresh.PAIRS[(case["i"] - 101) // 2]
+        [line] = [n for n, text in enumerate(pair["seeded"].splitlines(), 1) if pair["at"] in text]
+        assert line in changes["lines"]
+        items[0] = dict(defect, line=line)
+    return answer
 
 
 class FakeOllama(BaseHTTPRequestHandler):
@@ -95,16 +117,16 @@ def serve_ollama():
     return server
 
 
-def rows_of(engine):
+def rows_of(engine, name="original"):
     return [
         dict(
-            {k: c[k] for k in ("stack", "i", "role", "seed")},
+            {k: c[k] for k in ("stack", "i", "role", "seed", "set") if k in c},
             engine=engine,
             model=bench.MODELS[engine],
             outcome="pass",
             seconds=1,
         )
-        for c in bench.cases(engine)
+        for c in bench.cases(engine, name)
     ]
 
 
@@ -116,9 +138,39 @@ class Aggregate(unittest.TestCase):
             return aggregate.summary(path)
 
     def test_whole_run(self):
-        for engine, count in (("claude", 20), ("glm", 24)):
-            rows = rows_of(engine)
-            self.assertEqual(sum(g["requests"] for g in self.summary(rows) if g["group"] in bench.mods), count)
+        for name, engine, count in SIZES:
+            groups = self.summary(rows_of(engine, name))
+            self.assertEqual(sum(g["requests"] for g in groups if g["group"] in bench.mods), count)
+            self.assertEqual({g["set"] for g in groups}, {name})
+
+    def test_refuses_mixed_or_mislabelled_sets(self):
+        for engine in bench.MODELS:
+            old, new = rows_of(engine), rows_of(engine, "fresh")
+            unlabelled = [{k: v for k, v in r.items() if k != "set"} for r in new]
+            bad = dict(
+                both=old + new,
+                swapped=old[1:] + new[:1],
+                truncated=new[:-1],
+                repeated=new + new[:1],
+                unlabelled=unlabelled,
+                one_unlabelled=unlabelled[:1] + new[1:],
+                original_as_fresh=[dict(r, set="fresh") for r in old],
+                fresh_as_original=[dict(r, set="original") for r in new],
+                unknown=[dict(r, set="other") for r in new],
+                empty_label=[dict(r, set=None) for r in old],
+            )
+            for name, rows in bad.items():
+                with self.subTest(name, engine=engine), self.assertRaises(ValueError):
+                    self.summary(rows)
+        with self.assertRaises(ValueError):
+            self.summary([dict(r, engine="claude", model=bench.MODELS["claude"]) for r in rows_of("glm", "fresh")])
+
+    def test_refuses_a_cut_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "run.jsonl"
+            path.write_text("".join(json.dumps(r) + "\n" for r in rows_of("glm", "fresh"))[:-9])
+            with self.assertRaises(ValueError):
+                aggregate.summary(path)
 
     def test_unknown_usage_is_not_zero(self):
         rows = rows_of("glm")
@@ -202,10 +254,66 @@ class Fixtures(unittest.TestCase):
         )
 
     def test_no_privacy_to_claude(self):
-        rows = bench.cases("claude")
-        self.assertEqual(len(rows), 20)
-        self.assertEqual({c["classification"] for c in rows}, {"public"})
-        self.assertNotIn("privacy", {c["role"] for c in rows})
+        for name, engine, count in SIZES:
+            rows = bench.cases(engine, name)
+            self.assertEqual(len(rows), count)
+            if engine == "claude":
+                self.assertEqual({c["classification"] for c in rows}, {"public"})
+                self.assertEqual({json.loads(c["user"])["role"] for c in rows}, {"code", "security"})
+
+    def test_fresh_pairs(self):
+        rows = sorted(bench.cases("glm", "fresh"), key=lambda c: c["i"])
+        self.assertEqual([c["i"] for c in rows], list(range(101, 123)))
+        for clean, seeded in zip(rows[::2], rows[1::2]):
+            with self.subTest(clean["i"]):
+                self.assertEqual((clean["seed"], seeded["seed"]), (False, True))
+                a, b = (json.loads(c["user"])["snapshot"] for c in (clean, seeded))
+                self.assertEqual({k for k in a if a[k] != b[k]}, {"head_sha", "changes"})
+                self.assertTrue(all(c["changes"][0]["lines"] for c in (a, b)))
+
+    def test_fresh_inputs_do_not_reveal_the_outcome(self):
+        for c in bench.cases("glm", "fresh"):
+            with self.subTest(c["i"]):
+                data = json.loads(c["user"])
+                snap = data["snapshot"]
+                self.assertEqual(set(data), {"binding", "role", "snapshot"})
+                change = snap["changes"][0]
+                head = bench.review.digest([change["text"], change["lines"]])[7:47]
+                self.assertEqual(snap["head_sha"], head)
+                self.assertNotIn("defect", c["user"])
+
+    def test_fresh_security_text_has_no_approval_records(self):
+        for c in bench.cases("claude", "fresh"):
+            snap = json.loads(c["user"])["snapshot"]
+            if c["role"] == "security":
+                text = " ".join([snap["intent"], *(x["text"] for x in snap["context"])])
+                self.assertNotRegex(text.lower(), r"approv|owner|signed|record|control test|check")
+
+    def test_fresh_permission_defect_holds_both_controls(self):
+        [case] = [c for c in bench.cases("claude", "fresh") if c["seed"] and "least_privilege" in c["user"]]
+        pair = fresh.PAIRS[(case["i"] - 101) // 2]
+        snap = json.loads(case["user"])["snapshot"]
+        items = bench.mods["security"].assess(snap, truth(case, pair["defect"]))
+        self.assertEqual({x["rule"] for x in items if x["severity"] == "high"}, {"PERM-1", "PERM-2"})
+
+    def test_fresh_ground_truth(self):
+        for case in bench.cases("glm", "fresh"):
+            pair = fresh.PAIRS[(case["i"] - 101) // 2]
+            answer = truth(case, pair["defect"]) if case["seed"] else clear(case["user"])
+            snap = json.loads(case["user"])["snapshot"]
+            with self.subTest(case["i"]):
+                items = bench.mods[case["role"]].assess(snap, answer)
+                self.assertEqual(any(x["severity"] == "high" for x in items), case["seed"])
+
+    def test_commands(self):
+        def call(*args):
+            command = [sys.executable, "-IB", bench.__file__, *args]
+            return subprocess.run(command, capture_output=True, text=True)
+
+        for args, count in ((["check"], "24"), (["check", "original"], "24"), (["check", "fresh"], "22")):
+            self.assertEqual(call(*args).stdout.strip(), count)
+        for args in ([], ["fresh"], ["claude", "other"], ["check", "fresh", "fresh"]):
+            self.assertIn("usage", call(*args).stderr)
 
 
 @unittest.skipUnless(os.environ.get("REVIEW_TEST_BINARY") or shutil.which("go"), "needs Go or REVIEW_TEST_BINARY")
@@ -231,13 +339,13 @@ class EndToEnd(unittest.TestCase):
         cls.tmp.cleanup()
 
     def test_all_cases_pass_through_actor_and_gateway(self):
-        for engine, count in (("glm", 24), ("claude", 20)):
-            rows = [bench.one(c, engine, self.binary) for c in bench.cases(engine)]
+        for name, engine, count in SIZES:
+            rows = [bench.one(c, engine, self.binary) for c in bench.cases(engine, name)]
             self.assertEqual([r.get("error") for r in rows], [None] * count)
             self.assertEqual({r["outcome"] for r in rows}, {"pass"})
             path = Path(self.tmp.name) / "run.jsonl"
             path.write_text("".join(json.dumps(r) + "\n" for r in rows))
-            self.assertEqual(aggregate.summary(path)[0]["valid"], 20)
+            self.assertEqual(aggregate.summary(path)[0]["valid"], 20 if name == "original" else 16)
 
     def test_truncated_reply_stays_incomplete(self):
         with mock.patch.object(FakeOllama, "done", "length"):
@@ -258,9 +366,12 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(set(row), {"stack", "i", "role", "seed", "engine", "outcome", "error", "seconds"})
 
     def test_gateway_refuses_restricted_on_cloud(self):
-        case = next(c for c in bench.cases("glm") if c["role"] == "privacy")
-        row = bench.one(case, "claude", self.binary)
-        self.assertEqual((row["outcome"], row["error"]), ("incomplete", "client-RuntimeError"))
+        for name in bench.SETS:
+            case = next(c for c in bench.cases("glm", name) if c["role"] == "privacy")
+            with mock.patch.object(bench, "claude") as client:
+                row = bench.one(case, "claude", self.binary)
+            client.assert_not_called()
+            self.assertEqual((row["outcome"], row["error"]), ("incomplete", "client-RuntimeError"))
 
 
 if __name__ == "__main__":

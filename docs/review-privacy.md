@@ -19,6 +19,8 @@ the approved policy tuple and the observed tuple separately. The following synth
 covers one redacted event and the source sent to the local reviewer.
 For every changed path, include a `confidential_code` transfer from `repository` to `model_prompt` for purpose `review`.
 Verify actual prompt redaction and retention before submitting the snapshot.
+Distinguish this transfer from any model call in the change. Give each call a separate flow.
+If the reviewer cannot distinguish those transfers, it must request an owner decision.
 
 ```json
 {

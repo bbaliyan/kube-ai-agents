@@ -28,8 +28,9 @@ A failed test holds the change before dispatch. A review cannot certify a test r
 
 The actor compares the patch with each criterion and relevant tests. It excludes style and unrelated defects.
 It returns one item per pair in `findings`. For example, a missed boundary on changed line 3 gives
-`{"rule":"ORDER-1","path":"src/order.py","line":3,"observation":"boundary"}`.
-A satisfied pair uses `ok` without a line. Other observations require a changed line.
+`{"line":3,"rule":"ORDER-1","path":"src/order.py","observation":"boundary"}`.
+A satisfied pair uses `ok` without a line. Use `incomplete` without a line when you cannot decide.
+Other observations require a changed line.
 Missing evidence, uncertain observations or an incomplete response leave the review incomplete.
 
 For `wrong_result`, include the observed return category in `actual`.

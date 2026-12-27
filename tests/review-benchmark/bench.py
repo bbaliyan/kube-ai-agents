@@ -20,7 +20,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(REPO / "images/task-tools"))
+sys.path[:0] = [str(REPO / "images/task-tools"), str(Path(__file__).resolve().parent)]
+import fresh  # noqa: E402
 from task_tools import review, review_code, review_privacy, review_security  # noqa: E402
 
 mods = dict(code=review_code, security=review_security, privacy=review_privacy)
@@ -36,13 +37,19 @@ stacks = {
 
 
 def make(stack, i, role, path, old, new, intent, context, rules, assessment, seed):
+    patch = f"@@ -3 +3 @@\n-{old}\n+{new}\n", [3]
+    return case(stack, i, role, path, patch, intent, {"spec/notes.txt": context}, rules, assessment, seed, f"{i:040x}")
+
+
+def case(stack, i, role, path, patch, intent, context, rules, assessment, seed, head):
+    text, lines = patch
     snap = dict(
         project_id=101,
-        head_sha=f"{i:040x}",
+        head_sha=head,
         target_sha="a" * 40,
         intent=intent,
-        changes=[dict(path=path, text=f"@@ -3 +3 @@\n-{old}\n+{new}\n", lines=[3])],
-        context=[dict(path="spec/notes.txt", text=context)],
+        changes=[dict(path=path, text=text, lines=lines)],
+        context=[dict(path=name, text=body) for name, body in context.items()],
         rules=rules,
         assessment=dict(role=role, **assessment),
     )
@@ -59,7 +66,7 @@ def make(stack, i, role, path, old, new, intent, context, rules, assessment, see
     )
     binding = review.digest([identity, role, "synthetic", 500 + i])
     assert not mods[role].validate(snap, classification)
-    assert review.scope(snap, identity) == {path: {3}}
+    assert review.scope(snap, identity) == {path: set(lines)}
     payload = review.encode(dict(binding=binding, role=role, snapshot=snap)).decode()
     return dict(i=i, stack=stack, role=role, seed=seed, classification=classification, user=payload)
 
@@ -162,10 +169,26 @@ def examples():
         )
 
 
-def cases(engine):
-    result = list(examples())
-    random.Random(422).shuffle(result)
-    return [c for c in result if engine != "claude" or c["classification"] == "public"]
+def fresh_examples():
+    for k, pair in enumerate(fresh.PAIRS):
+        for seed in (False, True):
+            patch = fresh.patch(pair["before"], pair["seeded" if seed else "clean"])
+            shared = [pair[name] for name in ("intent", "context", "rules", "assessment")]
+            i = 101 + 2 * k + seed
+            # The model sees this field, so it must not follow the case number, which gives away the seed.
+            head = review.digest(patch)[7:47]
+            yield dict(case(pair["stack"], i, pair["role"], pair["path"], patch, *shared, seed, head), set="fresh")
+
+
+# The shuffle seed fixes the order of each set.
+SETS = dict(original=(examples, 422), fresh=(fresh_examples, 425))
+
+
+def cases(engine, name="original"):
+    source, order = SETS[name]
+    result = list(source())
+    random.Random(order).shuffle(result)
+    return [c for c in result if engine != "claude" or (c["classification"] == "public" and c["role"] != "privacy")]
 
 
 class Incomplete(Exception):
@@ -339,7 +362,7 @@ class Handler(BaseHTTPRequestHandler):
 def one(case, engine, binary):
     data = json.loads(case["user"])
     snap, role = data["snapshot"], case["role"]
-    row = {k: case[k] for k in ("stack", "i", "role", "seed")}
+    row = {k: case[k] for k in ("stack", "i", "role", "seed", "set") if k in case}
     row.update(engine=engine, outcome="incomplete")
     phase = "client"
     with Adapter(case, engine) as server, tempfile.TemporaryDirectory() as cwd:
@@ -414,10 +437,10 @@ def build(out):
     return binary
 
 
-def run(engine):
+def run(engine, name):
     with tempfile.TemporaryDirectory() as out:
         binary = build(out)
-        for case in cases(engine):
+        for case in cases(engine, name):
             row = one(case, engine, binary)
             print(json.dumps(row), flush=True)
             # A broken client or setup would fail every case. Stop at the first.
@@ -426,9 +449,10 @@ def run(engine):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["check"]:
-        print(len(list(examples())))
-    elif sys.argv[1:] in (["claude"], ["glm"]):
-        run(sys.argv[1])
+    command, name = (*sys.argv[1:], "original")[:2] if len(sys.argv) in (2, 3) else ("", "")
+    if name not in SETS or command not in ("check", *MODELS):
+        sys.exit("usage: bench.py check|claude|glm [original|fresh]")
+    if command == "check":
+        print(len(cases("glm", name)))
     else:
-        sys.exit("usage: bench.py check|claude|glm")
+        run(command, name)
