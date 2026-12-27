@@ -103,6 +103,27 @@ func matches(t *testing.T, schema map[string]any, value any) bool {
 	return false
 }
 
+func TestDistinctBranchKeys(t *testing.T) {
+	for _, role := range []string{"code", "privacy"} {
+		data, _ := schemaFor(t, role)
+		branches := strings.Split(data, `"anyOf":[`)
+		if len(branches) != 2 {
+			t.Fatalf("%s: missing finding alternatives", role)
+		}
+		keys := map[string]bool{}
+		for _, item := range strings.Split(branches[1], `"properties":{"`)[1:] {
+			key, _, _ := strings.Cut(item, `"`)
+			if keys[key] {
+				t.Errorf("%s: repeated first property %q", role, key)
+			}
+			keys[key] = true
+		}
+		if len(keys) < 2 {
+			t.Errorf("%s: expected distinct alternatives", role)
+		}
+	}
+}
+
 func TestSchemaShapes(t *testing.T) {
 	cases := map[string]struct{ accept, reject []string }{
 		"code": {
@@ -281,6 +302,7 @@ func TestGatewayOwnsSchema(t *testing.T) {
 		}{
 			"unsupported schema": {400, `{"error":{"message":"response_format"}}`},
 			"refusal":            {200, completion("stop", `"content":null,"refusal":"no"`)},
+			"empty refusal":      {200, completion("stop", `"content":"{}","refusal":""`)},
 			"refusal with JSON":  {200, completion("stop", `"content":"{}","refusal":"no"`)},
 			"content filter":     {200, completion("content_filter", `"content":"{}"`)},
 			"truncated":          {200, completion("length", `"content":"{}"`)},

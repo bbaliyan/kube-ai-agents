@@ -249,7 +249,7 @@ func gateway(policy, key string) http.HandlerFunc {
 			Choices []struct {
 				Message struct {
 					message
-					Refusal string `json:"refusal"`
+					Refusal *string `json:"refusal"`
 				} `json:"message"`
 				Finish string `json:"finish_reason"`
 			} `json:"choices"`
@@ -259,7 +259,7 @@ func gateway(policy, key string) http.HandlerFunc {
 			return
 		}
 		result := completion.Choices[0].Message
-		if result.Role != "assistant" || result.Refusal != "" || len(result.Content) > maxAnswer || !jsontext.Value(result.Content).IsValid() {
+		if result.Role != "assistant" || result.Refusal != nil || len(result.Content) > maxAnswer || !jsontext.Value(result.Content).IsValid() {
 			w.WriteHeader(502)
 			return
 		}

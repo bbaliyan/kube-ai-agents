@@ -12,15 +12,15 @@ Example decision: {"rule":"ORDER-1","path":"src/order.py","line":3,"observation"
 If intent or context is insufficient, use observation "incomplete" without line. Never supply test outcomes or free text.`
 
 // "incomplete" lets the model decline a verdict. The caller refuses the whole review when it appears.
+// Use different first properties for providers that dispatch anyOf by the first key.
 const codeFindings = `{"anyOf":[
 {"type":"object","properties":{"rule":{"type":"string"},"path":{"type":"string"},
 "observation":{"type":"string","enum":["ok","incomplete"]}},
 "required":["rule","path","observation"],"additionalProperties":false},
-{"type":"object","properties":{"rule":{"type":"string"},"path":{"type":"string"},
-"observation":{"type":"string","enum":["missing_effect","extra_effect","boundary","error","compatibility","missing_test"]},
-"line":{"type":"integer"}},
-"required":["rule","path","observation","line"],"additionalProperties":false},
-{"type":"object","properties":{"rule":{"type":"string"},"path":{"type":"string"},
-"observation":{"type":"string","enum":["wrong_result"]},"line":{"type":"integer"},
-"actual":{"type":"string","enum":["false","true","null","empty","zero","too_small","too_large","unchanged"]}},
-"required":["rule","path","observation","line","actual"],"additionalProperties":false}]}`
+{"type":"object","properties":{"line":{"type":"integer"},"rule":{"type":"string"},"path":{"type":"string"},
+"observation":{"type":"string","enum":["missing_effect","extra_effect","boundary","error","compatibility","missing_test"]}},
+"required":["line","rule","path","observation"],"additionalProperties":false},
+{"type":"object","properties":{
+"actual":{"type":"string","enum":["false","true","null","empty","zero","too_small","too_large","unchanged"]},
+"rule":{"type":"string"},"path":{"type":"string"},"observation":{"type":"string","enum":["wrong_result"]},"line":{"type":"integer"}},
+"required":["actual","rule","path","observation","line"],"additionalProperties":false}]}`
