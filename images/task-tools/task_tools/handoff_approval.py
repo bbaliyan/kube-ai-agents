@@ -174,7 +174,7 @@ class Approval:
         return list(gitlab.my_notes(self.audit_issue))
 
     def verify(self, cluster):
-        """Returns the approved base commit. It reads everything again on each call, and accepts only the first approval."""
+        """Return the approved base and the head checked this time. Accept only the first approval."""
         gitlab = GitLab.from_environment()
         gitlab.me = self.settings["auditAuthorId"]
         approved = current_approval(self.snapshot(gitlab), self.issue)
@@ -188,7 +188,7 @@ class Approval:
              and digest(handoff["task"]) == approval["task"], "the approval is for another handoff")
         need(identity["project_id"] == self.settings["projectId"], "the approval is for another project")
         with tempfile.TemporaryDirectory() as work:
-            current = self.sources(work, identity, handoff).current()
+            current, head = self.sources(work, identity, handoff).current_with_head()
         need(encode({name: identity[name] for name in current.identity}) == encode(current.identity)
              and handoff["classification"] == current.classification, "the handoff is stale")
         need(approval["by"] in current.assigners, "the approver is no assigner of the policy")
@@ -202,4 +202,4 @@ class Approval:
         need(owner_pin(notes, identity) == approval["owner_records"], "an owner record changed after the approval")
         self.approved = approved
         say(f"The ticket {self.issue} holds the approved handoff {approval['handoff']}")
-        return identity["base_commit"]
+        return identity["base_commit"], head

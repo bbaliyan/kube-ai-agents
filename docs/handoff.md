@@ -139,7 +139,7 @@ A ticket is a handoff when a line begins with the marker or when `auditAuthorId`
 
 **The task starts at the approved base commit**, not at the head of the default branch. Another file can change on the default branch.
 
-`start` verifies all of this before it makes the actor, and again immediately before it writes the task record. It also verifies that the ConfigMap did not change, that the approval is still the same note and that the head of the default branch still has the opt-in file. A new approval during the start also stops it. Then start the pipeline again. If something changed, it removes the actor, its egress policy and its notes.
+`start` verifies all of this before it makes the actor, and again immediately before it writes the task record. It also verifies that the ConfigMap did not change, that the approval is still the same note and that the head of the default branch still has the opt-in file. A new approval during the start or a change of the default branch during the final file check also stops it. Then start the pipeline again. If something changed, it removes the actor, its egress policy and its notes.
 
 The rules for people, the limit of open tasks, the publisher and the merge by a person stay the same.
 

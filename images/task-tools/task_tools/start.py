@@ -120,7 +120,7 @@ def main():
     config = cluster.instance_config()
     approval = approval_of(found, config, audit_issue)
     if approval:
-        base = approval.verify(cluster)
+        base, _ = approval.verify(cluster)
 
     task = "t" + secrets.token_hex(6)
     actor = f"{task}-{base}"
@@ -140,9 +140,10 @@ def main():
         undo.callback(gitlab.delete_note, ticket, gitlab.add_note(ticket, ticket_note(task, spec, host)))
         if approval:
             # Again, because a person can change a source while the actor is made.
-            approval.verify(cluster)
-            # The approved base can be older than a merge that ends the opt-in.
-            base_commit(gitlab, opt_in)
+            _, checked_head = approval.verify(cluster)
+            # A merge during verification could change the selected files or end the opt-in.
+            if base_commit(gitlab, opt_in) != checked_head:
+                raise Refused("the default branch moved during verification. Start the pipeline again")
         # A call without an answer can still make the record, and every record needs its audit note.
         remove_audit_note = undo_audit.pop_all()
         try:

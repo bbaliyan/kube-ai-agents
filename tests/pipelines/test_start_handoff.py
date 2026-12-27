@@ -344,6 +344,15 @@ class Handoff(WorldCase):
                 state = self.cluster.read()
                 self.assertEqual((state["actors"], state["policies"], state["tasks"]), ({}, {}, {}))
 
+    def test_new_commit_during_final_verification(self):
+        # Sources reads the request just after it compares the files.
+        def call(method, path):
+            if (method, path) == ("GET", f"issues/{REQUEST}") and self.cluster.read()["actors"]:
+                self.gitlab.on_call = lambda *_: None
+                self.move(self.project.files | {"src/orders/total.py": "changed\n"}, self.base)
+        self.gitlab.on_call = call
+        self.rolled_back("the default branch moved")
+
     def test_a_change_while_the_actor_is_made(self):
         owner = json.loads(self.gitlab.notes[min(self.gitlab.notes)]["body"].removeprefix(OWNER_RECORD))
         for label, message, change in (
