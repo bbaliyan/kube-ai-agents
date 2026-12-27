@@ -396,6 +396,10 @@ A trusted job supplies one snapshot and starts one actor per role and attempt.
 The review actor can reach only the review endpoint of the model gateway through the access proxy.
 The feature is off unless you supply a review policy and a separate runner account.
 
+### Handoffs
+
+`task-tools handoff` validates a plan and a decision against approved sources and makes a [handoff](docs/handoff.md) from them. No pipeline runs it yet.
+
 ## Session gate
 
 The router of Agent Substrate wakes a suspended actor on every request. An open OpenCode tab polls `GET /api/info` every 10 seconds, polls `GET /api/experimental/automation` every 30 seconds and reconnects its event stream 1 second after it breaks, so it wakes the actor again within seconds of a suspend. `charts/services/session-gate` fixes this until upstream can tell keepalives from real traffic (agent-substrate/substrate#465).

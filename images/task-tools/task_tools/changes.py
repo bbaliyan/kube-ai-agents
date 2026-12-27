@@ -51,7 +51,6 @@ class Rules:
 
     def violation(self, change):
         """The rule that the change breaks, or None."""
-        parts = change.path.split("/")
         if change.new_mode == ABSENT:
             if not is_file(change.old_mode):
                 return "an entry that is not a regular file changed"
@@ -60,17 +59,21 @@ class Rules:
                 return "a new entry is not a regular file without the executable bit"
         elif change.new_mode not in (FILE, EXECUTABLE) or not same_mode(change.old_mode, change.new_mode):
             return "the mode or the type of an entry changed"
+        if change.path == CHECKSUMS and change.new_mode != FILE:
+            return "the lock file of Maven is not a regular file"
+        return self.path_violation(change.path)
+
+    def path_violation(self, path):
+        """The rule that the name breaks, or None."""
+        parts = path.split("/")
         # The one hidden path: the lock file of Maven. accepted_changes reads its lines.
-        if change.path == CHECKSUMS:
-            if change.new_mode != FILE:
-                return "the lock file of Maven is not a regular file"
-        elif any(part.startswith(".") for part in parts):
+        if path != CHECKSUMS and any(part.startswith(".") for part in parts):
             return "a hidden file or directory changed"
         if not all(COMPONENT.fullmatch(part) and not DEVICE.fullmatch(part.lower()) for part in parts):
             return "a path has a name or a character that is not allowed"
-        if any(PROTECTED.fullmatch(part.lower()) for part in parts) or any(p.match(change.path) for p in self.protected):
+        if any(PROTECTED.fullmatch(part.lower()) for part in parts) or any(p.match(path) for p in self.protected):
             return "a protected file changed"
-        if not any(pattern.match(change.path) for pattern in self.allowed):
+        if not any(pattern.match(path) for pattern in self.allowed):
             return "a path is outside the allowed list"
         return None
 

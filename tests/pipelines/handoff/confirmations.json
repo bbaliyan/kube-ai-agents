@@ -1,0 +1,8 @@
+[
+  {
+    "id": "C2",
+    "decision_digest": "sha256:8fd5524f834c5bfc222ad3b285b349ec26d4a36fb3964b96da2e0bad1fe450e0",
+    "answer": "Raise a ValueError",
+    "by": "example-developer"
+  }
+]
