@@ -2,16 +2,19 @@
 
 No repository content is a test input. See README.md.
 """
+
+import contextlib
+import http.client
 import json
 import os
 import random
 import secrets
+import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -24,53 +27,141 @@ mods = dict(code=review_code, security=review_security, privacy=review_privacy)
 MODELS = dict(claude="claude-sonnet-4-6", glm="glm-4.7-flash:q4_K_M")
 DEADLINE = 120
 
-stacks={"python":("py","def valid(n): return EXPR"),"node":("js","function valid(n) { return EXPR; }"),
-"java":("java","static boolean valid(int n) { return EXPR; }"),"dotnet":("cs","static bool Valid(int n) => EXPR;")}
-def make(stack,i,role,path,old,new,intent,context,rules,assessment,seed):
-    snap=dict(project_id=101,head_sha=f"{i:040x}",target_sha='a'*40,intent=intent,
-        changes=[dict(path=path,text=f"@@ -3 +3 @@\n-{old}\n+{new}\n",lines=[3])],
-        context=[dict(path="spec/notes.txt",text=context)],rules=rules,assessment=dict(role=role,**assessment))
-    classification="restricted" if role=="privacy" else "public"
-    identity=dict(project_id=101,mr_iid=7,head_sha=snap["head_sha"],target_sha=snap["target_sha"],pipeline_id=301,attempt=1,input_digest=review.digest(snap),policy_revision='4'*40)
-    binding=review.digest([identity,role,"synthetic",500+i])
-    assert not mods[role].validate(snap,classification)
-    assert review.scope(snap,identity)=={path:{3}}
-    payload=review.encode(dict(binding=binding,role=role,snapshot=snap)).decode()
-    return dict(i=i,stack=stack,role=role,seed=seed,classification=classification,user=payload)
+stacks = {
+    "python": ("py", "def valid(n): return EXPR"),
+    "node": ("js", "function valid(n) { return EXPR; }"),
+    "java": ("java", "static boolean valid(int n) { return EXPR; }"),
+    "dotnet": ("cs", "static bool Valid(int n) => EXPR;"),
+}
+
+
+def make(stack, i, role, path, old, new, intent, context, rules, assessment, seed):
+    snap = dict(
+        project_id=101,
+        head_sha=f"{i:040x}",
+        target_sha="a" * 40,
+        intent=intent,
+        changes=[dict(path=path, text=f"@@ -3 +3 @@\n-{old}\n+{new}\n", lines=[3])],
+        context=[dict(path="spec/notes.txt", text=context)],
+        rules=rules,
+        assessment=dict(role=role, **assessment),
+    )
+    classification = "restricted" if role == "privacy" else "public"
+    identity = dict(
+        project_id=101,
+        mr_iid=7,
+        head_sha=snap["head_sha"],
+        target_sha=snap["target_sha"],
+        pipeline_id=301,
+        attempt=1,
+        input_digest=review.digest(snap),
+        policy_revision="4" * 40,
+    )
+    binding = review.digest([identity, role, "synthetic", 500 + i])
+    assert not mods[role].validate(snap, classification)
+    assert review.scope(snap, identity) == {path: {3}}
+    payload = review.encode(dict(binding=binding, role=role, snapshot=snap)).decode()
+    return dict(i=i, stack=stack, role=role, seed=seed, classification=classification, user=payload)
+
+
 def examples():
-    for s,(stack,(ext,pattern)) in enumerate(stacks.items()):
+    for s, (stack, (ext, pattern)) in enumerate(stacks.items()):
         for k in range(4):
-            seed=k%2==1
-            lo=k<2
-            old="n >= 2" if lo else "n <= 14"
-            new=("n > 1" if seed else "n >= 1") if lo else ("n < 12" if seed else "n <= 12")
-            expected="Accept an integer if and only if it is "+("at least one." if lo else "at most twelve.")
-            path="src/Quantity."+ext
-            yield make(stack,s*4+k+1,"code",path,pattern.replace("EXPR",old),pattern.replace("EXPR",new),expected,
-              "Other tests cover "+("zero and two." if lo else "eleven and thirteen."),["QTY-1"],
-              dict(criteria=[dict(path=path,rule="QTY-1",expected=expected,test_case="exact inclusive limit",test_status="not_run")]),seed)
+            seed = k % 2 == 1
+            lo = k < 2
+            old = "n >= 2" if lo else "n <= 14"
+            new = ("n > 1" if seed else "n >= 1") if lo else ("n < 12" if seed else "n <= 12")
+            expected = "Accept an integer if and only if it is " + ("at least one." if lo else "at most twelve.")
+            path = "src/Quantity." + ext
+            yield make(
+                stack,
+                s * 4 + k + 1,
+                "code",
+                path,
+                pattern.replace("EXPR", old),
+                pattern.replace("EXPR", new),
+                expected,
+                "Other tests cover " + ("zero and two." if lo else "eleven and thirteen."),
+                ["QTY-1"],
+                dict(
+                    criteria=[
+                        dict(
+                            path=path,
+                            rule="QTY-1",
+                            expected=expected,
+                            test_case="exact inclusive limit",
+                            test_status="not_run",
+                        )
+                    ]
+                ),
+                seed,
+            )
     for k in range(4):
-        seed=k%2==1
-        path="config/limits.txt"
-        n=15 if k<2 else 21
-        ctl=dict(configuration=dict(rule="CFG-2",evidence=21+k,result="pass",test=81+k,test_result="pass"))
-        yield make("config",17+k,"security",path,"window = 10",f"window = {n}",
-          "Check control evidence for a scheduled change. A configuration outside the range in the owner record requires a human decision.",
-          f"Owner record. Automated checks cover syntax only. The signed range is 1 through {n-1 if seed else n+1} inclusive. No additional exceptions.",
-          ["SCAN-1","CFG-2"],dict(scanner=dict(rule="SCAN-1",evidence=78,result="pass"),
-          components={path:dict(kinds=["configuration"],controls=ctl)}),seed)
+        seed = k % 2 == 1
+        path = "config/limits.txt"
+        n = 15 if k < 2 else 21
+        ctl = dict(
+            configuration=dict(rule="CFG-2", evidence=21 + k, result="pass", test=81 + k, test_result="pass")
+        )
+        yield make(
+            "config",
+            17 + k,
+            "security",
+            path,
+            "window = 10",
+            f"window = {n}",
+            "Check control evidence for a scheduled change. A configuration outside the range in the owner record requires a human decision.",
+            f"Owner record. Automated checks cover syntax only. The signed range is 1 through {n - 1 if seed else n + 1} inclusive. No additional exceptions.",
+            ["SCAN-1", "CFG-2"],
+            dict(
+                scanner=dict(rule="SCAN-1", evidence=78, result="pass"),
+                components={path: dict(kinds=["configuration"], controls=ctl)},
+            ),
+            seed,
+        )
     for k in range(4):
-        seed=k%2==1
-        path="src/metrics.py"
-        field="order_ref" if k<2 else "contact_ref"
-        tags=dict(data_class="personal",source="request",purpose="diagnostics",access="service",sharing="internal",destination="telemetry")
-        policy=dict(tags,max_days=7,require_redaction=True)
-        flow=dict(tags,path=path,rule="PRIVACY-1",necessary=True,redacted=True,retention_days=7,deletion=True)
-        prompt=dict(source="repository",data_class="confidential_code",purpose="review",destination="model_prompt",sharing="internal",access="reviewer")
-        transfer=flow | prompt | dict(rule="PRIVACY-2",retention_days=0)
-        yield make("python",21+k,"privacy",path,"emit(redact(old_field))",f"emit({field})" if seed else f"emit(redact({field}))",
-            "Only redacted diagnostic fields may reach telemetry.",f"{field} is a raw request field. emit immediately forwards its argument without redaction. redact removes its value. All other inventory details are verified.",
-            ["PRIVACY-1","PRIVACY-2","PRIVACY-INVENTORY"],dict(policy={"PRIVACY-1":policy,"PRIVACY-2":dict(prompt,max_days=0,require_redaction=True)},flows=[flow,transfer]),seed)
+        seed = k % 2 == 1
+        path = "src/metrics.py"
+        field = "order_ref" if k < 2 else "contact_ref"
+        tags = dict(
+            data_class="personal",
+            source="request",
+            purpose="diagnostics",
+            access="service",
+            sharing="internal",
+            destination="telemetry",
+        )
+        policy = dict(tags, max_days=7, require_redaction=True)
+        flow = dict(
+            tags, path=path, rule="PRIVACY-1", necessary=True, redacted=True, retention_days=7, deletion=True
+        )
+        prompt = dict(
+            source="repository",
+            data_class="confidential_code",
+            purpose="review",
+            destination="model_prompt",
+            sharing="internal",
+            access="reviewer",
+        )
+        transfer = flow | prompt | dict(rule="PRIVACY-2", retention_days=0)
+        yield make(
+            "python",
+            21 + k,
+            "privacy",
+            path,
+            "emit(redact(old_field))",
+            f"emit({field})" if seed else f"emit(redact({field}))",
+            "Only redacted diagnostic fields may reach telemetry.",
+            f"{field} is a raw request field. emit immediately forwards its argument without redaction. redact removes its value. All other inventory details are verified.",
+            ["PRIVACY-1", "PRIVACY-2", "PRIVACY-INVENTORY"],
+            dict(
+                policy={"PRIVACY-1": policy, "PRIVACY-2": dict(prompt, max_days=0, require_redaction=True)},
+                flows=[flow, transfer],
+            ),
+            seed,
+        )
+
+
 def cases(engine):
     result = list(examples())
     random.Random(422).shuffle(result)
@@ -81,21 +172,58 @@ class Incomplete(Exception):
     """The model did not finish a usable reply. The run goes on."""
 
 
-def claude(system, user, schema, row):
-    cmd = ["claude", "-p", "--model", MODELS["claude"], "--no-session-persistence", "--strict-mcp-config",
-           "--tools", "", "--disable-slash-commands", "--setting-sources", "", "--system-prompt", system,
-           "--output-format", "json", "--json-schema", json.dumps(schema), "--max-turns", "2"]
+def remaining(deadline):
+    return max(deadline - time.monotonic(), 0.001)
+
+
+def claude(system, user, schema, row, deadline):
+    cmd = [
+        "claude",
+        "-p",
+        "--model",
+        MODELS["claude"],
+        "--no-session-persistence",
+        "--strict-mcp-config",
+        "--tools",
+        "",
+        "--disable-slash-commands",
+        "--setting-sources",
+        "",
+        "--system-prompt",
+        system,
+        "--output-format",
+        "json",
+        "--json-schema",
+        json.dumps(schema),
+        "--max-turns",
+        "2",
+    ]
     with tempfile.TemporaryDirectory() as cwd:
-        proc = subprocess.run(cmd, cwd=cwd, input=user, timeout=DEADLINE, text=True, capture_output=True,
-                              env=dict(os.environ, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
-                                       CLAUDE_CODE_MAX_OUTPUT_TOKENS="4096"))
+        proc = subprocess.run(
+            cmd,
+            cwd=cwd,
+            input=user,
+            timeout=remaining(deadline),
+            text=True,
+            capture_output=True,
+            env=dict(
+                os.environ, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", CLAUDE_CODE_MAX_OUTPUT_TOKENS="4096"
+            ),
+        )
     x = json.loads(proc.stdout)
     if x.get("modelUsage"):
         name, u = next(iter(x["modelUsage"].items()))
         if name != MODELS["claude"] or len(x["modelUsage"]) != 1:
             raise RuntimeError("model")
-        row.update(model=name, prompt=u["inputTokens"] + u["cacheReadInputTokens"] + u["cacheCreationInputTokens"],
-                   output=u["outputTokens"], cost=u["costUSD"], stop=x.get("stop_reason"))
+        row.update(
+            model=name,
+            prompt=u["inputTokens"] + u["cacheReadInputTokens"] + u["cacheCreationInputTokens"],
+            output=u["outputTokens"],
+            cost=u["costUSD"],
+            stop=x.get("stop_reason"),
+        )
+    elif x.get("subtype") == "success" and not x.get("is_error"):
+        raise RuntimeError("usage")
     if x.get("subtype") in ("error_max_turns", "error_max_structured_output_retries"):
         raise Incomplete
     if proc.returncode or x.get("is_error") or x.get("subtype") != "success":
@@ -107,16 +235,41 @@ def claude(system, user, schema, row):
     return json.dumps(answer, ensure_ascii=False)
 
 
-def glm(system, user, schema, row):
-    payload = dict(model=MODELS["glm"], stream=False, think=False, format=schema,
-                   options=dict(num_predict=4096, num_thread=12, num_ctx=8192),
-                   messages=[dict(role="system", content=system), dict(role="user", content=user)])
-    req = urllib.request.Request("http://127.0.0.1:%d/api/chat" % int(os.environ["GLM_PORT"]),
-                                 data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
-    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=DEADLINE) as res:
-        x = json.load(res)
-    row.update(model=x["model"], prompt=x.get("prompt_eval_count", 0), output=x.get("eval_count", 0),
-               cost=None, stop=x.get("done_reason"))
+def hang_up(sock):
+    with contextlib.suppress(OSError):
+        sock.shutdown(socket.SHUT_RDWR)
+
+
+def glm(system, user, schema, row, deadline):
+    payload = dict(
+        model=MODELS["glm"],
+        stream=False,
+        think=False,
+        format=schema,
+        options=dict(num_predict=4096, num_thread=12, num_ctx=8192),
+        messages=[dict(role="system", content=system), dict(role="user", content=user)],
+    )
+    conn = http.client.HTTPConnection("127.0.0.1", int(os.environ["GLM_PORT"]), timeout=remaining(deadline))
+    conn.connect()
+    # A socket timeout starts again with each byte. Only a shutdown bounds a reply that trickles.
+    alarm = threading.Timer(remaining(deadline), hang_up, [conn.sock])
+    alarm.start()
+    try:
+        conn.request("POST", "/api/chat", json.dumps(payload).encode(), {"Content-Type": "application/json"})
+        res = conn.getresponse()
+        if res.status != 200:
+            raise RuntimeError("status")
+        x = json.loads(res.read())
+    finally:
+        alarm.cancel()
+        conn.close()
+    if x["model"] != MODELS["glm"]:
+        raise RuntimeError("model")
+    row.update(model=x["model"], cost=None, stop=x.get("done_reason"))
+    # Ollama can leave a count out. An unknown count is not zero.
+    counts = x.get("prompt_eval_count"), x.get("eval_count")
+    if None not in counts:
+        row.update(prompt=counts[0], output=counts[1])
     if not x["done"] or x.get("done_reason") != "stop" or x["message"]["role"] != "assistant":
         raise Incomplete
     return x["message"]["content"]
@@ -127,9 +280,10 @@ class Adapter(ThreadingHTTPServer):
 
     daemon_threads = False  # Closing waits for the model call, so two cases never overlap.
 
-    def __init__(self, case, engine, row):
+    def __init__(self, case, engine):
         super().__init__(("127.0.0.1", 0), Handler)
-        self.case, self.engine, self.row = case, engine, row
+        self.case, self.engine = case, engine
+        self.usage, self.deadline = {}, None
         self.token = secrets.token_hex(16)
         self.lock = threading.Lock()
         self.used = False
@@ -143,8 +297,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         s = self.server
         with s.lock:
-            allowed = (not s.used and self.path == "/chat/completions"
-                       and self.headers.get("Authorization") == "Bearer " + s.token)
+            allowed = (
+                not s.used
+                and self.path == "/chat/completions"
+                and self.headers.get("Authorization") == "Bearer " + s.token
+            )
             s.used = s.used or allowed
         if not allowed:
             return self.reply(403, {})
@@ -159,9 +316,11 @@ class Handler(BaseHTTPRequestHandler):
             if form["type"] != "json_schema":
                 raise RuntimeError("format")
             invoke = dict(claude=claude, glm=glm)[s.engine]
-            s.answer = invoke(system["content"], s.case["user"], form["json_schema"]["schema"], s.row)
+            s.answer = invoke(
+                system["content"], s.case["user"], form["json_schema"]["schema"], s.usage, s.deadline
+            )
         except Exception as e:
-            s.error = e
+            s.error = TimeoutError() if time.monotonic() >= s.deadline else e
             return self.reply(500, {})
         message = dict(role="assistant", content=s.answer)
         self.reply(200, dict(choices=[dict(finish_reason="stop", message=message)]))
@@ -183,16 +342,29 @@ def one(case, engine, binary):
     row = {k: case[k] for k in ("stack", "i", "role", "seed")}
     row.update(engine=engine, outcome="incomplete")
     phase = "client"
-    with Adapter(case, engine, row) as server, tempfile.TemporaryDirectory() as cwd:
+    with Adapter(case, engine) as server, tempfile.TemporaryDirectory() as cwd:
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        env = dict(REVIEW_BENCHMARK_UPSTREAM="http://127.0.0.1:%d" % server.server_port,
-                   REVIEW_BENCHMARK_CLASS=case["classification"],
-                   REVIEW_BENCHMARK_LOCATION="cloud" if engine == "claude" else "local")
+        env = dict(
+            REVIEW_BENCHMARK_UPSTREAM="http://127.0.0.1:%d" % server.server_port,
+            REVIEW_BENCHMARK_CLASS=case["classification"],
+            REVIEW_BENCHMARK_LOCATION="cloud" if engine == "claude" else "local",
+        )
         env["REVIEW_KEY_" + case["classification"]] = server.token
         start = time.monotonic()
+        server.deadline = start + DEADLINE
         try:
-            actor = subprocess.run([binary, "-test.run=^TestBenchmarkCase$"], input=case["user"].encode(),
-                                   env=env, cwd=cwd, capture_output=True, timeout=DEADLINE)
+            actor = subprocess.run(
+                [binary, "-test.run=^TestBenchmarkCase$"],
+                input=case["user"].encode(),
+                env=env,
+                cwd=cwd,
+                capture_output=True,
+                timeout=DEADLINE,
+            )
+            if time.monotonic() >= server.deadline:
+                raise TimeoutError
+            # The model call is over here. After a deadline, its late usage never reaches the row.
+            row.update(server.usage)
             if server.error:
                 raise server.error
             ans = server.answer
@@ -201,8 +373,13 @@ def one(case, engine, binary):
             phase = "fenced" if ans.strip().startswith("```") else "json"
             obj = review.decode(ans.encode(), review.MAX_OUTPUT)
             changed = {change["path"]: set(change["lines"]) for change in snap["changes"]}
-            phase = ("keys" if not isinstance(obj, dict) or set(obj) != {"binding", "coverage", "findings"}
-                     else "binding" if obj["binding"] != data["binding"] else "coverage")
+            phase = (
+                "keys"
+                if not isinstance(obj, dict) or set(obj) != {"binding", "coverage", "findings"}
+                else "binding"
+                if obj["binding"] != data["binding"]
+                else "coverage"
+            )
             review.validate_answer(obj, data["binding"], changed)
             phase = "role_fields"
             items = review.normalize(mods[role].assess(snap, obj), changed, snap["rules"])

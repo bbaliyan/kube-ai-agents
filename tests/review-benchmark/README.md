@@ -34,6 +34,8 @@ GLM_PORT=11434 python3 -IB tests/review-benchmark/bench.py glm > glm.jsonl
 python3 -B tests/review-benchmark/aggregate.py claude.jsonl glm.jsonl > scores.csv
 ```
 
+`aggregate.py` accepts only a whole run of one model: 20 cases for `claude`, 24 for `glm`.
+
 Keep the result files out of the repository. A prebuilt binary does not follow source changes, so build it again
 after you change Go code.
 
