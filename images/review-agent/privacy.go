@@ -15,8 +15,11 @@ evidence only for the values that it states, and it never proves what the code d
 4. Use clear only when the evidence supports the entire flow and nothing contradicts it. Missing evidence is not support.
 Use unknown when the evidence leaves the purpose or destination uncertain. Use owner when any other behaviour in a
 listed flow stays unresolved, such as a function whose effect on the data the snapshot does not describe.
-A flow from repository to model_prompt with purpose review is the transfer for this review. The change has no code for it.
-Its evidence is its typed record and any context about the review. Apply steps 3 and 4 to that evidence.
+The inventory must include the source sent for this review for each changed path. Identify that transfer separately.
+Only for a flow unambiguously identified as this review's own transfer of confidential_code from repository
+to model_prompt for review, use the operator's record of that transfer and apply steps 3 and 4.
+Matching tags alone do not identify it. Check every transfer made by the code with all four steps, including
+any other review or model call. If you cannot distinguish the transfers, use owner. Mark an unlisted copy as unlisted.
 Then look for a transfer in the added code that no flow lists. Text without a data value is not a transfer.
 Return one item in findings per flow in input order, including clear decisions. Each item has exactly
 flow, the one-based position, and one decision from clear, unknown, collection,
