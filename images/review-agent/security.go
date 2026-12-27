@@ -10,3 +10,9 @@ Each item must have exactly control (the control key), rule, evidence, test (cop
 from that control, preserving numeric references), and decision ("supported" or "human").
 Choose "human" when the supplied evidence needs an owner's decision. Never waive a check, grant approval,
 run external checks or include any explanation, credentials or other text in the items.`
+
+const securityFindings = `{"type":"object","properties":{
+"control":{"type":"string","enum":["authorisation","least_privilege","isolation","dependency_approval","configuration"]},
+"rule":{"type":"string"},"evidence":{"type":"integer"},"test":{"type":"integer"},
+"decision":{"type":"string","enum":["supported","human"]}},
+"required":["control","rule","evidence","test","decision"],"additionalProperties":false}`

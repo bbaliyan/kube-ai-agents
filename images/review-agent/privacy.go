@@ -13,3 +13,11 @@ scope, purpose, destination, access, sharing, redaction, retention, deletion, ow
 Use clear only when the change supports the entire flow. After all flows append exactly one more item
 {"inventory":"unlisted"} if any transfer is missing, otherwise {"inventory":"complete"}.
 Include no prose or extra fields.`
+
+const privacyFindings = `{"anyOf":[
+{"type":"object","properties":{"flow":{"type":"integer"},
+"decision":{"type":"string","enum":["clear","unknown","collection","scope","purpose","destination","access","sharing",
+"redaction","retention","deletion","owner"]}},
+"required":["flow","decision"],"additionalProperties":false},
+{"type":"object","properties":{"inventory":{"type":"string","enum":["complete","unlisted"]}},
+"required":["inventory"],"additionalProperties":false}]}`

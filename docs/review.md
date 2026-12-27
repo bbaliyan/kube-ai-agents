@@ -29,7 +29,8 @@ The route keys are `public`, `internal` and `restricted`. Each route needs a ver
 The location is `local` or `cloud`. Verify the operator's local endpoints and their egress before allowing restricted data.
 A restricted route must be local. Omit a class to refuse it.
 Use an OpenAI-compatible server with `/chat/completions`. Set `apiKeySecret` to a Secret name and key if needed.
-The gateway sends text only and requests no storage. Verify the provider's retention policy separately.
+The gateway sends text only and requests no storage.
+For a role assessment, the server must support `response_format` with a strict `json_schema`. Verify the provider's retention policy separately.
 
 ## Run one review
 
@@ -90,6 +91,9 @@ generic requests for compatibility. A generic review cannot establish completion
 | [Privacy](review-privacy.md) | Approved rules and a data flow inventory for a local review |
 
 Each model receives only its own role instructions and snapshot. Only the caller renders findings.
+The gateway adds a fixed JSON schema for the role to the provider request. A generic review has no schema.
+The schema fixes the shape of the reply only. The caller still checks the binding, coverage, references and values.
+If the server rejects the schema, refuses or returns invalid JSON, the review is incomplete. The gateway does not retry or repair a reply.
 The decision source is `actor` for a completed model review. A deterministic blocker returns
 `hold` with source `policy`, no model and empty coverage. No actor reviewed those paths.
 Incomplete assessments cannot authorise handoff. Treat absent, invalid or mismatched records as incomplete.
