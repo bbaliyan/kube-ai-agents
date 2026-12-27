@@ -15,7 +15,7 @@ from .changes import Rules, is_file
 from .git import Repo
 from .gitlab import GitLab
 from .handoff_contract import Current, is_text, load, need
-from .review import CLASSES, digest
+from .review import CLASSES, MAX_INPUT, digest
 from .start import check_audit_issue, ticket_text
 from .trees import ABSENT, EXECUTABLE, FILE, TREE, TreeReader, same_mode
 
@@ -74,7 +74,7 @@ def check_new_names(entries):
 
 
 def check_policy(policy, project_id):
-    """Returns the classification, the owners and the assigners. The route is for the class, so a missing one means no permission."""
+    """Returns the classification, the owners, the assigners and the route. The route is for the class, so a missing one means no permission."""
     need(isinstance(policy, dict) and set(policy) == {"version", "project_id", "classification", "owners", "assigners", "routes"},
          "policy: a field is missing or unknown")
     need(type(policy["version"]) is int and policy["version"] == 1, "policy: the version is not 1")
@@ -92,7 +92,7 @@ def check_policy(policy, project_id):
         need(route["location"] in (("local",) if name == "restricted" else ("local", "cloud")),
              "policy: a route has a location that its classification does not allow")
     need(classification in routes, "policy: the classification has no approved route")
-    return classification, owners, policy["assigners"]
+    return classification, owners, policy["assigners"], routes[classification]
 
 
 def owner_records(gitlab, issue):
@@ -155,10 +155,25 @@ class Sources:
         need(files == self.files_at(head), "a selected file changed on the default branch")
         return {path: entry and entry[1] for path, entry in files.items()}
 
+    def contents(self, files):
+        """The text of each file of `current`, by its blob ID. None for a file that does not exist yet."""
+        found = self.repo.describe({blob for blob in files.values() if blob})
+        need(sum(size for _, size in found.values()) <= MAX_INPUT, "the selected files are too large")
+        return {path: blob and self.text_of(blob) for path, blob in files.items()}
+
+    def text_of(self, blob):
+        data = self.repo.run("cat-file", "blob", blob, failure="a selected file cannot be read")
+        try:
+            text = data.decode("utf-8")
+        except ValueError:
+            text = "\0"
+        need("\0" not in text, "a selected file is not UTF-8 text")
+        return text
+
     def current(self):
         project_id = self.gitlab.call("the repo")["id"]
         # First, so an unknown classification stops the job before it reads the request.
-        classification, owners, assigners = self.read_policy(project_id)
+        classification, owners, assigners, route = self.read_policy(project_id)
         files = self.read_files()
         request = ticket_text(self.gitlab, self.ticket)
         identity = {
@@ -167,4 +182,6 @@ class Sources:
             "base_commit": self.base, "files_digest": digest(files), "policy_revision": self.revision,
         }
         check_audit_issue(self.gitlab, self.audit_issue)
-        return Current(identity, classification, owners, assigners, files, owner_records(self.gitlab, self.audit_issue))
+        title, _, description = request.partition("\n")
+        return Current(identity, classification, owners, assigners, files, {"title": title, "description": description}, route,
+                       owner_records(self.gitlab, self.audit_issue))

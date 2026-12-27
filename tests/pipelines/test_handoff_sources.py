@@ -19,7 +19,7 @@ def policy(**changes):
     return {
         "version": 1, "project_id": 101, "classification": "internal", "owners": handoffs.example("request")["owners"],
         "assigners": [handoffs.ASSIGNER],
-        "routes": {"internal": {"model": "example-1", "url": "https://models.example.test/v1", "location": "cloud"}}} | changes
+        "routes": {"internal": handoffs.ROUTE}} | changes
 
 
 class Steps(WorldCase):

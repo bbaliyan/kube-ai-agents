@@ -21,6 +21,14 @@ def read_document(folder, name):
     return load(name, read_limited(os.path.join(folder, f"{name}.json"), MAX_DOCUMENT_BYTES))
 
 
+def save(folder, name, document):
+    try:
+        with open(os.open(os.path.join(folder, f"{name}.json"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as file:
+            file.write(written(document))
+    except OSError:
+        raise Refused(f"{name}.json exists or cannot be written") from None
+
+
 def assembled(folder):
     documents = [read_document(folder, name) for name in DOCUMENTS]
     with tempfile.TemporaryDirectory() as work:
@@ -39,9 +47,5 @@ def main(*, verify=False):
         if encode(given) != encode(handoff):
             raise Refused("handoff: it is not the assembly of its inputs")
     else:
-        try:
-            with open(os.open(os.path.join(folder, "handoff.json"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as file:
-                file.write(written(handoff))
-        except OSError:
-            raise Refused("handoff.json exists or cannot be written") from None
+        save(folder, "handoff", handoff)
     say(f"The handoff is {'valid' if verify else 'ready'}: {digest(handoff)}")

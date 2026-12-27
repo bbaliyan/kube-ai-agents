@@ -40,6 +40,8 @@ class Current:
     owners: dict  # role -> logins
     assigners: list  # logins that approve which role owns each question and choice
     files: dict  # selected path -> blob ID, or None for a file that does not exist
+    request: dict  # title and description of the ticket
+    route: dict  # the approved model route of the classification
     records: dict  # (kind, digest of the plan or the decision, digest of the item ID) -> (digest of the item, login)
 
 

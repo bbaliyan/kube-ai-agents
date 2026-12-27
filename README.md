@@ -396,6 +396,10 @@ A trusted job supplies one snapshot and starts one actor per role and attempt.
 The review actor can reach only the review endpoint of the model gateway through the access proxy.
 The feature is off unless you supply a review policy and a separate runner account.
 
+### Planning roles
+
+`task-tools planner` and `task-tools architect` run the [planning roles](docs/planning.md) as separate read-only jobs. They use the actor and the model route of the reviews. No pipeline runs them yet.
+
 ### Handoffs
 
 `task-tools handoff` validates a plan and a decision against approved sources and makes a [handoff](docs/handoff.md) from them. No pipeline runs it yet.
