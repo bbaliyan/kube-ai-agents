@@ -133,13 +133,13 @@ A ticket is a handoff when a line begins with the marker or when `auditAuthorId`
 | Approval | It is the newest one for this ticket, `auditAuthorId` wrote it, and a reservation is before it. The handoff has no other ticket, and no newer handoff of the same task is approved. |
 | Handoff | Its digest, identity and task are the approved ones. |
 | Request, files and policy | The request ticket, the selected files and the policy commit are the approved ones. The approver is still an assigner. |
-| Base commit | It is on the default branch, and no selected file changed after it. |
+| Base commit | It is on the default branch, and no selected file changed after it. The head of the default branch has the opt-in file. |
 | Owner records | None of the plan or the decision was added, changed or removed after the approval. |
 | Model route | The approval, the policy and the instance have the same route. |
 
 **The task starts at the approved base commit**, not at the head of the default branch. Another file can change on the default branch.
 
-`start` verifies all of this before it makes the actor, and again immediately before it writes the task record. It also verifies that the ConfigMap did not change. If something changed, it removes the actor, its egress policy and its notes.
+`start` verifies all of this before it makes the actor, and again immediately before it writes the task record. It also verifies that the ConfigMap did not change, that the approval is still the same note and that the head of the default branch still has the opt-in file. A new approval during the start also stops it. Then start the pipeline again. If something changed, it removes the actor, its egress policy and its notes.
 
 The rules for people, the limit of open tasks, the publisher and the merge by a person stay the same.
 

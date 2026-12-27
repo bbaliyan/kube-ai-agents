@@ -148,6 +148,7 @@ def read_handoff(text):
 class Approval:
     def __init__(self, issue, text, config, handoff, audit_issue):
         self.issue, self.text, self.config, self.settings, self.audit_issue = issue, text, config, handoff, audit_issue
+        self.approved = None  # the note ID and the record of the first verification
 
     def sources(self, work, identity, handoff):
         """Sources reads variables, so each one that selects a source gets its approved value here."""
@@ -173,10 +174,11 @@ class Approval:
         return list(gitlab.my_notes(self.audit_issue))
 
     def verify(self, cluster):
-        """Returns the approved base commit. It reads everything again on each call."""
+        """Returns the approved base commit. It reads everything again on each call, and accepts only the first approval."""
         gitlab = GitLab.from_environment()
         gitlab.me = self.settings["auditAuthorId"]
         approved = current_approval(self.snapshot(gitlab), self.issue)
+        need(self.approved in (None, approved), "the approval changed during the start")
         _, approval = approved
         identity = approval["identity"]
         need("sha256:" + hashlib.sha256(self.text.encode()).hexdigest() == approval["text"],
@@ -198,5 +200,6 @@ class Approval:
         notes = self.snapshot(gitlab)
         need(current_approval(notes, self.issue) == approved, "the approval changed during the start")
         need(owner_pin(notes, identity) == approval["owner_records"], "an owner record changed after the approval")
+        self.approved = approved
         say(f"The ticket {self.issue} holds the approved handoff {approval['handoff']}")
         return identity["base_commit"]

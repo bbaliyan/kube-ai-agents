@@ -321,6 +321,29 @@ class Handoff(WorldCase):
         self.gitlab.on_call = call
         self.stopped("no approval")
 
+    def approve_again(self, owner):
+        """An owner gives a record again, and an assigner approves the same ticket with it."""
+        self.note(OWNER_RECORD, owner)
+        self.note(TICKET_RECORD, self.approval | {"owner_records": self.pin(self.approval["identity"])})
+
+    def test_an_owner_record_with_a_new_approval_before_the_start(self):
+        self.approve_again(json.loads(self.gitlab.notes[min(self.gitlab.notes)]["body"].removeprefix(OWNER_RECORD)))
+        self.ok("start")
+
+    def test_no_text_goes_to_an_audit_issue_that_became_public(self):
+        def call(method, path):
+            if (method, path) == ("GET", "issues/1") and self.cluster.read()["actors"]:
+                self.gitlab.tickets[1]["confidential"] = False
+        for ticket in (TICKET, REQUEST):
+            with self.subTest(ticket=ticket):
+                self.gitlab.tickets[1]["confidential"] = True
+                self.gitlab.calls.clear()
+                self.gitlab.on_call = call
+                self.refused("start", "the audit issue is not confidential", TASK_TICKET=str(ticket))
+                self.assertEqual({method for method, _ in self.gitlab.calls}, {"GET"})
+                state = self.cluster.read()
+                self.assertEqual((state["actors"], state["policies"], state["tasks"]), ({}, {}, {}))
+
     def test_a_change_while_the_actor_is_made(self):
         owner = json.loads(self.gitlab.notes[min(self.gitlab.notes)]["body"].removeprefix(OWNER_RECORD))
         for label, message, change in (
@@ -331,15 +354,19 @@ class Handoff(WorldCase):
             ("request", "stale", lambda: self.gitlab.tickets[REQUEST].update(description="Another request.")),
             ("approval", "no approval", lambda: self.gitlab.notes.pop(self.approved_at)),
             ("newer handoff", "a newer handoff", self.second_handoff),
+            ("owner and a new approval", "the approval changed", lambda: self.approve_again(owner)),
+            ("the same approval again", "the approval changed", lambda: self.note(TICKET_RECORD, self.approval)),
+            ("opt-in", "no opt-in file", lambda: self.move(
+                {path: text for path, text in self.project.files.items() if path != ".gitlab/task-agents.yml"}, self.base)),
             ("owner", "an owner record changed", lambda: self.note(OWNER_RECORD, owner)),
             ("file", "a selected file changed", lambda: self.move(self.project.files | {"src/orders/total.py": "new\n"}, self.base)),
             ("route", "settings of the instance changed", lambda: self.configure(image="registry.example.test/other@sha256:" + "1" * 64)),
         ):
             with self.subTest(label):
-                state = copy.deepcopy((self.gitlab.tickets, self.gitlab.notes, self.documents)), self.cluster.read()["config"]
+                state = copy.deepcopy((self.gitlab.tickets, self.gitlab.notes, self.documents, self.approval)), self.cluster.read()["config"]
                 self.on_start_note(change)
                 self.rolled_back(message)
-                (self.gitlab.tickets, self.gitlab.notes, self.documents), config = state
+                (self.gitlab.tickets, self.gitlab.notes, self.documents, self.approval), config = state
                 self.cluster.change(config=config, calls=[])
                 self.project.git("update-ref", "refs/heads/main", self.base)
         self.ok("start")

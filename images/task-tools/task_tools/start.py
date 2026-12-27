@@ -110,7 +110,8 @@ def main():
     gitlab, cluster = GitLab.from_environment(), Cluster.from_environment()
 
     check_person(gitlab, person)
-    base = base_commit(gitlab, settings.text("TASK_OPT_IN_FILE", ".gitlab/task-agents.yml"))
+    opt_in = settings.text("TASK_OPT_IN_FILE", ".gitlab/task-agents.yml")
+    base = base_commit(gitlab, opt_in)
     check_audit_issue(gitlab, audit_issue)
     found = open_ticket(gitlab, ticket)
     text = text_of(found)
@@ -133,11 +134,15 @@ def main():
             "expiresAt": (datetime.now(UTC) + lifetime).strftime("%Y-%m-%dT%H:%M:%SZ"), "ticket": ticket,
             "ticketHash": "sha256:" + hashlib.sha256(text.encode()).hexdigest(), "model": config["model"], "image": config["image"],
         }
+        # Again, because the note holds the text of the ticket, and a person can open the issue while the actor is made.
+        check_audit_issue(gitlab, audit_issue)
         undo_audit.callback(gitlab.delete_note, audit_issue, gitlab.add_note(audit_issue, audit_note(task, spec, recorded_text)))
         undo.callback(gitlab.delete_note, ticket, gitlab.add_note(ticket, ticket_note(task, spec, host)))
         if approval:
             # Again, because a person can change a source while the actor is made.
             approval.verify(cluster)
+            # The approved base can be older than a merge that ends the opt-in.
+            base_commit(gitlab, opt_in)
         # A call without an answer can still make the record, and every record needs its audit note.
         remove_audit_note = undo_audit.pop_all()
         try:
