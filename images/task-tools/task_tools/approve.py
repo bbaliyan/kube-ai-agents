@@ -16,7 +16,8 @@ from . import request, settings
 from .access import require_developer
 from .gitlab import GitLab
 from .log import say
-from .start import as_data, check_audit_issue
+from .start import as_data
+from .tickets import check_audit_issue
 
 
 def main():

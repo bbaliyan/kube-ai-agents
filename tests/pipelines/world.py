@@ -38,6 +38,9 @@ class WorldCase(TestCase):
     def token(self, **changes):
         return id_token(self.gitlab.url, **changes)
 
+    def command(self, name):
+        return ["python3", "-I", "-B", "approve/task-tools.pyz", name] if name == "resolve" else ["task-tools", name]
+
     def step(self, name, token=None, **variables):
         env = {
             "PATH": f"{self.cluster.bin}:{os.environ['PATH']}", "HOME": "/tmp", "STUB_STATE": self.cluster.file,
@@ -46,9 +49,8 @@ class WorldCase(TestCase):
             "TASK_PROJECT": "group/repo", "TASK_GITLAB_TOKEN_FILE": self.file("token"), "TASK_AUDIT_ISSUE": "1",
             "TASK_BASE_HOST": "tasks.example.test", "TASK_TICKET": "7", "TASK_ID": TASK, "TASK_GATE_URL": self.gate.url,
         } | variables
-        command = ["python3", "-I", "-B", "approve/task-tools.pyz", name] if name == "resolve" else ["task-tools", name]
         return subprocess.run(
-            command, cwd=self.file("job"), env=env, text=True, capture_output=True, check=False, timeout=60)
+            self.command(name), cwd=self.file("job"), env=env, text=True, capture_output=True, check=False, timeout=60)
 
     def ok(self, name, *args, **variables):
         result = self.step(name, *args, **variables)

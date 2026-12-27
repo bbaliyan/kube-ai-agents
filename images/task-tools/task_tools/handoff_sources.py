@@ -16,7 +16,7 @@ from .git import Repo
 from .gitlab import GitLab
 from .handoff_contract import Current, is_text, load, need
 from .review import CLASSES, MAX_INPUT, digest
-from .start import check_audit_issue, ticket_text
+from .tickets import check_audit_issue, ticket_text
 from .trees import ABSENT, EXECUTABLE, FILE, TREE, TreeReader, same_mode
 
 LOGIN = re.compile(r"[A-Za-z0-9_.-]{1,255}")

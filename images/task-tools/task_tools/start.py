@@ -7,6 +7,9 @@ The record comes last, because it opens the task. The gate wakes no actor withou
 before its egress policy exists. When a step fails, the actor and the notes are removed. The
 audit note stays when it is not known whether the record exists. When the run is killed, the
 clean-up removes the actor, because it has no record.
+
+A handoff ticket starts only with its approval, at the approved base commit. The approval is verified before the actor
+and again before the record. Any other ticket starts at the head of the default branch.
 """
 
 import hashlib
@@ -22,8 +25,10 @@ from . import settings
 from .cluster import Cluster, ClusterError
 from .errors import Refused
 from .gitlab import GitLab
+from .handoff_approval import approval_of
 from .identity import person_of_this_job
 from .log import say
+from .tickets import check_audit_issue, open_ticket, text_of
 
 DEVELOPER = 30
 # GitLab takes 1,000,000 characters in a note.
@@ -49,13 +54,6 @@ def base_commit(gitlab, opt_in):
     return commit
 
 
-def ticket_text(gitlab, number):
-    ticket = gitlab.call("the ticket", "issues", number)
-    if ticket["state"] != "opened":
-        raise Refused("the ticket is closed")
-    return f"{ticket['title']}\n{ticket.get('description') or ''}"
-
-
 def as_data(value):
     """One line of JSON with only ASCII and no character that ends a code block, names a person or starts HTML.
 
@@ -68,11 +66,6 @@ def as_data(value):
     if len(json.dumps(line)) > MAX_RECORDED_BYTES:
         raise Refused("the text is too long for the audit record")
     return line
-
-
-def check_audit_issue(gitlab, number):
-    if gitlab.call("the audit issue", "issues", number).get("confidential") is not True:
-        raise Refused("the audit issue is not confidential, and it gets a private text")
 
 
 def web_user(person, claim):
@@ -119,10 +112,14 @@ def main():
     check_person(gitlab, person)
     base = base_commit(gitlab, settings.text("TASK_OPT_IN_FILE", ".gitlab/task-agents.yml"))
     check_audit_issue(gitlab, audit_issue)
-    text = ticket_text(gitlab, ticket)
+    found = open_ticket(gitlab, ticket)
+    text = text_of(found)
     recorded_text = as_data(text)
     check_limit(cluster, person, settings.number("TASK_MAX_OPEN", 5))
     config = cluster.instance_config()
+    approval = approval_of(found, config, audit_issue)
+    if approval:
+        base = approval.verify(cluster)
 
     task = "t" + secrets.token_hex(6)
     actor = f"{task}-{base}"
@@ -138,6 +135,9 @@ def main():
         }
         undo_audit.callback(gitlab.delete_note, audit_issue, gitlab.add_note(audit_issue, audit_note(task, spec, recorded_text)))
         undo.callback(gitlab.delete_note, ticket, gitlab.add_note(ticket, ticket_note(task, spec, host)))
+        if approval:
+            # Again, because a person can change a source while the actor is made.
+            approval.verify(cluster)
         # A call without an answer can still make the record, and every record needs its audit note.
         remove_audit_note = undo_audit.pop_all()
         try:
