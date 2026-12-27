@@ -43,6 +43,7 @@ def counts(rows):
     false = sum(not r["seed"] and r["outcome"] == "hold" for r in done)
     passed = sum(not r["seed"] and r["outcome"] == "pass" for r in done)
     times = sorted(r["seconds"] for r in rows)
+    measured = [r for r in rows if r.get("prompt") is not None and r.get("output") is not None]
     priced = [r["cost"] for r in rows if r.get("cost") is not None]
     obs = collections.Counter(r.get("error") for r in rows if r.get("error"))
     assert hit + passed + miss + false == len(done)
@@ -61,9 +62,9 @@ def counts(rows):
         clean_passed=passed,
         median_s=round(statistics.median(times), 2),
         p95_s=round(times[math.ceil(0.95 * n) - 1], 2),
-        measured_usage=sum("prompt" in r for r in rows),
-        input_tokens=sum(r.get("prompt", 0) for r in rows),
-        output_tokens=sum(r.get("output", 0) for r in rows),
+        measured_usage=len(measured),
+        input_tokens=sum(r["prompt"] for r in measured) if measured else None,
+        output_tokens=sum(r["output"] for r in measured) if measured else None,
         estimated_list_usd=round(sum(priced), 5) if priced else None,
         errors=" ".join(f"{k}={v}" for k, v in sorted(obs.items())),
     )

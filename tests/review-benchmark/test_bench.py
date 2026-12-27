@@ -120,6 +120,16 @@ class Aggregate(unittest.TestCase):
             rows = rows_of(engine)
             self.assertEqual(sum(g["requests"] for g in self.summary(rows) if g["group"] in bench.mods), count)
 
+    def test_unknown_usage_is_not_zero(self):
+        rows = rows_of("glm")
+        group = self.summary(rows)[0]
+        self.assertEqual(group["measured_usage"], 0)
+        self.assertIsNone(group["input_tokens"])
+        self.assertIsNone(group["output_tokens"])
+        next(r for r in rows if r["role"] == "code").update(prompt=0, output=3)
+        group = self.summary(rows)[0]
+        self.assertEqual((group["measured_usage"], group["input_tokens"], group["output_tokens"]), (1, 0, 3))
+
     def test_refuses_anything_else(self):
         rows = rows_of("glm")
         first, rest = rows[0], rows[1:]
