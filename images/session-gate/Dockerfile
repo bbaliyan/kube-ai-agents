@@ -18,7 +18,7 @@ RUN go vet ./... \
  && go test ./... \
  && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags=-s -o /out/session-gate .
 
-FROM --platform=$BUILDPLATFORM ghcr.io/anomalyco/opencode:2.6.6@sha256:26b99bad81464381a53abfc5abc4e958432b6e28479a7fd8bf916099cd303263 AS opencode
+FROM --platform=$BUILDPLATFORM ghcr.io/anomalyco/opencode:2.7.0@sha256:eec89022e4457f0d8039f279ac30a12724c705a78f5d24ed57cbca2db0d7739c AS opencode
 
 FROM build AS ui
 COPY --from=opencode /usr/local/bin/opencode /tmp/opencode
